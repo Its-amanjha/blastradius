@@ -1,0 +1,40 @@
+{
+  "tool": "blastradius",
+  "version": "0.1.0",
+  "source": { "root": "C:/svc", "sha": "0c1d2e3", "dirty": false, "ref": "HEAD~1", "languages": ["go"] },
+  "changedFiles": ["internal/cart/cart.go", "internal/pricing/pricing.go"],
+  "changed": [
+    { "id": "internal/cart/cart.go#Total", "file": "internal/cart/cart.go", "line": 15, "symbol": "Total",
+      "kind": "function", "language": "go", "exported": true, "changeType": "body", "hunks": [[15, 30]] }
+  ],
+  "affected": [
+    { "id": "pkg:internal/api", "parent": "internal/cart/cart.go#Total", "symbol": "internal/api",
+      "file": "internal/api/handler.go", "line": 41, "kind": "package", "language": "go", "granularity": "package",
+      "distance": 1, "risk": "high", "confidence": "resolved", "why": "calls cart.Total",
+      "via": ["HTTP handler"], "viaAt": { "file": "router.go", "line": 22 } },
+    { "id": "pkg:cmd/server", "parent": "pkg:internal/api", "symbol": "cmd/server",
+      "file": "cmd/server/main.go", "line": 14, "kind": "package", "language": "go", "granularity": "package",
+      "distance": 2, "risk": "high", "confidence": "resolved", "why": "imports internal/api", "via": ["main"],
+      "viaAt": { "file": "cmd/server/main.go", "line": 14 } },
+    { "id": "pkg:internal/report", "parent": "internal/cart/cart.go#Total", "symbol": "internal/report",
+      "file": "internal/report/report.go", "line": 88, "kind": "package", "language": "go", "granularity": "package",
+      "distance": 1, "risk": "med", "confidence": "resolved", "why": "calls cart.Total", "via": [] },
+    { "id": "pkg:internal/legacy", "parent": "internal/cart/cart.go#Total", "symbol": "internal/legacy",
+      "file": "internal/legacy/legacy.go", "line": 1, "kind": "package", "language": "go", "granularity": "package",
+      "distance": 1, "risk": "low", "confidence": "name-match", "why": "name match only (guess)", "via": [] }
+  ],
+  "tests": [
+    { "file": "./internal/cart", "reason": "Total() tests live in this package", "confidence": "resolved", "language": "go",
+      "command": "go test ./internal/cart", "validated": "none", "sources": ["convention"] },
+    { "file": "./internal/api", "reason": "imports internal/cart", "confidence": "resolved", "language": "go",
+      "command": "go test ./internal/api", "validated": "none", "sources": ["graph"] },
+    { "file": "./internal/report", "reason": "imports internal/cart", "confidence": "resolved", "language": "go",
+      "command": "go test ./internal/report", "validated": "none", "sources": ["graph"] }
+  ],
+  "unverified": [
+    { "file": "internal/dispatch/handlers.go", "line": 63, "reason": "map[string]func dispatch (interface call)", "language": "go" },
+    { "file": "internal/report/plugin.go", "reason": "reflect.ValueOf(...).Call", "language": "go" }
+  ],
+  "warnings": [],
+  "stats": { "files": 310, "symbols": 2400, "links": 5100, "ms": 1400, "testsTotal": 41, "testsTotalSource": "glob" }
+}

@@ -1,0 +1,43 @@
+{
+  "tool": "blastradius",
+  "version": "0.1.0",
+  "source": { "root": "C:/proj", "sha": "a1b2c3d", "dirty": true, "ref": "HEAD~1", "languages": ["typescript"] },
+  "changedFiles": ["src/components/CheckoutButton.tsx", "src/lib/cart.ts", "src/lib/pricing.ts"],
+  "changed": [
+    { "id": "src/lib/cart.ts#calculateTotal", "file": "src/lib/cart.ts", "line": 18, "symbol": "calculateTotal",
+      "kind": "function", "language": "typescript", "exported": true, "changeType": "body", "hunks": [[18, 42]] }
+  ],
+  "affected": [
+    { "id": "src/api/orders.ts#placeOrder", "parent": "src/lib/cart.ts#calculateTotal", "symbol": "placeOrder",
+      "file": "src/api/orders.ts", "line": 41, "kind": "function", "language": "typescript", "granularity": "symbol",
+      "distance": 1, "risk": "high", "confidence": "resolved", "why": "calls calculateTotal",
+      "via": ["POST /api/checkout"], "viaAt": { "file": "route.ts", "line": 9 } },
+    { "id": "src/hooks/useCart.ts#useCart", "parent": "src/lib/cart.ts#calculateTotal", "symbol": "useCart",
+      "file": "src/hooks/useCart.ts", "line": 22, "kind": "hook", "language": "typescript", "granularity": "symbol",
+      "distance": 1, "risk": "high", "confidence": "resolved", "why": "calls calculateTotal", "via": [] },
+    { "id": "components/OrderSummary.tsx#OrderSummary", "parent": "src/hooks/useCart.ts#useCart", "symbol": "OrderSummary",
+      "file": "components/OrderSummary.tsx", "line": 30, "kind": "component", "language": "typescript", "granularity": "symbol",
+      "distance": 2, "risk": "med", "confidence": "resolved", "why": "renders useCart", "via": [] },
+    { "id": "src/lib/invoice.ts#invoicePdf", "parent": "src/lib/cart.ts#calculateTotal", "symbol": "invoicePdf",
+      "file": "src/lib/invoice.ts", "line": 88, "kind": "function", "language": "typescript", "granularity": "symbol",
+      "distance": 1, "risk": "med", "confidence": "resolved", "why": "calls calculateTotal", "via": [] },
+    { "id": "src/lib/format.ts#formatCurrency", "parent": "src/lib/cart.ts#calculateTotal", "symbol": "formatCurrency",
+      "file": "src/lib/format.ts", "line": 12, "kind": "function", "language": "typescript", "granularity": "symbol",
+      "distance": 1, "risk": "low", "confidence": "name-match", "why": "name match only (guess)", "via": [] }
+  ],
+  "tests": [
+    { "file": "src/lib/cart.test.ts", "reason": "imports cart.ts", "confidence": "resolved", "language": "typescript",
+      "command": "vitest run src/lib/cart.test.ts", "validated": "none", "sources": ["graph"] },
+    { "file": "src/hooks/useCart.test.tsx", "reason": "imports useCart.ts", "confidence": "resolved", "language": "typescript",
+      "command": "vitest run src/hooks/useCart.test.tsx", "validated": "none", "sources": ["graph"] },
+    { "file": "e2e/checkout.spec.ts", "reason": "hits POST /api/checkout", "confidence": "unknown", "language": "typescript",
+      "command": "playwright test e2e/checkout.spec.ts", "validated": "list", "note": "requires a running app",
+      "sources": ["convention"] }
+  ],
+  "unverified": [
+    { "file": "src/workers/report.worker.ts", "line": 63, "reason": "call via string key", "language": "typescript" },
+    { "file": "src/legacy/discounts.js", "reason": "plain JS, no types", "language": "typescript" }
+  ],
+  "warnings": [],
+  "stats": { "files": 812, "symbols": 5210, "links": 19833, "ms": 2140, "testsTotal": 214, "testsTotalSource": "list" }
+}

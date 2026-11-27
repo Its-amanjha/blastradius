@@ -1,0 +1,67 @@
+import type { ChangedSymbol, Graph, Language, NodeId } from "./model.js";
+
+/** A file the core discovered (git ls-files -co --exclude-standard) and an adapter claimed. */
+export interface FileRef {
+  /** posix, relative to root */
+  path: string;
+  /** absolute, native separators */
+  abs: string;
+  /** content hash (sha1 hex) */
+  hash: string;
+}
+
+export interface AdapterContext {
+  root: string;
+  /** .blastradius/ under root */
+  cacheDir: string;
+  /** true only in `br test` or with --runner-assist (PRD §4.3 runner gate rule) */
+  runnerGateOpen: boolean;
+  warn(message: string): void;
+}
+
+export interface Capabilities {
+  fidelity: "high" | "medium" | "low";
+  toolchain: string | null;
+  available: boolean;
+  degradedReason: string | null;
+}
+
+export interface FileDiff {
+  file: string;
+  oldFile?: string;
+  status: "modified" | "added" | "deleted" | "renamed" | "untracked";
+  hunks: Array<{ oldStart: number; oldLines: number; newStart: number; newLines: number }>;
+  /** Old content (from `git show <ref>:<path>`) for deleted/modified files, when available. */
+  oldText?: string;
+}
+
+export interface RunnerPlan {
+  runner: string;
+  /** argv[0] is resolved by the core; never a shell string. */
+  argv: string[];
+  /** Copy-paste display form. */
+  display: string;
+  testFiles: string[];
+  note?: string;
+}
+
+export interface TestSelector {
+  isTestFile(path: string): boolean;
+  plan(testFiles: string[], ctx: AdapterContext): Promise<RunnerPlan[]>;
+}
+
+/**
+ * PRD §5.1 (two-tier, decided 2026-11-30). Discovery is done once by the core; adapters
+ * claim files with `claims()` instead of each implementing discover().
+ */
+export interface Adapter {
+  id: Language;
+  claims(path: string): boolean;
+  capabilities(ctx: AdapterContext): Promise<Capabilities>;
+  /** Cheap, whole repo, cacheable per file hash: file/module/package nodes + imports edges. */
+  moduleGraph(files: FileRef[], ctx: AdapterContext): Promise<Graph>;
+  changedSymbols(diffs: FileDiff[], ctx: AdapterContext): Promise<ChangedSymbol[]>;
+  /** Symbol level, only on candidate files: who uses `targets`? Called once per BFS hop. */
+  resolveUses(targets: NodeId[], candidates: FileRef[], ctx: AdapterContext): Promise<Graph>;
+  testSelector(ctx: AdapterContext): Promise<TestSelector>;
+}

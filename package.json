@@ -1,0 +1,24 @@
+{
+  "name": "blastradius",
+  "version": "0.1.0",
+  "description": "Tells you what your change affected: ranked dependents, the tests to run, and what it could not prove.",
+  "type": "module",
+  "bin": {
+    "blastradius": "./dist/cli.js",
+    "br": "./dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test \"test/unit/**/*.test.mjs\""
+  },
+  "devDependencies": {
+    "@types/node": "20.19.43",
+    "typescript": "6.0.3"
+  }
+}

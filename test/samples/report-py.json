@@ -1,0 +1,44 @@
+{
+  "tool": "blastradius",
+  "version": "0.1.0",
+  "source": { "root": "C:/shop", "sha": "9f8e7d6", "dirty": true, "ref": "HEAD~1", "languages": ["python"] },
+  "changedFiles": ["shop/cart.py", "shop/pricing.py"],
+  "changed": [
+    { "id": "shop/cart.py#calculate_total", "file": "shop/cart.py", "line": 20, "symbol": "calculate_total",
+      "kind": "function", "language": "python", "exported": true, "changeType": "signature", "hunks": [[20, 31]] }
+  ],
+  "affected": [
+    { "id": "shop/api/orders.py#place_order", "parent": "shop/cart.py#calculate_total", "symbol": "place_order",
+      "file": "shop/api/orders.py", "line": 41, "kind": "function", "language": "python", "granularity": "symbol",
+      "distance": 1, "risk": "high", "confidence": "resolved", "why": "calls calculate_total",
+      "via": ["POST /api/checkout (@router.post)"], "viaAt": { "file": "urls.py", "line": 9 } },
+    { "id": "shop/views.py#checkout_view", "parent": "shop/cart.py#calculate_total", "symbol": "checkout_view",
+      "file": "shop/views.py", "line": 12, "kind": "function", "language": "python", "granularity": "symbol",
+      "distance": 1, "risk": "high", "confidence": "resolved", "why": "calls calculate_total",
+      "via": ["HTTP view"], "viaAt": { "file": "urls.py", "line": 14 } },
+    { "id": "shop/reports.py#monthly_report", "parent": "shop/cart.py#calculate_total", "symbol": "monthly_report",
+      "file": "shop/reports.py", "line": 88, "kind": "function", "language": "python", "granularity": "symbol",
+      "distance": 1, "risk": "med", "confidence": "resolved", "why": "calls calculate_total", "via": [] },
+    { "id": "shop/cart.py#Cart.total", "parent": "shop/cart.py#calculate_total", "symbol": "Cart.total",
+      "file": "shop/cart.py", "line": 54, "kind": "method", "language": "python", "granularity": "symbol",
+      "distance": 1, "risk": "med", "confidence": "inferred", "why": "method on changed class", "via": [] },
+    { "id": "shop/utils.py#format_money", "parent": "shop/cart.py#calculate_total", "symbol": "format_money",
+      "file": "shop/utils.py", "line": 12, "kind": "function", "language": "python", "granularity": "symbol",
+      "distance": 1, "risk": "low", "confidence": "name-match", "why": "name match only (guess)", "via": [] }
+  ],
+  "tests": [
+    { "file": "tests/test_cart.py", "reason": "imports shop.cart", "confidence": "resolved", "language": "python",
+      "command": "python -m pytest tests/test_cart.py", "validated": "none", "sources": ["graph"] },
+    { "file": "tests/test_checkout.py", "reason": "imports shop.api.orders", "confidence": "resolved", "language": "python",
+      "command": "python -m pytest tests/test_checkout.py", "validated": "none", "sources": ["graph"] },
+    { "file": "tests/test_reports.py", "reason": "fixture cart_service (conftest)", "confidence": "inferred", "language": "python",
+      "command": "python -m pytest tests/test_reports.py", "validated": "none", "sources": ["graph", "setup"] }
+  ],
+  "unverified": [
+    { "file": "tests/test_admin.py", "line": 22, "reason": "request.getfixturevalue(name)", "language": "python" },
+    { "file": "shop/tasks.py", "line": 63, "reason": "celery task resolved by string name", "language": "python" },
+    { "file": "shop/plugins/legacy.py", "reason": "getattr() dispatch", "language": "python" }
+  ],
+  "warnings": [],
+  "stats": { "files": 1214, "symbols": 3120, "links": 8402, "ms": 1700, "testsTotal": 96, "testsTotalSource": "glob" }
+}
