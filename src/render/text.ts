@@ -152,7 +152,8 @@ export function renderText(report: Report, opts: TextOptions): string {
         "  " +
           pad(test.file, fileWidth) +
           pad(test.reason, reasonWidth) +
-          confidenceLabel(test),
+          confidenceLabel(test) +
+          (test.note ? `  ${test.note}` : ""),
       );
     }
   }

@@ -15,7 +15,7 @@ Blast radius: 5 symbols across 5 files   [typescript]
 Tests to run: 3 of 214
   src/lib/cart.test.ts        imports cart.ts          proven
   src/hooks/useCart.test.tsx  imports useCart.ts       proven
-  e2e/checkout.spec.ts        hits POST /api/checkout  unproven
+  e2e/checkout.spec.ts        hits POST /api/checkout  unproven  requires a running app
 
 Can't prove (2)
   src/workers/report.worker.ts:63  call via string key
