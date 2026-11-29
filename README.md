@@ -111,7 +111,7 @@ Full specification: [`docs/PRD.md`](docs/PRD.md). Data formats: [`docs/CONTRACTS
 | Milestone | State |
 |---|---|
 | M0 CLI skeleton (`--version`, `--help`, `doctor`) | ✅ done |
-| M1 Core: discovery, git diff, graph, traversal | 🔨 in progress |
+| M1 Core: discovery, git diff, graph, traversal | ✅ done (TypeScript files are counted once the M2 adapter lands) |
 | M2 TypeScript adapter | 🔨 in progress (test fixtures done) |
 | M3 Python adapter | 🔨 AST helper + fixtures done; adapter next |
 | M4 Go adapter | 🔨 `go/types` helper + fixtures done; adapter next |

@@ -42,7 +42,7 @@ function helpText(): string {
   ].join("\n");
 }
 
-function main(argv: string[]): number {
+async function main(argv: string[]): Promise<number> {
   let parsed;
   try {
     parsed = parseArgs({
@@ -72,7 +72,7 @@ function main(argv: string[]): number {
   }
 
   if (command === "doctor") {
-    return runDoctor();
+    return runDoctor(positionals[1]);
   }
 
   if (COMMANDS.some(([name]) => name === command)) {
@@ -84,4 +84,12 @@ function main(argv: string[]): number {
   return EXIT_TOOL_ERROR;
 }
 
-process.exitCode = main(process.argv.slice(2));
+main(process.argv.slice(2)).then(
+  (code) => {
+    process.exitCode = code;
+  },
+  (err: unknown) => {
+    process.stderr.write(`blastradius: ${err instanceof Error ? err.message : String(err)}\n`);
+    process.exitCode = EXIT_TOOL_ERROR;
+  },
+);
