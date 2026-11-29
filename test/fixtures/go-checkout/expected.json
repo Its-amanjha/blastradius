@@ -69,9 +69,9 @@
       "change": { "file": "internal/cart/cart.go", "symbol": "Total", "changeType": "body" },
       "affected": [
         { "id": "internal/api/handler.go#checkoutHandler", "parent": "internal/cart/cart.go#Total", "distance": 1, "risk": "high", "confidence": "resolved", "why": "calls cart.Total", "via": ["POST /checkout"], "viaAt": { "file": "internal/api/router.go", "line": 8 } },
-        { "id": "internal/cart/cart.go#Cart.Sum", "parent": "internal/cart/cart.go#Total", "distance": 1, "risk": "high", "confidence": "resolved", "why": "calls Total" },
+        { "id": "internal/cart/cart.go#Cart.Sum", "parent": "internal/cart/cart.go#Total", "distance": 1, "risk": "med", "confidence": "resolved", "why": "calls Total" },
         { "id": "pkg:internal/api", "parent": "pkg:internal/cart", "distance": 1, "risk": "high", "confidence": "resolved", "why": "package of the affected symbol checkoutHandler", "via": ["POST /checkout"], "viaAt": { "file": "internal/api/router.go", "line": 8 } },
-        { "id": "pkg:internal/cart", "parent": "internal/cart/cart.go#Cart.Sum", "distance": 1, "risk": "high", "confidence": "resolved", "why": "package of the affected symbol Cart.Sum", "via": ["POST /checkout"], "viaAt": { "file": "internal/api/router.go", "line": 8 } },
+        { "id": "pkg:internal/cart", "parent": "internal/cart/cart.go#Cart.Sum", "distance": 1, "risk": "med", "confidence": "resolved", "why": "package of the affected symbol Cart.Sum" },
         { "id": "internal/api/router.go#RegisterRoutes", "parent": "internal/api/handler.go#checkoutHandler", "distance": 2, "risk": "high", "confidence": "resolved", "why": "references checkoutHandler", "via": ["func main"], "viaAt": { "file": "cmd/server/main.go", "line": 10 } },
         { "id": "route:POST /checkout", "parent": "internal/api/handler.go#checkoutHandler", "distance": 2, "risk": "high", "confidence": "inferred", "why": "registers checkoutHandler", "via": ["POST /checkout"], "viaAt": { "file": "internal/api/router.go", "line": 8 } },
         { "id": "cmd/server/main.go#main", "parent": "internal/api/router.go#RegisterRoutes", "distance": 3, "risk": "high", "confidence": "resolved", "why": "calls api.RegisterRoutes", "via": ["func main"], "viaAt": { "file": "cmd/server/main.go", "line": 10 } },
