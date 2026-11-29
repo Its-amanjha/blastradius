@@ -162,3 +162,17 @@ export interface Report {
     testsTotalSource: TestsTotalSource;
   };
 }
+
+/**
+ * A test file reached through the graph (a dependent that is itself a test). Produced by the
+ * risk/ranking step, consumed by test selection, which merges it with runner and convention
+ * sources into `TestEntry`.
+ */
+export interface TestCandidate {
+  file: string;
+  language: Language;
+  confidence: Confidence;
+  /** e.g. "imports cart.ts", "fixture cart_service (conftest)" */
+  reason: string;
+  nodeId: NodeId;
+}

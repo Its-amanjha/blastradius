@@ -218,3 +218,59 @@ Helpers:
 Unverified reason strings (shown in `Can't prove`):
 13. TypeScript: `call via string key (obj[key]())`, `dynamic import(expr)`, `dynamic require(expr)`.
     Answer keys match them with `reasonContains`.
+
+---
+
+## C7. Pipeline interfaces (2026-11-30)
+
+How the analysis steps connect. These signatures are authoritative; each module's owner
+implements exactly this.
+
+```ts
+// src/core/risk.ts: ranking (pure, no I/O, no language literals)
+export interface RankInput {
+  store: GraphStore;                 // full graph for this run
+  changed: ChangedSymbol[];
+  reached: Reached[];                // from reverseBfs(store, changed ids)
+  isTestNode(node: GraphNode): boolean;
+}
+export function rankAffected(input: RankInput): { affected: AffectedEntry[]; graphTests: TestCandidate[] };
+
+// src/runners/index.ts: test selection and execution
+export interface SelectInput {
+  root: string;
+  candidates: TestCandidate[];       // from rankAffected
+  changedFiles: string[];            // for path conventions (cart.ts <-> cart.test.ts)
+  languages: string[];               // adapter ids present in this run
+  ctx: AdapterContext;               // ctx.runnerGateOpen gates list/collect/selectors
+}
+export function selectTests(input: SelectInput):
+  Promise<{ tests: TestEntry[]; testsTotal: number; testsTotalSource: TestsTotalSource; warnings: string[] }>;
+export function runTests(tests: TestEntry[], opts: { root: string; dryRun: boolean }): Promise<number>; // exit code
+
+// src/core/analyze.ts: the pipeline
+export type AnalyzeMode = { kind: "changed"; ref: string } | { kind: "uses"; target: string } | { kind: "map" };
+export interface AnalyzeOptions {
+  root: string;
+  mode: AnalyzeMode;
+  languages?: string[];              // --lang filter; default all registered adapters
+  runnerGateOpen: boolean;           // br test or --runner-assist
+  maxDepth?: number;                 // default 3
+}
+export function analyze(opts: AnalyzeOptions): Promise<Report>;
+```
+
+Ranking rules for `rankAffected` (the risk rule, decided 2026-11-30):
+- A node is an **entry point** when `node.entry` is set or `node.kind === "route"`.
+- **high**: `reached.confidence` is proven (`resolved`/`inferred`) **and** an entry point is
+  within **≤ 2 proven hops** of the node, walking *dependents* (incoming edges) from the node.
+  0 hops means the node is itself an entry point.
+- **med**: proven, but no entry point within 2 proven hops.
+- **low**: `reached.confidence` is `name-match` or `unknown`.
+- Fan-in and change type order items **within** a tier only.
+- `why`: from the edge to the parent: `calls X`, `renders X`, `extends X`, `implements X`,
+  `imports X`, `references X`, where X is the parent node's `name`. A `name-match` edge gives
+  `name match only (guess)`.
+- `via` lists the labels of the nearest entry points; `viaAt` is the first one's registration
+  `file`/`line`.
+- Reached nodes for which `isTestNode` is true become `graphTests`, not `affected`.
