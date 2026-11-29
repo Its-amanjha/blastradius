@@ -9,12 +9,28 @@
     "M6: express-style app.post('/api/legacy', handler) entry registered from plain JS",
     "C6.4: a route registration produces both edges - route:POST /api/legacy -> handler (calls, inferred) and the registering function -> handler (references, inferred)",
     "C6.7: a scenario's affected holds exactly the reverse-BFS dependents; callees (buildInvoice, formatCurrency, renderInvoiceLines, roundCents) are never affected",
+    "C2 'every symbol-level edge between project files': the e2e spec declares its own matcher (toBe) and calls it, so it is a node with a calls edge from the spec's own scope",
     "M7: vitest test file importing the changed module; playwright spec reaching the route by URL string only",
     "Risk rule: hop-distance cap - a proven dependent with no entry point within 2 hops is med, not high (registerRoutes, 2 hops from the change)",
     "Risk rule: a same-name call in plain JS is low (name-match)",
     "package.json lists next and vitest; nothing is installed, the file is only read"
   ],
   "nodes": [
+    {
+      "id": "e2e/checkout.spec.ts",
+      "kind": "test",
+      "file": "e2e/checkout.spec.ts",
+      "line": 1,
+      "isTest": true
+    },
+    {
+      "id": "e2e/checkout.spec.ts#toBe",
+      "kind": "method",
+      "file": "e2e/checkout.spec.ts",
+      "line": 5,
+      "exported": false,
+      "isTest": true
+    },
     {
       "id": "route:POST /api/legacy",
       "kind": "route",
@@ -46,8 +62,7 @@
       "id": "src/lib/cart.test.ts",
       "kind": "test",
       "file": "src/lib/cart.test.ts",
-      "line": 4,
-      "exported": false,
+      "line": 1,
       "isTest": true
     },
     {
@@ -101,6 +116,14 @@
     }
   ],
   "edges": [
+    {
+      "from": "e2e/checkout.spec.ts",
+      "to": "e2e/checkout.spec.ts#toBe",
+      "kind": "calls",
+      "confidence": "resolved",
+      "file": "e2e/checkout.spec.ts",
+      "line": 12
+    },
     {
       "from": "route:POST /api/legacy",
       "to": "src/api/legacy-orders.ts#legacyCheckout",
