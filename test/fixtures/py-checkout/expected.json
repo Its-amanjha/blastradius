@@ -6,11 +6,14 @@
     "M6: Django-style path() view registration makes checkout_view an entry point (high)",
     "M6: @shared_task send_receipt is a task entry point (high)",
     "M6: monthly_report has a proven edge but no entry point within 2 hops -> med",
-    "M6: same-named calculate_total in shop/legacy/totals.py -> name-match, low",
+    "M6: same-named calculate_total in shop/legacy/totals.py -> name-match edge, low",
     "M7: unittest suite that runs with the stdlib only (no pytest installed)",
     "M7: celery `.delay()` resolved by string name -> unverified",
     "M1: deliberate syntax error in shop/broken.py",
-    "M1: directory name with a space, shop/odd dir/"
+    "M1: directory name with a space, shop/odd dir/",
+    "C6.1: every node and edge carries file/line",
+    "C6.2: every entry carries file + line of its registration site",
+    "C6.3: the name-match edge is listed in `edges`"
   ],
   "nodes": [
     { "id": "shop/cart.py#calculate_total", "kind": "function", "exported": true, "line": 4 },
@@ -29,24 +32,29 @@
   ],
   "edges": [
     { "from": "shop/views.py#checkout_view", "to": "shop/cart.py#calculate_total",
-      "kind": "calls", "confidence": "resolved", "line": 8 },
+      "kind": "calls", "confidence": "resolved", "file": "shop/views.py", "line": 8 },
     { "from": "shop/api/orders.py#place_order", "to": "shop/cart.py#calculate_total",
-      "kind": "calls", "confidence": "resolved", "line": 13 },
+      "kind": "calls", "confidence": "resolved", "file": "shop/api/orders.py", "line": 13 },
     { "from": "shop/tasks.py#send_receipt", "to": "shop/cart.py#calculate_total",
-      "kind": "calls", "confidence": "resolved", "line": 11 },
+      "kind": "calls", "confidence": "resolved", "file": "shop/tasks.py", "line": 11 },
     { "from": "shop/reports.py#monthly_report", "to": "shop/cart.py#calculate_total",
-      "kind": "calls", "confidence": "resolved", "line": 7 },
+      "kind": "calls", "confidence": "resolved", "file": "shop/reports.py", "line": 7 },
+    { "from": "shop/legacy/totals.py#calculate_total", "to": "shop/cart.py#calculate_total",
+      "kind": "calls", "confidence": "name-match", "file": "shop/legacy/totals.py", "line": 4 },
     { "from": "tests/test_cart.py#CalculateTotalTest.test_sum_of_prices", "to": "shop/cart.py#calculate_total",
-      "kind": "calls", "confidence": "resolved", "line": 13 },
+      "kind": "calls", "confidence": "resolved", "file": "tests/test_cart.py", "line": 13 },
     { "from": "tests/test_cart.py#CalculateTotalTest.test_foreign_currency", "to": "shop/cart.py#calculate_total",
-      "kind": "calls", "confidence": "resolved", "line": 17 },
+      "kind": "calls", "confidence": "resolved", "file": "tests/test_cart.py", "line": 17 },
     { "from": "tests/test_views.py#CheckoutViewTest.test_returns_total", "to": "shop/views.py#checkout_view",
-      "kind": "calls", "confidence": "resolved", "line": 13 }
+      "kind": "calls", "confidence": "resolved", "file": "tests/test_views.py", "line": 13 }
   ],
   "entries": [
-    { "id": "shop/api/orders.py#place_order", "kind": "route", "label": "POST /api/checkout" },
-    { "id": "shop/views.py#checkout_view", "kind": "route", "label": "HTTP view /checkout/" },
-    { "id": "shop/tasks.py#send_receipt", "kind": "task", "label": "celery task send_receipt" }
+    { "id": "shop/api/orders.py#place_order", "kind": "route", "label": "POST /api/checkout",
+      "file": "shop/api/orders.py", "line": 10 },
+    { "id": "shop/views.py#checkout_view", "kind": "route", "label": "HTTP view /checkout/",
+      "file": "shop/urls.py", "line": 8 },
+    { "id": "shop/tasks.py#send_receipt", "kind": "task", "label": "celery task send_receipt",
+      "file": "shop/tasks.py", "line": 8 }
   ],
   "unverified": [
     { "file": "shop/tasks.py", "line": 17, "reasonContains": "celery" }

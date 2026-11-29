@@ -12,7 +12,9 @@
     "M3: fixture override in tests/sub/conftest.py -> unverified",
     "M1: deliberate syntax error in src/shop/broken.py (run must survive it)",
     "M1: directory name with a space, src/shop/odd dir/ (used module: text.py)",
-    "M3: __all__ public API entry in a library (pyproject has [project])"
+    "M3: __all__ public API entry in a library (pyproject has [project])",
+    "C6.2: entries carry file + line of the registration site (__all__ line)",
+    "C6.8: a test reachable only through a fixture override appears in scenario tests as unknown"
   ],
   "nodes": [
     { "id": "src/shop/pricing.py#rate", "kind": "function", "exported": true, "line": 9 },
@@ -38,28 +40,29 @@
   ],
   "edges": [
     { "from": "src/shop/cart.py#calculate_total", "to": "src/shop/pricing.py#rate",
-      "kind": "calls", "confidence": "resolved", "line": 10 },
+      "kind": "calls", "confidence": "resolved", "file": "src/shop/cart.py", "line": 10 },
     { "from": "src/shop/cart.py#Cart", "to": "src/shop/storage.py#BaseStore",
-      "kind": "extends", "confidence": "resolved", "line": 13 },
+      "kind": "extends", "confidence": "resolved", "file": "src/shop/cart.py", "line": 13 },
     { "from": "src/shop/cart.py#Cart.total", "to": "src/shop/cart.py#calculate_total",
-      "kind": "calls", "confidence": "resolved", "line": 23 },
+      "kind": "calls", "confidence": "resolved", "file": "src/shop/cart.py", "line": 23 },
     { "from": "src/shop/cart.py#Cart.persist", "to": "src/shop/storage.py#BaseStore.save",
-      "kind": "calls", "confidence": "resolved", "line": 26 },
+      "kind": "calls", "confidence": "resolved", "file": "src/shop/cart.py", "line": 26 },
     { "from": "src/shop/cart.py#Cart.persist", "to": "src/shop/cart.py#Cart.other",
-      "kind": "calls", "confidence": "resolved", "line": 27 },
+      "kind": "calls", "confidence": "resolved", "file": "src/shop/cart.py", "line": 27 },
     { "from": "src/app/main.py#run", "to": "src/shop/cart.py#calculate_total",
-      "kind": "calls", "confidence": "inferred", "line": 7 },
+      "kind": "calls", "confidence": "inferred", "file": "src/app/main.py", "line": 7 },
     { "from": "src/shop/api/dispatch.py#price_for", "to": "src/shop/pricing.py#rate",
-      "kind": "calls", "confidence": "resolved", "line": 7 },
+      "kind": "calls", "confidence": "resolved", "file": "src/shop/api/dispatch.py", "line": 7 },
     { "from": "src/shop/odd dir/report.py#headline", "to": "src/shop/odd dir/text.py#shout",
-      "kind": "calls", "confidence": "resolved", "line": 7 },
+      "kind": "calls", "confidence": "resolved", "file": "src/shop/odd dir/report.py", "line": 7 },
     { "from": "tests/conftest.py#cart_service", "to": "src/shop/cart.py#calculate_total",
-      "kind": "calls", "confidence": "resolved", "line": 11 },
+      "kind": "calls", "confidence": "resolved", "file": "tests/conftest.py", "line": 11 },
     { "from": "tests/test_reports.py#test_x", "to": "tests/conftest.py#cart_service",
-      "kind": "calls", "confidence": "inferred", "line": 4 }
+      "kind": "calls", "confidence": "inferred", "file": "tests/test_reports.py", "line": 4 }
   ],
   "entries": [
-    { "id": "src/shop/cart.py#calculate_total", "kind": "public-api", "label": "shop.calculate_total" }
+    { "id": "src/shop/cart.py#calculate_total", "kind": "public-api", "label": "shop.calculate_total",
+      "file": "src/shop/__init__.py", "line": 9 }
   ],
   "unverified": [
     { "file": "src/shop/plugins.py", "line": 6, "reasonContains": "getattr" },
@@ -76,7 +79,8 @@
         { "id": "tests/conftest.py#cart_service", "distance": 1, "risk": "med", "confidence": "resolved" }
       ],
       "tests": [
-        { "file": "tests/test_reports.py", "confidence": "inferred" }
+        { "file": "tests/test_reports.py", "confidence": "inferred" },
+        { "file": "tests/sub/test_override.py", "confidence": "unknown" }
       ]
     }
   ]

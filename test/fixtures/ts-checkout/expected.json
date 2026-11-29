@@ -7,8 +7,10 @@
     "M6: calculateTotal <- placeOrder <- POST /api/checkout, both high",
     "M6: Next.js app route entry, label 'POST /api/checkout' derived from the directory",
     "M6: express-style app.post('/api/legacy', handler) entry registered from plain JS",
+    "C6.4: a route registration produces both edges - route:POST /api/legacy -> handler (calls, inferred) and the registering function -> handler (references, inferred)",
+    "C6.7: a scenario's affected holds exactly the reverse-BFS dependents; callees (buildInvoice, formatCurrency, renderInvoiceLines, roundCents) are never affected",
     "M7: vitest test file importing the changed module; playwright spec reaching the route by URL string only",
-    "Risk rule: hop-distance cap - a function 3 proven hops from the route is med, not high",
+    "Risk rule: hop-distance cap - a proven dependent with no entry point within 2 hops is med, not high (registerRoutes, 2 hops from the change)",
     "Risk rule: a same-name call in plain JS is low (name-match)",
     "package.json lists next and vitest; nothing is installed, the file is only read"
   ],
@@ -45,6 +47,7 @@
       "kind": "test",
       "file": "src/lib/cart.test.ts",
       "line": 4,
+      "exported": false,
       "isTest": true
     },
     {
@@ -171,6 +174,14 @@
       "line": 11
     },
     {
+      "from": "src/server/app.js#registerRoutes",
+      "to": "src/api/legacy-orders.ts#legacyCheckout",
+      "kind": "references",
+      "confidence": "inferred",
+      "file": "src/server/app.js",
+      "line": 9
+    },
+    {
       "from": "tools/legacy-report.js#legacyReport",
       "to": "src/lib/cart.ts#calculateTotal",
       "kind": "calls",
@@ -211,9 +222,7 @@
         { "id": "tools/legacy-report.js#legacyReport", "distance": 1, "risk": "low" },
         { "id": "route:POST /api/legacy", "distance": 2, "risk": "high" },
         { "id": "src/app/api/checkout/route.ts#POST", "distance": 2, "risk": "high" },
-        { "id": "src/lib/invoice.ts#buildInvoice", "distance": 2, "risk": "high" },
-        { "id": "src/lib/format.ts#formatCurrency", "distance": 3, "risk": "med" },
-        { "id": "src/lib/invoice.ts#renderInvoiceLines", "distance": 3, "risk": "med" }
+        { "id": "src/server/app.js#registerRoutes", "distance": 2, "risk": "med" }
       ],
       "tests": [
         { "file": "src/lib/cart.test.ts", "confidence": "resolved" },
