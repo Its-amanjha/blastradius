@@ -1,0 +1,156 @@
+{
+  "fixture": "ts-basic",
+  "language": "typescript",
+  "covers": [
+    "M1: a syntax-error file does not stop the run (src/broken.ts)",
+    "M1: a directory whose name contains a space (src/odd dir/)",
+    "M2: barrel re-export resolves to the declaring file (src/lib/index.ts -> src/lib/cart.ts)",
+    "M2: '@/lib/format' path alias resolves (baseUrl + paths)",
+    "M2: a .tsx component rendering another component is a 'renders' edge, resolved",
+    "M2: obj[key]() is unverified and produces no edge (src/registry.ts)",
+    "M2: allowJs - a .js file imports and calls a TS function (src/legacy/legacy.js)",
+    "M5: a body-only change maps to the innermost declaration (src/lib/cart.ts:6)",
+    "PRD 5.3: no entry point exists in this fixture, so every proven dependent is med"
+  ],
+  "nodes": [
+    {
+      "id": "src/api/orders.ts#placeOrder",
+      "kind": "function",
+      "file": "src/api/orders.ts",
+      "line": 4,
+      "exported": true
+    },
+    {
+      "id": "src/api/receipt.ts#renderReceipt",
+      "kind": "function",
+      "file": "src/api/receipt.ts",
+      "line": 4,
+      "exported": true
+    },
+    {
+      "id": "src/components/Button.tsx#Button",
+      "kind": "component",
+      "file": "src/components/Button.tsx",
+      "line": 2,
+      "exported": true
+    },
+    {
+      "id": "src/components/CheckoutButton.tsx#CheckoutButton",
+      "kind": "component",
+      "file": "src/components/CheckoutButton.tsx",
+      "line": 4,
+      "exported": true
+    },
+    {
+      "id": "src/legacy/legacy.js#legacyTotal",
+      "kind": "function",
+      "file": "src/legacy/legacy.js",
+      "line": 8,
+      "exported": true
+    },
+    {
+      "id": "src/lib/cart.ts#calculateTotal",
+      "kind": "function",
+      "file": "src/lib/cart.ts",
+      "line": 6,
+      "exported": true
+    },
+    {
+      "id": "src/lib/format.ts#formatTotal",
+      "kind": "function",
+      "file": "src/lib/format.ts",
+      "line": 5,
+      "exported": true
+    },
+    {
+      "id": "src/odd dir/spacing.ts#padCents",
+      "kind": "function",
+      "file": "src/odd dir/spacing.ts",
+      "line": 2,
+      "exported": true
+    },
+    {
+      "id": "src/registry.ts#dispatch",
+      "kind": "function",
+      "file": "src/registry.ts",
+      "line": 5,
+      "exported": true
+    }
+  ],
+  "edges": [
+    {
+      "from": "src/api/orders.ts#placeOrder",
+      "to": "src/lib/cart.ts#calculateTotal",
+      "kind": "calls",
+      "confidence": "resolved",
+      "file": "src/api/orders.ts",
+      "line": 5
+    },
+    {
+      "from": "src/api/receipt.ts#renderReceipt",
+      "to": "src/lib/format.ts#formatTotal",
+      "kind": "calls",
+      "confidence": "resolved",
+      "file": "src/api/receipt.ts",
+      "line": 5
+    },
+    {
+      "from": "src/components/CheckoutButton.tsx#CheckoutButton",
+      "to": "src/components/Button.tsx#Button",
+      "kind": "renders",
+      "confidence": "resolved",
+      "file": "src/components/CheckoutButton.tsx",
+      "line": 7
+    },
+    {
+      "from": "src/legacy/legacy.js#legacyTotal",
+      "to": "src/lib/cart.ts#calculateTotal",
+      "kind": "calls",
+      "confidence": "resolved",
+      "file": "src/legacy/legacy.js",
+      "line": 9
+    },
+    {
+      "from": "src/lib/format.ts#formatTotal",
+      "to": "src/lib/cart.ts#calculateTotal",
+      "kind": "calls",
+      "confidence": "resolved",
+      "file": "src/lib/format.ts",
+      "line": 6
+    },
+    {
+      "from": "src/lib/format.ts#formatTotal",
+      "to": "src/odd dir/spacing.ts#padCents",
+      "kind": "calls",
+      "confidence": "resolved",
+      "file": "src/lib/format.ts",
+      "line": 6
+    }
+  ],
+  "entries": [],
+  "unverified": [
+    {
+      "file": "src/registry.ts",
+      "line": 10,
+      "reasonContains": "obj[key]"
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "change calculateTotal body",
+      "change": {
+        "file": "src/lib/cart.ts",
+        "line": 6,
+        "symbol": "calculateTotal",
+        "changeType": "body"
+      },
+      "affected": [
+        { "id": "src/api/orders.ts#placeOrder", "distance": 1, "risk": "med" },
+        { "id": "src/legacy/legacy.js#legacyTotal", "distance": 1, "risk": "med" },
+        { "id": "src/lib/format.ts#formatTotal", "distance": 1, "risk": "med" },
+        { "id": "src/api/receipt.ts#renderReceipt", "distance": 2, "risk": "med" }
+      ],
+      "tests": []
+    }
+  ]
+}

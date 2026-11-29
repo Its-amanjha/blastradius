@@ -1,0 +1,224 @@
+{
+  "fixture": "ts-checkout",
+  "language": "typescript",
+  "covers": [
+    "M1: a syntax-error file does not stop the run (src/broken.ts)",
+    "M1: a directory whose name contains a space (src/odd dir/)",
+    "M6: calculateTotal <- placeOrder <- POST /api/checkout, both high",
+    "M6: Next.js app route entry, label 'POST /api/checkout' derived from the directory",
+    "M6: express-style app.post('/api/legacy', handler) entry registered from plain JS",
+    "M7: vitest test file importing the changed module; playwright spec reaching the route by URL string only",
+    "PRD 5.3: hop-distance cap - a function 3 proven hops from the route is med, not high",
+    "PRD 5.3: a same-name call in plain JS is low (name-match)",
+    "package.json lists next and vitest; nothing is installed, the file is only read"
+  ],
+  "nodes": [
+    {
+      "id": "route:POST /api/legacy",
+      "kind": "route",
+      "file": "src/server/app.js",
+      "line": 9
+    },
+    {
+      "id": "src/api/legacy-orders.ts#legacyCheckout",
+      "kind": "function",
+      "file": "src/api/legacy-orders.ts",
+      "line": 7,
+      "exported": true
+    },
+    {
+      "id": "src/api/orders.ts#placeOrder",
+      "kind": "function",
+      "file": "src/api/orders.ts",
+      "line": 5,
+      "exported": true
+    },
+    {
+      "id": "src/app/api/checkout/route.ts#POST",
+      "kind": "route",
+      "file": "src/app/api/checkout/route.ts",
+      "line": 7,
+      "exported": true
+    },
+    {
+      "id": "src/lib/cart.test.ts",
+      "kind": "test",
+      "file": "src/lib/cart.test.ts",
+      "line": 4,
+      "isTest": true
+    },
+    {
+      "id": "src/lib/cart.ts#calculateTotal",
+      "kind": "function",
+      "file": "src/lib/cart.ts",
+      "line": 8,
+      "exported": true
+    },
+    {
+      "id": "src/lib/format.ts#formatCurrency",
+      "kind": "function",
+      "file": "src/lib/format.ts",
+      "line": 2,
+      "exported": true
+    },
+    {
+      "id": "src/lib/invoice.ts#buildInvoice",
+      "kind": "function",
+      "file": "src/lib/invoice.ts",
+      "line": 7,
+      "exported": true
+    },
+    {
+      "id": "src/lib/invoice.ts#renderInvoiceLines",
+      "kind": "function",
+      "file": "src/lib/invoice.ts",
+      "line": 18,
+      "exported": true
+    },
+    {
+      "id": "src/odd dir/rounding.ts#roundCents",
+      "kind": "function",
+      "file": "src/odd dir/rounding.ts",
+      "line": 2,
+      "exported": true
+    },
+    {
+      "id": "src/server/app.js#registerRoutes",
+      "kind": "function",
+      "file": "src/server/app.js",
+      "line": 8,
+      "exported": true
+    },
+    {
+      "id": "tools/legacy-report.js#legacyReport",
+      "kind": "function",
+      "file": "tools/legacy-report.js",
+      "line": 3,
+      "exported": true
+    }
+  ],
+  "edges": [
+    {
+      "from": "route:POST /api/legacy",
+      "to": "src/api/legacy-orders.ts#legacyCheckout",
+      "kind": "calls",
+      "confidence": "inferred",
+      "file": "src/server/app.js",
+      "line": 9
+    },
+    {
+      "from": "src/api/legacy-orders.ts#legacyCheckout",
+      "to": "src/lib/cart.ts#calculateTotal",
+      "kind": "calls",
+      "confidence": "resolved",
+      "file": "src/api/legacy-orders.ts",
+      "line": 10
+    },
+    {
+      "from": "src/api/orders.ts#placeOrder",
+      "to": "src/lib/cart.ts#calculateTotal",
+      "kind": "calls",
+      "confidence": "resolved",
+      "file": "src/api/orders.ts",
+      "line": 6
+    },
+    {
+      "from": "src/api/orders.ts#placeOrder",
+      "to": "src/lib/invoice.ts#buildInvoice",
+      "kind": "calls",
+      "confidence": "resolved",
+      "file": "src/api/orders.ts",
+      "line": 7
+    },
+    {
+      "from": "src/app/api/checkout/route.ts#POST",
+      "to": "src/api/orders.ts#placeOrder",
+      "kind": "calls",
+      "confidence": "resolved",
+      "file": "src/app/api/checkout/route.ts",
+      "line": 9
+    },
+    {
+      "from": "src/lib/cart.test.ts",
+      "to": "src/lib/cart.ts#calculateTotal",
+      "kind": "tests",
+      "confidence": "resolved",
+      "file": "src/lib/cart.test.ts",
+      "line": 2
+    },
+    {
+      "from": "src/lib/cart.ts#calculateTotal",
+      "to": "src/odd dir/rounding.ts#roundCents",
+      "kind": "calls",
+      "confidence": "resolved",
+      "file": "src/lib/cart.ts",
+      "line": 13
+    },
+    {
+      "from": "src/lib/invoice.ts#buildInvoice",
+      "to": "src/lib/format.ts#formatCurrency",
+      "kind": "calls",
+      "confidence": "resolved",
+      "file": "src/lib/invoice.ts",
+      "line": 11
+    },
+    {
+      "from": "src/lib/invoice.ts#buildInvoice",
+      "to": "src/lib/invoice.ts#renderInvoiceLines",
+      "kind": "calls",
+      "confidence": "resolved",
+      "file": "src/lib/invoice.ts",
+      "line": 11
+    },
+    {
+      "from": "tools/legacy-report.js#legacyReport",
+      "to": "src/lib/cart.ts#calculateTotal",
+      "kind": "calls",
+      "confidence": "name-match",
+      "file": "tools/legacy-report.js",
+      "line": 4
+    }
+  ],
+  "entries": [
+    {
+      "id": "src/app/api/checkout/route.ts#POST",
+      "kind": "route",
+      "label": "POST /api/checkout",
+      "file": "src/app/api/checkout/route.ts",
+      "line": 7
+    },
+    {
+      "id": "src/api/legacy-orders.ts#legacyCheckout",
+      "kind": "route",
+      "label": "POST /api/legacy",
+      "file": "src/server/app.js",
+      "line": 9
+    }
+  ],
+  "unverified": [],
+  "scenarios": [
+    {
+      "name": "change calculateTotal body",
+      "change": {
+        "file": "src/lib/cart.ts",
+        "line": 8,
+        "symbol": "calculateTotal",
+        "changeType": "body"
+      },
+      "affected": [
+        { "id": "src/api/legacy-orders.ts#legacyCheckout", "distance": 1, "risk": "high" },
+        { "id": "src/api/orders.ts#placeOrder", "distance": 1, "risk": "high" },
+        { "id": "tools/legacy-report.js#legacyReport", "distance": 1, "risk": "low" },
+        { "id": "route:POST /api/legacy", "distance": 2, "risk": "high" },
+        { "id": "src/app/api/checkout/route.ts#POST", "distance": 2, "risk": "high" },
+        { "id": "src/lib/invoice.ts#buildInvoice", "distance": 2, "risk": "high" },
+        { "id": "src/lib/format.ts#formatCurrency", "distance": 3, "risk": "med" },
+        { "id": "src/lib/invoice.ts#renderInvoiceLines", "distance": 3, "risk": "med" }
+      ],
+      "tests": [
+        { "file": "src/lib/cart.test.ts", "confidence": "resolved" },
+        { "file": "e2e/checkout.spec.ts", "confidence": "unknown" }
+      ]
+    }
+  ]
+}
