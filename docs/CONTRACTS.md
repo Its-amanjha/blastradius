@@ -215,6 +215,17 @@ Helpers:
 12. `br_ast` (C3) adds `dynamic.reason: "dynamic-call"` for call targets that are neither dotted
     names nor subscripts (e.g. `(a or b)()`). `from . import x` has `"module": null`.
 
+Ranking details:
+14. **Package nodes in `affected`** (Go): a package is listed when at least one symbol inside it
+    is affected. Its `distance` is the smallest distance of those symbols, and its `risk` the
+    highest. The changed symbol's own package is listed only if another symbol in it is affected.
+15. Go `testsTotal` ("N packages of M"): M = packages that contain at least one `_test.go` file.
+16. A function that only *registers* routes (`registerRoutes`, `RegisterRoutes`) is **not** itself
+    an entry point. It ranks by the normal rule (e.g. `med` when no entry point is within 2 hops).
+17. Module-level route registration with no enclosing function (Python decorators, `urls.py`):
+    only the `route:<label>` → handler edge exists; C6.4's second edge needs a registering function.
+18. Answer keys may assert file-level `tests` edges (test file → subject symbol).
+
 Unverified reason strings (shown in `Can't prove`):
 13. TypeScript: `call via string key (obj[key]())`, `dynamic import(expr)`, `dynamic require(expr)`.
     Answer keys match them with `reasonContains`.
