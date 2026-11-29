@@ -1,37 +1,432 @@
-import type { Adapter } from "../../core/adapter.js";
-import { resolveGo } from "./toolchain.js";
-
 /**
- * Go adapter. M1 scope: file claiming and toolchain detection only.
- * Graph building (M4) plugs `go list` and the brgo helper (helpers/go) in here.
+ * Go adapter (PRD §5.2, §7.4; C4/C6). Two tiers:
+ *   moduleGraph — `go list` inventory: files, packages, in-module imports, test edges;
+ *   resolveUses — `brgo` symbol graph: declarations, references, entries, Can't prove.
+ *
+ * No process is spawned outside core/proc.ts. Every Go command uses goEnv()
+ * (`GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-mod=readonly`), and no analysed
+ * project code is ever executed. With no usable toolchain the adapter degrades
+ * to a read-only import/call scan instead of throwing.
  */
 
-function notYet(method: string): never {
-  throw new Error(`go adapter: ${method} is not implemented yet (M4)`);
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type {
+  Adapter,
+  AdapterContext,
+  FileDiff,
+  FileRef,
+  TestSelector,
+} from "../../core/adapter.js";
+import type { ChangedSymbol, Graph, GraphNode } from "../../core/model.js";
+import { compareStrings } from "../../core/paths.js";
+import {
+  brgoCacheDir, brgoInput, callBrgo, ensureBrgo, helperDir,
+  type BrgoDeclaration, type BrgoRequest,
+} from "./brgo.js";
+import { degradedGoGraph } from "./degraded.js";
+import { brgoGraph, declarationKind } from "./graph.js";
+import { goList, importDir, packageId, readModule, relPosix, type GoListPackage, type GoModule } from "./list.js";
+import { resolveGo, type GoToolchain } from "./toolchain.js";
+
+export interface GoAdapterOptions {
+  /** Overridable in tests; defaults to %LOCALAPPDATA%\.cache style user bin dir. */
+  cacheDir?: string;
+  helperDir?: string;
 }
 
-export const goAdapter: Adapter = {
-  id: "go",
-  claims: (p) => p.endsWith(".go"),
-  async capabilities() {
-    const { toolchain, notes } = resolveGo();
-    if (!toolchain) {
-      return {
-        fidelity: "low",
-        toolchain: null,
-        available: false,
-        degradedReason: `go unavailable (${notes.join("; ")}). Install Go 1.21+ or set BLASTRADIUS_GO. Parse-only fallback will be used.`,
-      };
+const cmp = compareStrings;
+
+function emptyGraph(): Graph {
+  return { nodes: [], edges: [], unverified: [] };
+}
+
+function fileNode(file: string): GraphNode {
+  return { id: file, kind: "file", name: file, language: "go", file, line: 1, granularity: "file" };
+}
+
+function packageNode(dir: string): GraphNode {
+  return { id: packageId(dir), kind: "package", name: dir, language: "go", file: dir, line: 1, granularity: "package" };
+}
+
+/** Read source text for the files we need; a broken/unreadable file is simply absent. */
+function textMap(files: FileRef[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const file of files) {
+    try {
+      out.set(file.path, readFileSync(file.abs, "utf8"));
+    } catch {
+      // discovery may list a file that vanished; the graph must survive it
     }
-    return {
-      fidelity: "high",
-      toolchain: `${toolchain.version} (${toolchain.exe})`,
-      available: true,
-      degradedReason: toolchain.onPath ? null : `go is not on PATH; using ${toolchain.exe}. Add its folder to PATH to silence this.`,
+  }
+  return out;
+}
+
+function fileList(pkg: GoListPackage, root: string): string[] {
+  return [...(pkg.GoFiles ?? []), ...(pkg.TestGoFiles ?? []), ...(pkg.XTestGoFiles ?? [])]
+    .map((name) => relPosix(root, path.join(pkg.Dir, name)));
+}
+
+/** First file/line in `files` that quotes `importPath` (Go imports are string literals). */
+function importSite(texts: Map<string, string>, files: string[], importPath: string): { file: string; line: number } | null {
+  const needle = `"${importPath}"`;
+  const backtick = `\`${importPath}\``;
+  for (const file of files) {
+    const text = texts.get(file);
+    if (text === undefined) continue;
+    const lines = text.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i += 1) {
+      if ((lines[i] ?? "").includes(needle) || (lines[i] ?? "").includes(backtick)) return { file, line: i + 1 };
+    }
+  }
+  return null;
+}
+
+/** The non-test file whose exported declarations a test file actually calls. */
+function testTarget(testText: string, files: string[], texts: Map<string, string>): string | undefined {
+  let best: string | undefined;
+  let bestScore = 0;
+  for (const file of [...files].sort(cmp)) {
+    const text = texts.get(file) ?? "";
+    const names = new Set<string>();
+    for (const match of text.matchAll(/^\s*func\s+(?:\([^)]*\)\s*)?([A-Z]\w*)\s*\(/gm)) names.add(match[1] ?? "");
+    let score = 0;
+    for (const name of names) {
+      score += (testText.match(new RegExp(`\\b${name}\\s*\\(`, "g")) ?? []).length;
+    }
+    if (score > bestScore) {
+      best = file;
+      bestScore = score;
+    }
+  }
+  return best ?? files.slice().sort(cmp)[0];
+}
+
+/**
+ * `go list -e` does not put missing dependencies in the requested `Error`
+ * field, so detect a cold cache from its filesystem: an external import whose
+ * module host has no entry in GOMODCACHE. No network call is made.
+ */
+function hasMissingExternal(
+  packages: GoListPackage[],
+  module: GoModule,
+  root: string,
+  env: NodeJS.ProcessEnv,
+): boolean {
+  if (existsSync(path.join(root, "vendor"))) return false;
+  const external = packages.some((pkg) => (pkg.Imports ?? []).some((imp) =>
+    imp !== module.path && !imp.startsWith(`${module.path}/`) && imp.includes("."),
+  ));
+  if (!external) return false;
+  const cache = env.GOMODCACHE ?? path.join(os.homedir(), "go", "pkg", "mod");
+  let entries: string[];
+  try {
+    entries = readdirSync(cache);
+  } catch {
+    return true;
+  }
+  return packages.some((pkg) => (pkg.Imports ?? []).some((imp) => {
+    if (imp === module.path || imp.startsWith(`${module.path}/`) || !imp.includes(".")) return false;
+    const host = imp.split("/")[0] ?? "";
+    return !entries.some((entry) => entry.toLowerCase() === host.toLowerCase());
+  }));
+}
+
+/** Cheap whole-repo graph: file/package nodes, resolved imports, file-level tests edges. */
+function moduleGraphFromList(
+  root: string,
+  goFiles: FileRef[],
+  listed: { packages: GoListPackage[]; module: GoModule },
+  warn: (message: string) => void,
+  env: NodeJS.ProcessEnv,
+): Graph {
+  const nodes: GraphNode[] = [];
+  const edges: Graph["edges"] = [];
+  const seen = new Set<string>();
+  function add(node: GraphNode): void {
+    if (seen.has(node.id)) return;
+    seen.add(node.id);
+    nodes.push(node);
+  }
+
+  const texts = textMap(goFiles);
+  for (const file of goFiles) add(fileNode(file.path));
+  const packages = listed.packages;
+  const dirOf = new Map<string, string>();
+  for (const pkg of packages) {
+    const dir = importDir(pkg, listed.module);
+    dirOf.set(pkg.ImportPath, dir);
+    add(packageNode(dir));
+    for (const file of fileList(pkg, root)) add(fileNode(file));
+  }
+
+  const packageFiles = new Map<string, string[]>();
+  for (const pkg of packages) {
+    const dir = importDir(pkg, listed.module);
+    const list = packageFiles.get(dir) ?? [];
+    list.push(...fileList(pkg, root));
+    packageFiles.set(dir, [...new Set(list)].sort(cmp));
+  }
+
+  for (const pkg of packages) {
+    const dir = importDir(pkg, listed.module);
+    const files = packageFiles.get(dir) ?? [];
+    for (const imported of pkg.Imports ?? []) {
+      const target = dirOf.get(imported);
+      if (target === undefined || target === dir) continue;
+      // The registration site for an import is the first *production* file
+      // that imports it; test files are only a fallback (C6 contract keys).
+      const production = files.filter((file) => !file.endsWith("_test.go"));
+      const site = importSite(texts, production, imported) ?? importSite(texts, files, imported);
+      edges.push({
+        from: packageId(dir),
+        to: packageId(target),
+        kind: "imports",
+        confidence: "resolved",
+        file: site?.file ?? files[0] ?? path.posix.join(dir, "go.mod"),
+        line: site?.line ?? 1,
+      });
+    }
+    for (const testFile of (pkg.TestGoFiles ?? []).map((name) => relPosix(root, path.join(pkg.Dir, name)))) {
+      const sourceFiles = (packageFiles.get(dir) ?? []).filter((file) => !file.endsWith("_test.go"));
+      const target = testTarget(texts.get(testFile) ?? "", sourceFiles, texts);
+      if (!target) continue;
+      edges.push({ from: testFile, to: target, kind: "tests", confidence: "resolved", file: testFile, line: 1 });
+    }
+  }
+
+  if (packages.some((pkg) => pkg.Error !== undefined) || hasMissingExternal(packages, listed.module, root, env)) {
+    warn("module cache cold; external packages not analysed");
+  }
+  nodes.sort((a, b) => cmp(a.id, b.id));
+  edges.sort((a, b) =>
+    cmp(a.from, b.from) || cmp(a.to, b.to) || cmp(a.kind, b.kind) || cmp(a.file, b.file) || a.line - b.line,
+  );
+  return { nodes, edges, unverified: [] };
+}
+
+/** Packages containing targets/candidates, plus their in-module dependencies for lenient type checking. */
+function relevantPackages(
+  targets: readonly string[],
+  candidates: readonly FileRef[],
+  packages: GoListPackage[],
+  module: GoModule,
+): GoListPackage[] {
+  const wantedDirs = new Set<string>();
+  for (const target of targets) {
+    const base = target.split("#")[0] ?? "";
+    if (base.startsWith("pkg:")) wantedDirs.add(base.slice(4));
+    else if (base.endsWith(".go")) wantedDirs.add(path.posix.dirname(base));
+  }
+  for (const candidate of candidates) wantedDirs.add(path.posix.dirname(candidate.path));
+  const byDir = new Map<string, GoListPackage>();
+  for (const pkg of packages) byDir.set(importDir(pkg, module), pkg);
+  const moduleImports = new Set(byDir.keys());
+  const out = new Map<string, GoListPackage>();
+  const visit = (dir: string): void => {
+    const pkg = byDir.get(dir);
+    if (!pkg || out.has(dir)) return;
+    out.set(dir, pkg);
+    for (const imported of pkg.Imports ?? []) {
+      if (moduleImports.has(imported) && imported !== module.path) {
+        visit(importDir(byDir.get(imported) as GoListPackage, module));
+      }
+    }
+  };
+  for (const dir of wantedDirs) visit(dir);
+  return [...out.values()].sort((a, b) => cmp(a.ImportPath, b.ImportPath));
+}
+
+/** Build a C4 request from a map of root-relative path -> exact source text. */
+function requestFromTexts(root: string, module: GoModule, texts: Map<string, string>): BrgoRequest {
+  const byDir = new Map<string, { regular: string[]; test: string[] }>();
+  for (const file of [...texts.keys()].sort(cmp)) {
+    const dir = path.posix.dirname(file);
+    const entry = byDir.get(dir) ?? { regular: [], test: [] };
+    (file.endsWith("_test.go") ? entry.test : entry.regular).push(path.posix.basename(file));
+    byDir.set(dir, entry);
+  }
+  const packages = [...byDir].map(([dir, entry]) => ({
+    importPath: dir === "." ? module.path : `${module.path}/${dir}`,
+    dir: dir === "." ? root : path.join(root, ...dir.split("/")),
+    name: dir === "." ? (module.path.split("/").pop() ?? "main") : (path.posix.basename(dir) || "main"),
+    goFiles: entry.regular,
+    testGoFiles: entry.test,
+    xTestGoFiles: [],
+    imports: [],
+  }));
+  const sources: Record<string, string> = {};
+  for (const [file, text] of texts) sources[file] = text;
+  return { root, modulePath: module.path, packages, sources };
+}
+
+function declarationsOf(response: { packages: Array<{ decls: BrgoDeclaration[] }> }): BrgoDeclaration[] {
+  return response.packages.flatMap((pkg) => pkg.decls);
+}
+
+/** Map a diff hunk to the innermost top-level declaration containing its start line. */
+function hunkDeclaration(decls: BrgoDeclaration[], line: number): BrgoDeclaration | undefined {
+  return decls
+    .filter((decl) => decl.line <= line && line <= Math.max(decl.endLine, decl.line))
+    .sort((a, b) => (a.endLine - a.line) - (b.endLine - b.line) || cmp(a.id, b.id))[0];
+}
+
+function readText(root: string, file: string): string | undefined {
+  try {
+    return readFileSync(path.join(root, file), "utf8");
+  } catch {
+    return undefined;
+  }
+}
+
+/** Create a Go adapter bound to a specific environment (tests pass a fresh env object). */
+export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: GoAdapterOptions = {}): Adapter {
+  const cacheDir = options.cacheDir ?? brgoCacheDir();
+
+  function symbolGraph(
+    targets: readonly string[],
+    candidates: readonly FileRef[],
+    ctx: AdapterContext,
+    toolchain: GoToolchain,
+  ): Graph {
+    const listed = goList(ctx.root, toolchain, env);
+    const module = listed.module;
+    if (!listed.ok || !module || listed.packages.length === 0) return emptyGraph();
+    const packages = relevantPackages(targets, candidates, listed.packages, module);
+    if (packages.length === 0) return emptyGraph();
+    let exe: string;
+    try {
+      exe = ensureBrgo(toolchain, options.helperDir ?? helperDir(), cacheDir, env).exe;
+    } catch (error) {
+      ctx.warn(`brgo unavailable: ${error instanceof Error ? error.message : String(error)}`);
+      return emptyGraph();
+    }
+    const request: BrgoRequest = {
+      root: ctx.root,
+      modulePath: module.path,
+      packages: packages.map((pkg) => brgoInput(pkg, module.path)),
     };
-  },
-  moduleGraph: async () => notYet("moduleGraph"),
-  changedSymbols: async () => notYet("changedSymbols"),
-  resolveUses: async () => notYet("resolveUses"),
-  testSelector: async () => notYet("testSelector"),
-};
+    try {
+      return brgoGraph(ctx.root, callBrgo(exe, request, env), packages, module);
+    } catch (error) {
+      ctx.warn(`brgo analysis failed: ${error instanceof Error ? error.message : String(error)}`);
+      return emptyGraph();
+    }
+  }
+
+  return {
+    id: "go",
+    claims: (p) => p.endsWith(".go"),
+    async capabilities() {
+      const { toolchain, notes } = resolveGo(env);
+      if (!toolchain) {
+        return {
+          fidelity: "low",
+          toolchain: null,
+          available: false,
+          degradedReason: `go unavailable (${notes.join("; ")}). Install Go 1.21+ or set BLASTRADIUS_GO. Parse-only fallback will be used.`,
+        };
+      }
+      return {
+        fidelity: "high",
+        toolchain: `${toolchain.version} (${toolchain.exe})`,
+        available: true,
+        degradedReason: toolchain.onPath ? null : `go is not on PATH; using ${toolchain.exe}. Add its folder to PATH to silence this.`,
+      };
+    },
+    async moduleGraph(files, ctx) {
+      const goFiles = files.filter((file) => file.path.endsWith(".go"));
+      const { toolchain } = resolveGo(env);
+      if (!toolchain) return degradedGoGraph(ctx.root, goFiles, ctx.warn);
+      const listed = goList(ctx.root, toolchain, env);
+      if (!listed.ok || !listed.module || listed.packages.length === 0) {
+        return degradedGoGraph(ctx.root, goFiles, ctx.warn);
+      }
+      return moduleGraphFromList(ctx.root, goFiles, { packages: listed.packages, module: listed.module }, ctx.warn, env);
+    },
+    async resolveUses(targets, candidates, ctx) {
+      const { toolchain } = resolveGo(env);
+      if (!toolchain) return emptyGraph();
+      return symbolGraph(targets, candidates, ctx, toolchain);
+    },
+    async changedSymbols(diffs, ctx) {
+      if (diffs.length === 0) return [];
+      const { toolchain } = resolveGo(env);
+      const module = readModule(ctx.root);
+      if (!toolchain || !module) return [];
+
+      const newTexts = new Map<string, string>();
+      const oldTexts = new Map<string, string>();
+      for (const diff of diffs) {
+        const file = diff.status === "deleted" ? (diff.oldFile ?? diff.file) : diff.file;
+        const text = diff.status === "deleted"
+          ? diff.oldText
+          : (readText(ctx.root, file) ?? diff.oldText);
+        if (text !== undefined) newTexts.set(file, text);
+        if (diff.oldText !== undefined) oldTexts.set(file, diff.oldText);
+      }
+      if (newTexts.size === 0) return [];
+
+      let exe: string;
+      try {
+        exe = ensureBrgo(toolchain, options.helperDir ?? helperDir(), cacheDir, env).exe;
+      } catch {
+        return [];
+      }
+      let current: BrgoDeclaration[];
+      let previous: BrgoDeclaration[];
+      try {
+        current = declarationsOf(callBrgo(exe, requestFromTexts(ctx.root, module, newTexts), env));
+        previous = oldTexts.size === 0
+          ? []
+          : declarationsOf(callBrgo(exe, requestFromTexts(ctx.root, module, oldTexts), env));
+      } catch {
+        return [];
+      }
+      const previousBySignature = new Map(previous.map((decl) => [decl.id, decl.signature]));
+
+      const out: ChangedSymbol[] = [];
+      for (const diff of diffs) {
+        const file = diff.status === "deleted" ? (diff.oldFile ?? diff.file) : diff.file;
+        const decls = current.filter((decl) => decl.file === file);
+        const hunks = diff.hunks.length > 0
+          ? diff.hunks
+          : [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1 }];
+        for (const hunk of hunks) {
+          const start = hunk.newLines > 0 ? hunk.newStart : hunk.oldStart;
+          const decl = hunkDeclaration(decls, start);
+          if (!decl) continue;
+          let changeType: ChangedSymbol["changeType"];
+          if (diff.status === "added") changeType = "added";
+          else if (diff.status === "deleted") changeType = "deleted";
+          else if (!previousBySignature.has(decl.id)) changeType = "added";
+          else if (previousBySignature.get(decl.id) !== decl.signature) changeType = "signature";
+          else changeType = "body";
+          const text = newTexts.get(file);
+          out.push({
+            id: decl.id,
+            file: decl.file,
+            line: decl.line,
+            symbol: decl.name,
+            kind: declarationKind(decl, text),
+            language: "go",
+            exported: decl.exported,
+            changeType,
+            hunks: [[start, start + Math.max((hunk.newLines > 0 ? hunk.newLines : hunk.oldLines) - 1, 0)]],
+          });
+        }
+      }
+      return out.sort((a, b) => cmp(a.file, b.file) || a.line - b.line || cmp(a.id, b.id));
+    },
+    async testSelector(): Promise<TestSelector> {
+      return {
+        isTestFile: (p) => p.endsWith("_test.go"),
+        plan: async () => [],
+      };
+    },
+  };
+}
+
+/** Shared adapter instance (the registry's M1 entry point). */
+export const goAdapter: Adapter = createGoAdapter();

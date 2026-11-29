@@ -47,11 +47,11 @@ func analyze(input request) []result {
 		names: make(map[string]map[string]string),
 	}
 	for _, p := range input.Packages {
-		a.add(input.Root, p, append(slices.Clone(p.GoFiles), p.TestGoFiles...))
+		a.add(input.Root, p, append(slices.Clone(p.GoFiles), p.TestGoFiles...), input.Sources)
 		if len(p.XTestGoFiles) > 0 {
 			a.add(input.Root, packageInput{
 				ImportPath: p.ImportPath + "_test", Dir: p.Dir, Name: p.Name + "_test",
-			}, p.XTestGoFiles)
+			}, p.XTestGoFiles, input.Sources)
 		}
 	}
 	paths := make([]string, 0, len(a.units))
@@ -74,7 +74,7 @@ func analyze(input request) []result {
 	return results
 }
 
-func (a *analyzer) add(root string, p packageInput, files []string) {
+func (a *analyzer) add(root string, p packageInput, files []string, sources map[string]string) {
 	u := &unit{packageInput: p, deps: slices.Clone(p.Imports), result: result{
 		ImportPath: p.ImportPath, Errors: []string{}, Decls: []declaration{}, Refs: []reference{},
 		Registrations: []registration{}, GRPC: []grpcRegistration{}, Dynamic: []dynamicSite{},
@@ -91,7 +91,11 @@ func (a *analyzer) add(root string, p packageInput, files []string) {
 			continue
 		}
 		rel = filepath.ToSlash(rel)
-		file, err := parser.ParseFile(a.fset, filename, nil, parser.AllErrors)
+		var text any
+		if supplied, ok := sources[rel]; ok {
+			text = supplied
+		}
+		file, err := parser.ParseFile(a.fset, filename, text, parser.AllErrors)
 		if err != nil {
 			u.Errors = append(u.Errors, strings.ReplaceAll(err.Error(), filename, rel))
 			continue

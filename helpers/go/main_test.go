@@ -161,6 +161,22 @@ func TestReviewCases(t *testing.T) {
 	})
 }
 
+func TestSourcesOverride(t *testing.T) {
+	req := serviceRequest(t)
+	req.Packages = req.Packages[1:] // only the in-module cart package
+	const edited = "package cart\n\nfunc Overridden() int { return 1 }\n"
+	req.Sources = map[string]string{"cart/cart.go": edited}
+	pkg := analyze(req)[0]
+	if !slices.ContainsFunc(pkg.Decls, func(d declaration) bool {
+		return d.ID == "cart/cart.go#Overridden" && d.Kind == "func" && d.Signature == "func Overridden() int"
+	}) {
+		t.Fatalf("sources override was not parsed: %+v", pkg.Decls)
+	}
+	if slices.ContainsFunc(pkg.Decls, func(d declaration) bool { return d.ID == "cart/cart.go#Total" }) {
+		t.Fatal("disk contents were used instead of the supplied source")
+	}
+}
+
 func requireRefs(t *testing.T, pkg result, from, to, kind string, want int) {
 	t.Helper()
 	count := 0

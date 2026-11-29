@@ -14,3 +14,14 @@ the helper directory to analyze it.
 Call references use kind "call". Other selector references use kind "selector".
 Route registrations use a null handler when the handler has no resolved
 declaration. gRPC registrations identify the in-module implementation type.
+
+## Optional `sources` field (C4 extension)
+
+The request may carry `"sources": {"<posix relative path>": "<go source text>"}`.
+When a path is present, `brgo` parses that text instead of reading the file from
+disk. Nothing is written to the analysed project. The adapter uses this for
+`changedSymbols`: it supplies the uncommitted text for edited files and the
+previous text for deletions, then compares the reported `signature` values to
+classify each change as `body`, `signature`, `added` or `deleted`. Keys use the
+same posix, root-relative paths as the `file` fields in the response. Unknown
+keys are ignored; files without an entry are read from disk as before.

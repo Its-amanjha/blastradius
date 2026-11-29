@@ -12,6 +12,11 @@ type request struct {
 	Root       string
 	ModulePath string
 	Packages   []packageInput
+	// Sources is optional. A key is a posix path relative to Root; its value is
+	// the exact text to parse instead of reading that file from disk. This lets
+	// the adapter analyse uncommitted edits (including deletions) without
+	// writing anything to the analysed project.
+	Sources map[string]string
 }
 
 type packageInput struct {

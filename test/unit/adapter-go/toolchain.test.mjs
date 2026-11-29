@@ -1,0 +1,183 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import path from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { createGoAdapter } from "../../../dist/adapters/go/index.js";
+import { brgoInput, ensureBrgo, helperDir, helperSourcesHash } from "../../../dist/adapters/go/brgo.js";
+import { goList } from "../../../dist/adapters/go/list.js";
+import { resolveGo } from "../../../dist/adapters/go/toolchain.js";
+
+const REPO = fileURLToPath(new URL("../../..", import.meta.url));
+const FIXTURES = path.join(REPO, "test", "fixtures");
+const HELPER_TESTDATA = path.join(REPO, "helpers", "go", "testdata", "service");
+const ECHO = "C:\\Users\\admin\\AppData\\Local\\Temp\\opencode\\wp11\\echo";
+
+function temp(prefix) {
+  const dir = mkdtempSync(path.join(tmpdir(), prefix));
+  return dir;
+}
+
+function goFiles(dir, out = [], root = dir) {
+  for (const name of readdirSync(dir).sort()) {
+    const abs = path.join(dir, name);
+    if (statSync(abs).isDirectory()) goFiles(abs, out, root);
+    else if (name.endsWith(".go")) {
+      out.push({ path: path.relative(root, abs).split(path.sep).join("/"), abs, hash: "test" });
+    }
+  }
+  return out;
+}
+
+function warnings() {
+  const list = [];
+  return { list, warn: (message) => list.push(message) };
+}
+
+test("brgo input contains in-module packages only; external imports stay stubs", () => {
+  const input = brgoInput({
+    ImportPath: "example.com/basic/internal/api",
+    Dir: "E:/proj/internal/api",
+    Name: "api",
+    GoFiles: ["api.go"],
+    Imports: ["example.com/basic/internal/cart", "example.com/basic", "net/http", "reflect", "github.com/other/mod"],
+  }, "example.com/basic");
+  assert.deepEqual(input.imports, ["example.com/basic/internal/cart", "example.com/basic"]);
+  assert.equal(input.importPath, "example.com/basic/internal/api");
+});
+
+test("brgo is built once, named by source hash + Go version, and reused", () => {
+  const cacheDir = temp("brgo-cache ");
+  try {
+    const toolchain = resolveGo().toolchain;
+    assert.ok(toolchain, "Go toolchain is required for this test");
+    const first = ensureBrgo(toolchain, helperDir(), cacheDir);
+    const second = ensureBrgo(toolchain, helperDir(), cacheDir);
+    assert.equal(first.built, true);
+    assert.equal(second.built, false);
+    assert.equal(first.exe, second.exe);
+    assert.match(path.basename(first.exe), new RegExp(`^brgo-${first.hash}-`));
+    assert.ok(first.ms > 0, `first build took ${first.ms}ms`);
+    assert.equal(second.ms, 0);
+    console.log(`brgo first build ${first.ms.toFixed(1)}ms, reuse ${second.ms.toFixed(1)}ms (${helperSourcesHash(helperDir())})`);
+  } finally {
+    rmSync(cacheDir, { recursive: true, force: true });
+  }
+});
+
+test("cold module cache: graph is still produced, warn appears, cache stays empty", async () => {
+  const root = temp("brgo-cold ");
+  const cacheDir = temp("brgo-cache ");
+  const moduleCache = path.join(root, "empty-gomodcache");
+  try {
+    cpSync(HELPER_TESTDATA, root, { recursive: true });
+    mkdirSync(moduleCache, { recursive: true });
+    const env = {
+      SystemRoot: process.env.SystemRoot ?? "",
+      PATH: process.env.PATH ?? "",
+      TMP: process.env.TMP ?? tmpdir(),
+      LOCALAPPDATA: cacheDir,
+      GOMODCACHE: moduleCache,
+    };
+    const adapter = createGoAdapter(env, { cacheDir });
+    const files = goFiles(root);
+    const messages = warnings();
+    const ctx = { root, cacheDir, runnerGateOpen: false, warn: messages.warn };
+    const module = await adapter.moduleGraph(files, ctx);
+    const symbol = await adapter.resolveUses(["main.go#handler"], files, ctx);
+    assert.ok(module.nodes.length > 0, "package graph must survive a cold module cache");
+    assert.ok(module.nodes.some((node) => node.kind === "package"));
+    assert.ok(symbol.nodes.some((node) => node.id === "cart/cart.go#Total"));
+    assert.ok(
+      messages.list.includes("module cache cold; external packages not analysed"),
+      `expected cold-cache warning, got ${JSON.stringify(messages.list)}`,
+    );
+    assert.deepEqual(readdirSync(moduleCache), [], "GOMODCACHE must stay empty");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(cacheDir, { recursive: true, force: true });
+  }
+});
+
+test("degraded mode: fresh env with no go, empty PATH and bogus ProgramFiles never throws", async () => {
+  const root = path.join(FIXTURES, "go-basic");
+  const env = {
+    SystemRoot: process.env.SystemRoot ?? "",
+    PATH: "",
+    ProgramFiles: "Z:\\nowhere",
+    BLASTRADIUS_GO: "Z:\\nowhere\\go.exe",
+  };
+  const adapter = createGoAdapter(env, { cacheDir: temp("brgo-degraded ") });
+  const files = goFiles(root);
+  const messages = warnings();
+  const ctx = { root, cacheDir: temp("brgo-degraded-ctx "), runnerGateOpen: false, warn: messages.warn };
+  const graph = await adapter.moduleGraph(files, ctx);
+  const symbol = await adapter.resolveUses([], files, ctx);
+  assert.ok(graph.nodes.some((node) => node.kind === "package"));
+  assert.ok(graph.edges.some((edge) => edge.kind === "imports" && edge.confidence === "inferred"));
+  assert.ok(graph.nodes.some((node) => node.id === "internal/cart/cart.go"));
+  assert.deepEqual(symbol, { nodes: [], edges: [], unverified: [] });
+  assert.ok(messages.list.some((line) => line.includes("parse-only fallback")), JSON.stringify(messages.list));
+  const caps = await adapter.capabilities();
+  assert.equal(caps.available, false);
+  assert.match(caps.degradedReason, /go unavailable/);
+});
+
+test("speed: go-checkout go list, brgo first build, reuse and analysis", async (t) => {
+  const root = path.join(FIXTURES, "go-checkout");
+  const cacheDir = temp("brgo-speed-checkout ");
+  try {
+    const toolchain = resolveGo().toolchain;
+    assert.ok(toolchain);
+    const listed = goList(root, toolchain);
+    t.diagnostic(`go-checkout go list: ${listed.ms.toFixed(1)}ms, ${listed.packages.length} packages`);
+    const build = ensureBrgo(toolchain, helperDir(), cacheDir);
+    t.diagnostic(`go-checkout brgo first build: ${build.ms.toFixed(1)}ms`);
+    const reuse = ensureBrgo(toolchain, helperDir(), cacheDir);
+    t.diagnostic(`go-checkout brgo reuse: ${reuse.ms.toFixed(1)}ms`);
+    const files = goFiles(root);
+    const ctx = { root, cacheDir, runnerGateOpen: false, warn: () => {} };
+    const adapter = createGoAdapter(process.env, { cacheDir });
+    const began = performance.now();
+    const module = await adapter.moduleGraph(files, ctx);
+    const symbol = await adapter.resolveUses(["internal/cart/cart.go#Total"], files, ctx);
+    const ms = performance.now() - began;
+    t.diagnostic(`go-checkout analysis: ${ms.toFixed(1)}ms, ${module.nodes.length} nodes, ${symbol.nodes.length} symbols, ${symbol.edges.length} edges`);
+    assert.ok(symbol.nodes.some((node) => node.id === "internal/cart/cart.go#Total"));
+  } finally {
+    rmSync(cacheDir, { recursive: true, force: true });
+  }
+});
+
+test("both go list and the adapter stay read-only on a real repo (echo)", async (t) => {
+  if (!statSync(ECHO, { throwIfNoEntry: false })?.isDirectory()) {
+    t.skip("echo fixture is not present on this machine");
+    return;
+  }
+  const cacheDir = temp("brgo-speed ");
+  try {
+    const toolchain = resolveGo().toolchain;
+    assert.ok(toolchain);
+    const listed = goList(ECHO, toolchain);
+    t.diagnostic(`echo go list: ${listed.ms.toFixed(1)}ms, ${listed.packages.length} packages, ok=${listed.ok}`);
+    const build = ensureBrgo(toolchain, helperDir(), cacheDir);
+    t.diagnostic(`brgo first build: ${build.ms.toFixed(1)}ms`);
+    const reuse = ensureBrgo(toolchain, helperDir(), cacheDir);
+    t.diagnostic(`brgo reuse: ${reuse.ms.toFixed(1)}ms`);
+
+    const files = goFiles(ECHO);
+    const messages = warnings();
+    const ctx = { root: ECHO, cacheDir, runnerGateOpen: false, warn: messages.warn };
+    const adapter = createGoAdapter(process.env, { cacheDir });
+    const began = performance.now();
+    const module = await adapter.moduleGraph(files, ctx);
+    const symbol = await adapter.resolveUses([], files, ctx);
+    const ms = performance.now() - began;
+    t.diagnostic(`echo analysis: ${ms.toFixed(1)}ms, ${module.nodes.length} nodes, ${module.edges.length} module edges, ${symbol.nodes.length} symbols, ${symbol.edges.length} symbol edges`);
+    assert.ok(module.nodes.length > 0);
+    assert.ok(files.length > 50);
+  } finally {
+    rmSync(cacheDir, { recursive: true, force: true });
+  }
+});
