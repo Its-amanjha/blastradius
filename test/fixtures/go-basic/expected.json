@@ -1,0 +1,70 @@
+{
+  "fixture": "go-basic",
+  "language": "go",
+  "covers": [
+    "M4: two packages (internal/cart, internal/api) plus _test.go files",
+    "M4: package graph is correct (api imports cart)",
+    "M4: one interface method call is unverified / interface-call",
+    "M4: one reflect.ValueOf(f).Call(nil) is unverified / reflect",
+    "M4: no entry points exist, so a proven dependent is med, not high",
+    "M1: internal/broken/broken.go does not parse and the run survives it"
+  ],
+  "nodes": [
+    { "id": "internal/api/api.go", "kind": "file", "file": "internal/api/api.go", "line": 1, "granularity": "file" },
+    { "id": "internal/api/api.go#CallDynamic", "kind": "function", "file": "internal/api/api.go", "line": 24, "endLine": 27, "exported": true, "granularity": "symbol" },
+    { "id": "internal/api/api.go#Checkout", "kind": "function", "file": "internal/api/api.go", "line": 11, "endLine": 13, "exported": true, "granularity": "symbol" },
+    { "id": "internal/api/api.go#UnitPrice", "kind": "function", "file": "internal/api/api.go", "line": 17, "endLine": 20, "exported": true, "granularity": "symbol" },
+    { "id": "internal/api/api_test.go", "kind": "file", "file": "internal/api/api_test.go", "line": 1, "granularity": "file" },
+    { "id": "internal/api/api_test.go#TestCallDynamic", "kind": "test", "file": "internal/api/api_test.go", "line": 22, "endLine": 26, "isTest": true, "granularity": "symbol" },
+    { "id": "internal/api/api_test.go#TestCheckout", "kind": "test", "file": "internal/api/api_test.go", "line": 9, "endLine": 14, "isTest": true, "granularity": "symbol" },
+    { "id": "internal/api/api_test.go#TestUnitPrice", "kind": "test", "file": "internal/api/api_test.go", "line": 16, "endLine": 20, "isTest": true, "granularity": "symbol" },
+    { "id": "internal/broken/broken.go", "kind": "file", "file": "internal/broken/broken.go", "line": 1, "granularity": "file" },
+    { "id": "internal/cart/cart.go", "kind": "file", "file": "internal/cart/cart.go", "line": 1, "granularity": "file" },
+    { "id": "internal/cart/cart.go#FixedPrice", "kind": "struct", "file": "internal/cart/cart.go", "line": 17, "endLine": 19, "exported": true, "granularity": "symbol" },
+    { "id": "internal/cart/cart.go#FixedPrice.Price", "kind": "method", "file": "internal/cart/cart.go", "line": 22, "endLine": 24, "exported": true, "granularity": "symbol" },
+    { "id": "internal/cart/cart.go#Item", "kind": "struct", "file": "internal/cart/cart.go", "line": 5, "endLine": 9, "exported": true, "granularity": "symbol" },
+    { "id": "internal/cart/cart.go#LineTotal", "kind": "function", "file": "internal/cart/cart.go", "line": 27, "endLine": 29, "exported": true, "granularity": "symbol" },
+    { "id": "internal/cart/cart.go#Pricer", "kind": "struct", "file": "internal/cart/cart.go", "line": 12, "endLine": 14, "exported": true, "granularity": "symbol" },
+    { "id": "internal/cart/cart.go#Total", "kind": "function", "file": "internal/cart/cart.go", "line": 32, "endLine": 38, "exported": true, "granularity": "symbol" },
+    { "id": "internal/cart/cart_test.go", "kind": "file", "file": "internal/cart/cart_test.go", "line": 1, "granularity": "file" },
+    { "id": "internal/cart/cart_test.go#TestFixedPrice", "kind": "test", "file": "internal/cart/cart_test.go", "line": 18, "endLine": 23, "isTest": true, "granularity": "symbol" },
+    { "id": "internal/cart/cart_test.go#TestLineTotal", "kind": "test", "file": "internal/cart/cart_test.go", "line": 12, "endLine": 16, "isTest": true, "granularity": "symbol" },
+    { "id": "internal/cart/cart_test.go#TestTotal", "kind": "test", "file": "internal/cart/cart_test.go", "line": 5, "endLine": 10, "isTest": true, "granularity": "symbol" },
+    { "id": "internal/odd dir/loader.go", "kind": "file", "file": "internal/odd dir/loader.go", "line": 1, "granularity": "file" },
+    { "id": "pkg:internal/api", "kind": "package", "file": "internal/api", "line": 1, "granularity": "package" },
+    { "id": "pkg:internal/broken", "kind": "package", "file": "internal/broken", "line": 1, "granularity": "package" },
+    { "id": "pkg:internal/cart", "kind": "package", "file": "internal/cart", "line": 1, "granularity": "package" }
+  ],
+  "edges": [
+    { "from": "internal/api/api.go#Checkout", "to": "internal/cart/cart.go#Total", "kind": "calls", "confidence": "resolved", "file": "internal/api/api.go", "line": 12 },
+    { "from": "internal/api/api_test.go", "to": "internal/api/api.go", "kind": "tests", "confidence": "resolved", "file": "internal/api/api_test.go", "line": 1 },
+    { "from": "internal/api/api_test.go#TestCallDynamic", "to": "internal/api/api.go#CallDynamic", "kind": "calls", "confidence": "resolved", "file": "internal/api/api_test.go", "line": 23 },
+    { "from": "internal/api/api_test.go#TestCheckout", "to": "internal/api/api.go#Checkout", "kind": "calls", "confidence": "resolved", "file": "internal/api/api_test.go", "line": 11 },
+    { "from": "internal/api/api_test.go#TestUnitPrice", "to": "internal/api/api.go#UnitPrice", "kind": "calls", "confidence": "resolved", "file": "internal/api/api_test.go", "line": 17 },
+    { "from": "internal/cart/cart.go#Total", "to": "internal/cart/cart.go#LineTotal", "kind": "calls", "confidence": "resolved", "file": "internal/cart/cart.go", "line": 35 },
+    { "from": "internal/cart/cart_test.go", "to": "internal/cart/cart.go", "kind": "tests", "confidence": "resolved", "file": "internal/cart/cart_test.go", "line": 1 },
+    { "from": "internal/cart/cart_test.go#TestFixedPrice", "to": "internal/cart/cart.go#FixedPrice.Price", "kind": "calls", "confidence": "resolved", "file": "internal/cart/cart_test.go", "line": 20 },
+    { "from": "internal/cart/cart_test.go#TestLineTotal", "to": "internal/cart/cart.go#LineTotal", "kind": "calls", "confidence": "resolved", "file": "internal/cart/cart_test.go", "line": 13 },
+    { "from": "internal/cart/cart_test.go#TestTotal", "to": "internal/cart/cart.go#Total", "kind": "calls", "confidence": "resolved", "file": "internal/cart/cart_test.go", "line": 7 },
+    { "from": "pkg:internal/api", "to": "pkg:internal/cart", "kind": "imports", "confidence": "inferred", "file": "internal/api/api.go", "line": 7 }
+  ],
+  "entries": [],
+  "unverified": [
+    { "file": "internal/api/api.go", "line": 19, "reasonContains": "interface" },
+    { "file": "internal/api/api.go", "line": 25, "reasonContains": "reflect" }
+  ],
+  "scenarios": [
+    {
+      "name": "change Total body",
+      "change": { "file": "internal/cart/cart.go", "symbol": "Total", "changeType": "body" },
+      "affected": [
+        { "id": "internal/api/api.go#Checkout", "parent": "internal/cart/cart.go#Total", "distance": 1, "risk": "med", "confidence": "resolved", "why": "calls cart.Total" },
+        { "id": "pkg:internal/api", "parent": "pkg:internal/cart", "distance": 1, "risk": "med", "confidence": "inferred", "why": "imports internal/cart" }
+      ],
+      "tests": [
+        { "file": "internal/cart/cart_test.go", "confidence": "resolved", "reason": "in-package test of Total (go test ./internal/cart)", "command": "go test ./internal/cart" },
+        { "file": "internal/api/api_test.go", "confidence": "resolved", "reason": "package api calls cart.Total (go test ./internal/api)", "command": "go test ./internal/api" }
+      ]
+    }
+  ]
+}
