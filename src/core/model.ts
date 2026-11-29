@@ -12,9 +12,12 @@ export type Risk = "high" | "med" | "low";
 
 export type NodeKind =
   | "file" | "module" | "package" | "function" | "class" | "struct" | "method"
-  | "component" | "hook" | "route" | "task" | "test";
+  | "component" | "hook" | "route" | "task" | "test" | "interface" | "type";
 
-export type EdgeKind = "imports" | "calls" | "renders" | "extends" | "implements" | "tests" | "decorates";
+export type EdgeKind =
+  | "imports" | "calls" | "renders" | "extends" | "implements" | "tests" | "decorates"
+  /** a non-call use: function passed as a value, type reference, constant read */
+  | "references";
 
 export type Granularity = "symbol" | "file" | "package";
 

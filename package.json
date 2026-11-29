@@ -18,7 +18,9 @@
     "test": "npm run build && node --test \"test/unit/**/*.test.mjs\""
   },
   "devDependencies": {
-    "@types/node": "20.19.43",
+    "@types/node": "20.19.43"
+  },
+  "dependencies": {
     "typescript": "6.0.3"
   }
 }
