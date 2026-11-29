@@ -1,0 +1,202 @@
+/**
+ * `changedSymbols` for Python: map diff hunks to the innermost def/class, then classify the
+ * change with the helper's canonical `signature` (signature vs body) plus added/deleted.
+ *
+ * Old revisions are parsed from `git show` text through the helper's `sources` extension, so
+ * nothing is written to disk and the analysed project is never executed.
+ */
+
+import type { AdapterContext, FileDiff } from "../../core/adapter.js";
+import type { ChangedSymbol, ChangeType, NodeKind } from "../../core/model.js";
+import { compareStrings } from "../../core/paths.js";
+import { isTestFile } from "./modules.js";
+import type { FileFacts, PyDecl } from "./facts.js";
+import { runHelper } from "./facts.js";
+import { nodeKindOf } from "./project.js";
+import type { PythonToolchain } from "./toolchain.js";
+
+type Range = [number, number];
+
+interface DeclSpan {
+  qualname: string;
+  decl: PyDecl;
+  /** First line of the declaration, decorators included. */
+  start: number;
+}
+
+function spans(facts: FileFacts | null): DeclSpan[] {
+  if (!facts) return [];
+  return facts.decls.map((decl) => ({
+    qualname: decl.qualname,
+    decl,
+    start: Math.min(decl.line, ...(decl.decoratorLines.length > 0 ? decl.decoratorLines : [decl.line])),
+  }));
+}
+
+/** Innermost declaration whose [start, endLine] overlaps the hunk. */
+function innermost(list: DeclSpan[], range: Range): DeclSpan | null {
+  let best: DeclSpan | null = null;
+  for (const span of list) {
+    if (span.start > range[1] || span.decl.endLine < range[0]) continue;
+    if (!best || span.start >= best.start) best = span;
+  }
+  return best;
+}
+
+function collectByQualname(
+  diff: FileDiff,
+  oldFacts: FileFacts | null,
+  newFacts: FileFacts | null,
+): Map<string, { hunks: Range[]; oldSpan: DeclSpan | null; newSpan: DeclSpan | null }> {
+  const oldSpans = spans(oldFacts);
+  const newSpans = spans(newFacts);
+  const byKey = new Map<string, { hunks: Range[]; oldSpan: DeclSpan | null; newSpan: DeclSpan | null }>();
+
+  const add = (key: string, range: Range, oldSpan: DeclSpan | null, newSpan: DeclSpan | null): void => {
+    const entry = byKey.get(key) ?? { hunks: [], oldSpan, newSpan };
+    entry.hunks.push(range);
+    if (oldSpan && !entry.oldSpan) entry.oldSpan = oldSpan;
+    if (newSpan && !entry.newSpan) entry.newSpan = newSpan;
+    byKey.set(key, entry);
+  };
+
+  for (const hunk of diff.hunks) {
+    // A hunk with no new lines (or any hunk of a deleted file) belongs to the old text; the
+    // other side is found by qualname so signature-vs-body comparison still works.
+    const deletionOnly = diff.status === "deleted" || (hunk.newLines === 0 && hunk.oldLines > 0);
+    const range: Range = deletionOnly
+      ? [hunk.oldStart, hunk.oldLines > 0 ? hunk.oldStart + hunk.oldLines - 1 : hunk.oldStart]
+      : [hunk.newStart, hunk.newLines > 0 ? hunk.newStart + hunk.newLines - 1 : hunk.newStart];
+    const refSpan = deletionOnly ? innermost(oldSpans, range) : innermost(newSpans, range);
+    const counterpart = refSpan
+      ? (deletionOnly ? newSpans : oldSpans).find((span) => span.qualname === refSpan.qualname) ?? null
+      : null;
+    const oldSpan = deletionOnly ? refSpan : counterpart;
+    const newSpan = deletionOnly ? counterpart : refSpan;
+    const key = newSpan?.qualname ?? oldSpan?.qualname ?? "";
+    add(key, range, oldSpan, newSpan);
+  }
+  return byKey;
+}
+
+function classify(
+  diff: FileDiff,
+  key: string,
+  oldSpan: DeclSpan | null,
+  newSpan: DeclSpan | null,
+): ChangeType {
+  if (diff.status === "deleted") return "deleted";
+  if (key === "") return diff.status === "added" ? "added" : "body";
+  if (!oldSpan) return "added";
+  if (!newSpan) return "deleted";
+  const oldDecl = oldSpan.decl;
+  const newDecl = newSpan.decl;
+  if (oldDecl.signature !== newDecl.signature) return "signature";
+  if (oldDecl.decorators.join("|") !== newDecl.decorators.join("|")) return "signature";
+  return "body";
+}
+
+function kindOf(decl: DeclSpan | null, file: string): NodeKind {
+  return decl ? nodeKindOf(decl.decl, isTestFile(file)) : "file";
+}
+
+function exportedOf(decl: DeclSpan | null, file: string): boolean {
+  if (!decl) return false;
+  return !decl.decl.name.startsWith("_") && !isTestFile(file);
+}
+
+function mergeHunks(ranges: Range[]): Range[] {
+  const sorted = [...ranges].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const out: Range[] = [];
+  for (const range of sorted) {
+    const last = out[out.length - 1];
+    if (last && range[0] <= last[1] + 1) {
+      last[1] = Math.max(last[1], range[1]);
+      continue;
+    }
+    out.push([range[0], range[1]]);
+  }
+  return out;
+}
+
+/**
+ * Per-diff facts for the old (from `diff.oldText`) and new (from disk) side, in two helper
+ * calls at most.
+ */
+function readFacts(
+  toolchain: PythonToolchain,
+  root: string,
+  diffs: FileDiff[],
+): { old: Map<string, FileFacts>; current: Map<string, FileFacts> } {
+  const old = new Map<string, FileFacts>();
+  const current = new Map<string, FileFacts>();
+  const sources: Record<string, string> = {};
+  const newPaths: string[] = [];
+
+  for (const diff of diffs) {
+    if (diff.oldText !== undefined) sources[diff.file] = diff.oldText;
+    if (diff.status !== "deleted") newPaths.push(diff.file);
+  }
+  if (Object.keys(sources).length > 0) {
+    const result = runHelper(toolchain, root, Object.keys(sources), sources);
+    if (result.ok) for (const facts of result.files) old.set(facts.file, facts);
+  }
+  if (newPaths.length > 0) {
+    const result = runHelper(toolchain, root, newPaths);
+    if (result.ok) for (const facts of result.files) current.set(facts.file, facts);
+  }
+  return { old, current };
+}
+
+/** Never throws: a file that cannot be read or parsed simply contributes no symbols. */
+export function changedSymbolsFor(
+  toolchain: PythonToolchain,
+  diffs: FileDiff[],
+  ctx: AdapterContext,
+): ChangedSymbol[] {
+  const py = diffs.filter((diff) => diff.file.endsWith(".py"));
+  if (py.length === 0) return [];
+  const { old, current } = readFacts(toolchain, ctx.root, py);
+  const out: ChangedSymbol[] = [];
+
+  for (const diff of py) {
+    const oldFacts = old.get(diff.file) ?? null;
+    const newFacts = diff.status === "deleted" ? null : current.get(diff.file) ?? null;
+    if (diff.status !== "deleted" && (newFacts === null || newFacts.error !== null)) {
+      // Unparseable new revision: still report the file so the change is not lost.
+      out.push({
+        id: diff.file,
+        file: diff.file,
+        line: diff.hunks[0]?.newStart ?? 1,
+        symbol: "",
+        kind: "file",
+        language: "python",
+        exported: false,
+        changeType: diff.status === "added" ? "added" : "body",
+        hunks: mergeHunks(diff.hunks.map((h): Range => [h.newStart, Math.max(h.newStart, h.newStart + h.newLines - 1)])),
+      });
+      continue;
+    }
+
+    const byKey = collectByQualname(diff, oldFacts, newFacts);
+    for (const [key, entry] of byKey) {
+      const changeType = classify(diff, key, entry.oldSpan, entry.newSpan);
+      const decl = entry.newSpan ?? entry.oldSpan;
+      const line = decl ? decl.decl.line : (entry.hunks[0]?.[0] ?? 1);
+      out.push({
+        id: key === "" ? diff.file : `${diff.file}#${key}`,
+        file: diff.file,
+        line,
+        symbol: key,
+        kind: kindOf(decl, diff.file),
+        language: "python",
+        exported: exportedOf(decl, diff.file),
+        changeType,
+        hunks: mergeHunks(entry.hunks),
+      });
+    }
+  }
+
+  return out.sort((a, b) => compareStrings(a.file, b.file) || a.line - b.line || compareStrings(a.symbol, b.symbol));
+}
+

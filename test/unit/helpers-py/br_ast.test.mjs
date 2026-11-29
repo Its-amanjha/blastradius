@@ -112,12 +112,16 @@ test("br_ast helper emits the C3 document for tiny files", { skip }, () => {
   assert.equal(cart.imports[2].star, true);
   assert.equal(cart.imports[2].scope, "module");
 
+  const call = cart.calls.find((c) => c.callee === "calculate_total");
   assert.deepEqual(
-    cart.calls.find((call) => call.callee === "calculate_total"),
+    { line: call.line, scope: call.scope, callee: call.callee },
     { line: 13, scope: "Cart.total", callee: "calculate_total" },
   );
+  assert.deepEqual(call.args, [{ text: "self.items", dotted: "self.items" }]);
+  assert.deepEqual(call.keywords, {});
   assert.deepEqual(cart.assigns, [{ line: 5, name: "router", value: "APIRouter" }]);
   assert.deepEqual(cart.dunderAll, ["total"]);
+  assert.equal(cart.dunderAllLine, 7);
   assert.equal(cart.mainBlock, true);
   assert.deepEqual(
     cart.dynamic.map((item) => [item.line, item.reason]),

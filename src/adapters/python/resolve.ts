@@ -1,0 +1,363 @@
+/**
+ * Symbol-level resolution for Python (PRD §7.3): same-module calls, from/import calls,
+ * `self`/`super()` within the hierarchy, class inheritance, name-match and pytest fixtures.
+ *
+ * Confidence rules:
+ *   resolved  - same module / same class hierarchy / module-level `from m import f` + `f()`
+ *   inferred  - `__init__.py` re-export, function-scope or `try` import, aliasing, fixtures
+ *   name-match- an unresolved bare call to a name a target also has (CONTRACTS C6.3)
+ */
+
+import type { FileRef } from "../../core/adapter.js";
+import type { Confidence, GraphEdge, NodeId } from "../../core/model.js";
+import type { FileFacts, PyCall, PyDynamic } from "./facts.js";
+import { dirOf, isTestFile } from "./modules.js";
+import { classOfScope, fixtureDecorator, isFixtureDecl, isTaskDecl, Project, type ResolvedName } from "./project.js";
+
+export interface Targets {
+  ids: Set<NodeId>;
+  byName: Map<string, NodeId[]>;
+}
+
+export function makeTargets(ids: NodeId[]): Targets {
+  const byName = new Map<string, NodeId[]>();
+  for (const id of ids) {
+    const hash = id.lastIndexOf("#");
+    if (hash < 0) continue;
+    const qualname = id.slice(hash + 1);
+    const name = qualname.slice(qualname.lastIndexOf(".") + 1);
+    const list = byName.get(name);
+    if (list) list.push(id);
+    else byName.set(name, [id]);
+  }
+  return { ids: new Set(ids), byName };
+}
+
+const DYNAMIC_REASONS: Record<string, string> = {
+  getattr: "getattr(obj, name)()",
+  "globals-subscript": "globals()[...]",
+  "importlib-var": "dynamic import (importlib.import_module(var))",
+  getfixturevalue: "request.getfixturevalue(...)",
+  "subscript-call": "computed call target (obj[key]())",
+  "dynamic-call": "computed call target",
+  "star-import": "star import (from m import *)",
+  "exec-eval": "exec()/eval()",
+};
+
+const TASK_CALL_TAILS = new Set(["delay", "apply_async", "delay_on_commit", "signature"]);
+
+export interface ResolveOptions {
+  /** When non-empty, only edges that point at one of these ids are emitted. */
+  targets: Targets;
+  /** Load conftest.py files for fixture matching (needs the project file list). */
+  fixtures: boolean;
+}
+
+/** Declarations, inheritance, calls, references, fixtures and unverified sites. */
+export function resolveSymbols(project: Project, candidates: FileRef[], options: ResolveOptions): void {
+  const filter = options.targets.ids.size > 0;
+  const emit = (edge: GraphEdge): void => {
+    if (filter && !options.targets.ids.has(edge.to)) return;
+    project.addEdge(edge);
+  };
+
+  for (const ref of candidates) {
+    project.declsOf(ref.path);
+  }
+  for (const ref of candidates) {
+    const facts = project.factsOf(ref.path);
+    if (!facts || facts.error !== null) continue;
+    resolveExtends(project, ref.path, emit);
+    resolveCalls(project, ref.path, facts, options.targets, emit);
+  }
+  if (options.fixtures) resolveFixtures(project, candidates, emit);
+}
+
+function nodeIdOf(project: Project, file: string, scope: string): NodeId {
+  if (scope === "<module>") return file;
+  const info = project.decl(file, scope);
+  return info ? info.id : `${file}#${scope}`;
+}
+
+function resolveExtends(project: Project, file: string, emit: (edge: GraphEdge) => void): void {
+  for (const info of project.declsOf(file).values()) {
+    if (info.kind !== "class") continue;
+    for (const base of info.decl.bases) {
+      const target = project.resolveName(file, base);
+      if (!target) continue;
+      emit({
+        from: info.id,
+        to: `${target.file}#${target.qualname}`,
+        kind: "extends",
+        confidence: target.confidence,
+        file,
+        line: info.decl.line,
+      });
+    }
+  }
+}
+
+function resolveCalls(
+  project: Project,
+  file: string,
+  facts: FileFacts,
+  targets: Targets,
+  emit: (edge: GraphEdge) => void,
+): void {
+  for (const call of facts.calls) {
+    const from = nodeIdOf(project, file, call.scope);
+    const callee = call.callee;
+
+    if (callee === null) {
+      project.addUnverified(file, call.line, dynamicMessage(facts, call));
+      continue;
+    }
+    if (callee.endsWith(".getfixturevalue")) {
+      project.addUnverified(file, call.line, DYNAMIC_REASONS.getfixturevalue!);
+      continue;
+    }
+
+    // Module-level calls (scripts, `if __name__ == "__main__"`, decorator arguments) are
+    // not edges: the fixture answer keys only assert symbol-to-symbol references, and a
+    // module body is not a symbol the BFS can start from.
+    if (call.scope === "<module>") continue;
+
+    const resolved = resolveCallee(project, file, call.scope, callee);
+    if (resolved) {
+      emit({
+        from,
+        to: `${resolved.file}#${resolved.qualname}`,
+        kind: "calls",
+        confidence: resolved.confidence,
+        file,
+        line: call.line,
+      });
+      resolveReferences(project, file, call, true, emit);
+      continue;
+    }
+
+    const task = taskDispatchReason(project, file, callee);
+    if (task !== null) {
+      project.addUnverified(file, call.line, task);
+      continue;
+    }
+
+    // CONTRACTS C6.3: an unresolved bare call whose name matches a target, in a file that
+    // does not import the target's module.
+    const segments = callee.split(".");
+    if (segments.length === 1) {
+      for (const id of targets.byName.get(callee) ?? []) {
+        const hash = id.lastIndexOf("#");
+        if (hash < 0) continue;
+        const targetFile = id.slice(0, hash);
+        if (targetFile === file) continue;
+        if (project.importsFile(file, targetFile)) continue;
+        emit({ from, to: id, kind: "calls", confidence: "name-match", file, line: call.line });
+      }
+    }
+    resolveReferences(project, file, call, true, emit);
+  }
+}
+
+/** A function or class passed as a value (never at module level, so registration calls stay clean). */
+function resolveReferences(
+  project: Project,
+  file: string,
+  call: PyCall,
+  insideFunction: boolean,
+  emit: (edge: GraphEdge) => void,
+): void {
+  if (!insideFunction || call.scope === "<module>") return;
+  const from = nodeIdOf(project, file, call.scope);
+  const args = [...call.args, ...Object.values(call.keywords)];
+  for (const arg of args) {
+    if (!arg.dotted) continue;
+    const target = project.resolveName(file, arg.dotted);
+    if (!target || target.file === file) continue;
+    emit({
+      from,
+      to: `${target.file}#${target.qualname}`,
+      kind: "references",
+      confidence: target.confidence,
+      file,
+      line: call.line,
+    });
+  }
+}
+
+function dynamicMessage(facts: FileFacts, call: PyCall): string {
+  const at = facts.dynamic.filter((d): d is PyDynamic => d.line === call.line && (d.scope === call.scope || d.scope === "<module>"));
+  const reason = at[0]?.reason;
+  return (reason && DYNAMIC_REASONS[reason]) || "computed call target";
+}
+
+function resolveCallee(project: Project, file: string, scope: string, callee: string): ResolvedName | null {
+  const segments = callee.split(".");
+  const head = segments[0]!;
+  const rest = segments.slice(1).join(".");
+  const decls = project.declsOf(file);
+  const classQual = classOfScope(scope, decls);
+
+  if ((head === "self" || head === "cls") && classQual && segments.length > 1) {
+    const member = findInHierarchy(project, file, classQual, rest);
+    if (member) return member;
+  }
+  if (head === "super" && classQual && segments.length > 1) {
+    const member = findInHierarchy(project, file, classQual, rest, 1);
+    if (member) return member;
+  }
+
+  if (scope !== "<module>") {
+    const nested = decls.get(`${scope}.<locals>.${head}`);
+    if (nested) return { file, qualname: nested.decl.qualname, confidence: "resolved" };
+  }
+  const local = project.topLevel(file, head);
+  if (local) {
+    if (segments.length === 1) return { file, qualname: local.decl.qualname, confidence: "resolved" };
+    // `Class.method()` / `function.attribute` -- only class members resolve here.
+    const member = decls.get(callee);
+    if (member) return { file, qualname: member.decl.qualname, confidence: "resolved" };
+    return null;
+  }
+  if (classQual) {
+    const sibling = decls.get(`${classQual}.${head}`);
+    if (sibling && segments.length === 1) return { file, qualname: sibling.decl.qualname, confidence: "resolved" };
+  }
+
+  const imported = project.resolveImported(file, head);
+  if (imported) {
+    if (segments.length === 1) return imported.resolved;
+    const member = project.decl(imported.resolved.file, rest);
+    if (member) {
+      return { file: imported.resolved.file, qualname: member.decl.qualname, confidence: imported.resolved.confidence };
+    }
+    return null;
+  }
+
+  return project.resolveName(file, callee);
+}
+
+function findInHierarchy(
+  project: Project,
+  file: string,
+  classQual: string,
+  member: string,
+  depth = 0,
+): ResolvedName | null {
+  if (depth > 6) return null;
+  const direct = project.decl(file, `${classQual}.${member}`);
+  if (direct) return { file, qualname: direct.decl.qualname, confidence: "resolved" };
+  for (const base of project.baseClasses(file, classQual)) {
+    const hit = findInHierarchy(project, base.file, base.qualname, member, depth + 1);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/** `.delay()` / `.apply_async()` / `send_task("name")`: a task called by name (PRD §7.3). */
+function taskDispatchReason(project: Project, file: string, callee: string): string | null {
+  const segments = callee.split(".");
+  const tail = segments[segments.length - 1]!;
+  if (tail === "send_task") {
+    return "celery task invoked by name (send_task)";
+  }
+  if (segments.length < 2 || !TASK_CALL_TAILS.has(tail)) return null;
+  const ownerText = segments.slice(0, -1).join(".");
+  const owner = project.resolveName(file, ownerText);
+  if (!owner) return null;
+  const decl = project.decl(owner.file, owner.qualname);
+  if (!decl || !isTaskDecl(decl.decl)) return null;
+  return `celery task invoked by name (${ownerText}.${tail})`;
+}
+
+// ---------------------------------------------------------------------------
+// pytest fixtures (CONTRACTS C6 / PRD §7.3)
+// ---------------------------------------------------------------------------
+
+function fixtureLevels(project: Project, file: string): string[] {
+  const levels = [file];
+  let dir = dirOf(file);
+  for (;;) {
+    const conftest = dir === "" ? "conftest.py" : `${dir}/conftest.py`;
+    if (project.index.get(conftest)) levels.push(conftest);
+    if (dir === "") break;
+    dir = dirOf(dir);
+  }
+  return levels;
+}
+
+function resolveFixtures(project: Project, candidates: FileRef[], emit: (edge: GraphEdge) => void): void {
+  const queue: Array<{ file: string; qualname: string; line: number; params: string[] }> = [];
+
+  for (const ref of candidates) {
+    if (!isTestFile(ref.path)) continue;
+    const facts = project.factsOf(ref.path);
+    if (!facts || facts.error !== null) continue;
+    for (const info of project.declsOf(ref.path).values()) {
+      if (info.kind !== "test") continue;
+      queue.push({ file: ref.path, qualname: info.decl.qualname, line: info.decl.line, params: info.decl.params });
+    }
+  }
+
+  const seen = new Set<string>();
+  while (queue.length > 0) {
+    const test = queue.shift()!;
+    const key = `${test.file}#${test.qualname}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    for (const param of test.params) {
+      if (param === "self" || param === "cls" || param === "request") continue;
+      const found = findFixture(project, test.file, param);
+      if (found === null) continue;
+      if (found.kind === "override") {
+        project.addUnverified(test.file, test.line, `fixture override: ${param} is defined in ${found.places} places`);
+        continue;
+      }
+      if (found.kind === "parametrised") {
+        project.addUnverified(test.file, test.line, `parametrised fixture: ${param}`);
+        continue;
+      }
+      emit({
+        from: `${test.file}#${test.qualname}`,
+        to: found.id,
+        kind: "calls",
+        confidence: "inferred",
+        file: test.file,
+        line: test.line,
+      });
+      if (!seen.has(found.id)) {
+        seen.add(found.id);
+        queue.push({ file: found.file, qualname: found.qualname, line: found.line, params: found.params });
+      }
+    }
+  }
+}
+
+type FixtureHit =
+  | { kind: "found"; id: NodeId; file: string; qualname: string; line: number; params: string[] }
+  | { kind: "override"; places: number }
+  | { kind: "parametrised" };
+
+function findFixture(project: Project, file: string, name: string): FixtureHit | null {
+  const levels = fixtureLevels(project, file);
+  const hits: Array<{ file: string; qualname: string; line: number; params: string[]; decorator: string }> = [];
+  for (const level of levels) {
+    project.ensure(level);
+    const facts = project.factsOf(level);
+    if (!facts || facts.error !== null) continue;
+    for (const decl of facts.decls) {
+      if (decl.name !== name || decl.qualname.includes(".")) continue;
+      if (!isFixtureDecl(decl)) continue;
+      hits.push({ file: level, qualname: decl.qualname, line: decl.line, params: decl.params, decorator: fixtureDecorator(decl)! });
+    }
+  }
+  if (hits.length === 0) return null;
+  if (hits.length > 1) return { kind: "override", places: hits.length };
+  const hit = hits[0]!;
+  const decl = project.decl(hit.file, hit.qualname);
+  const keywords = decl?.decl.decoratorKeywords[hit.decorator] ?? [];
+  if (keywords.includes("params")) return { kind: "parametrised" };
+  const info = project.decl(hit.file, hit.qualname);
+  if (!info) return null;
+  return { kind: "found", id: info.id, file: hit.file, qualname: hit.qualname, line: hit.line, params: hit.params };
+}

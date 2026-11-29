@@ -1,0 +1,430 @@
+/**
+ * Project state for one Python adapter call: module index, facts, declarations, import
+ * bindings and the graph bucket the resolvers write into.
+ *
+ * Symbol ids are path based (C1): `<file>#<qualname>`. Nothing here imports or runs the
+ * analysed project; all syntax comes from helpers/py/br_ast.py.
+ */
+
+import type { AdapterContext, FileRef } from "../../core/adapter.js";
+import { hashFile } from "../../core/discover.js";
+import type { Confidence, GraphEdge, GraphNode, NodeId, NodeKind, Unverified } from "../../core/model.js";
+import { compareStrings } from "../../core/paths.js";
+import type { FileFacts, PyDecl } from "./facts.js";
+import { loadFacts } from "./facts.js";
+import { ModuleIndex, isTestFile } from "./modules.js";
+import type { PythonToolchain } from "./toolchain.js";
+
+export interface DeclInfo {
+  id: NodeId;
+  file: string;
+  decl: PyDecl;
+  kind: NodeKind;
+  exported: boolean;
+}
+
+export interface Binding {
+  /** "module": `import m` / `import m as x`; "from": `from m import name as x`. */
+  kind: "module" | "from";
+  /** Dotted module the import names (for "module" bindings: the imported module itself). */
+  module: string;
+  /** The module file the import resolves to. */
+  file: string;
+  /** The imported name for "from" bindings. */
+  name: string | null;
+  /** Confidence of a call that goes through this binding. */
+  confidence: Confidence;
+}
+
+export interface ResolvedName {
+  file: string;
+  qualname: string;
+  confidence: Confidence;
+}
+
+const TASK_DECORATOR_TAILS = new Set(["task", "actor", "shared_task"]);
+
+export function isTaskDecl(decl: PyDecl): boolean {
+  return decl.decorators.some((d) => {
+    const tail = d.slice(d.lastIndexOf(".") + 1);
+    return TASK_DECORATOR_TAILS.has(tail);
+  });
+}
+
+/** `@pytest.fixture` / `@pytest_asyncio.fixture` / `@fixture`. */
+export function fixtureDecorator(decl: PyDecl): string | null {
+  for (const d of decl.decorators) {
+    if (d.slice(d.lastIndexOf(".") + 1) === "fixture") return d;
+  }
+  return null;
+}
+
+export function isFixtureDecl(decl: PyDecl): boolean {
+  return fixtureDecorator(decl) !== null;
+}
+
+/** "Cart.total" -> "Cart"; module scope and functions -> null. */
+export function classOfScope(scope: string, declByQualname: Map<string, DeclInfo>): string | null {
+  const idx = scope.lastIndexOf(".");
+  if (idx < 0) return null;
+  const owner = scope.slice(0, idx);
+  return declByQualname.get(owner)?.decl.kind === "class" ? owner : null;
+}
+
+export function nodeKindOf(decl: PyDecl, testFile: boolean): NodeKind {
+  if (decl.kind === "class") return "class";
+  if (isTaskDecl(decl)) return "task";
+  if (testFile && isTestName(decl.name)) return "test";
+  return decl.kind === "method" ? "method" : "function";
+}
+
+function isTestName(name: string): boolean {
+  return name.startsWith("test");
+}
+
+export class Project {
+  readonly nodes = new Map<NodeId, GraphNode>();
+  readonly edges = new Map<string, GraphEdge>();
+  readonly unverified = new Map<string, Unverified>();
+  private readonly facts = new Map<string, FileFacts>();
+  private readonly declMaps = new Map<string, Map<string, DeclInfo>>();
+  private readonly bindingMaps = new Map<string, Map<string, Binding>>();
+  private readonly starMaps = new Map<string, string[]>();
+  private readonly refs: Map<string, FileRef>;
+
+  constructor(
+    readonly index: ModuleIndex,
+    refs: Map<string, FileRef>,
+    private readonly toolchain: PythonToolchain,
+    private readonly ctx: AdapterContext,
+  ) {
+    this.refs = new Map(refs);
+    for (const [rel, ref] of refs) {
+      if (!this.index.get(rel)) this.refs.set(rel, ref);
+    }
+  }
+
+  /** Facts for `files` plus the module files their imports point at (two rounds). */
+  prepare(files: FileRef[]): void {
+    const pending = new Map(files.map((f) => [f.path, f] as const));
+    for (let round = 0; round < 3 && pending.size > 0; round += 1) {
+      const batch = [...pending.values()];
+      pending.clear();
+      const loaded = loadFacts(this.toolchain, batch, this.ctx, [...this.refs.keys()]);
+      for (const ref of batch) {
+        const facts = loaded.facts.get(ref.path);
+        if (facts) this.facts.set(ref.path, facts);
+      }
+      for (const ref of batch) {
+        const facts = this.facts.get(ref.path);
+        if (!facts) continue;
+        for (const imported of facts.imports) {
+          const target = this.index.resolve(ref.path, imported.module, imported.level);
+          if (!target || this.facts.has(target.file)) continue;
+          const next = this.refFor(target.file);
+          if (next) pending.set(next.path, next);
+        }
+      }
+    }
+  }
+
+  /** Load facts for one more file (a conftest, a re-export target, …). */
+  ensure(file: string): FileFacts | null {
+    const have = this.facts.get(file);
+    if (have) return have;
+    const ref = this.refFor(file);
+    if (!ref) return null;
+    const loaded = loadFacts(this.toolchain, [ref], this.ctx, [...this.refs.keys()]);
+    const facts = loaded.facts.get(file);
+    if (facts) this.facts.set(file, facts);
+    return facts ?? null;
+  }
+
+  refFor(file: string): FileRef | null {
+    const known = this.refs.get(file);
+    if (known) return known;
+    const abs = `${this.ctx.root.replace(/[\\/]+$/, "")}/${file}`;
+    const hash = hashFile(abs);
+    if (hash === null) return null;
+    const ref: FileRef = { path: file, abs, hash };
+    this.refs.set(file, ref);
+    return ref;
+  }
+
+  factsOf(file: string): FileFacts | null {
+    return this.facts.get(file) ?? this.ensure(file);
+  }
+
+  /** Declarations of a file, with graph nodes added for each. */
+  declsOf(file: string): Map<string, DeclInfo> {
+    const cached = this.declMaps.get(file);
+    if (cached) return cached;
+    const map = new Map<string, DeclInfo>();
+    const facts = this.factsOf(file);
+    if (facts && facts.error === null) {
+      const testFile = isTestFile(file);
+      for (const decl of facts.decls) {
+        const id: NodeId = `${file}#${decl.qualname}`;
+        const kind = this.kindOf(decl, testFile);
+        const exported = !decl.name.startsWith("_") && !testFile;
+        map.set(decl.qualname, { id, file, decl, kind, exported });
+        if (!this.nodes.has(id)) {
+          this.nodes.set(id, {
+            id,
+            kind,
+            name: decl.name,
+            language: "python",
+            file,
+            line: decl.line,
+            endLine: decl.endLine,
+            exported,
+            isTest: kind === "test",
+            granularity: "symbol",
+          });
+        }
+      }
+    }
+    this.declMaps.set(file, map);
+    return map;
+  }
+
+  private kindOf(decl: PyDecl, testFile: boolean): NodeKind {
+    return nodeKindOf(decl, testFile);
+  }
+
+  decl(file: string, qualname: string): DeclInfo | null {
+    return this.declsOf(file).get(qualname) ?? null;
+  }
+
+  /** Declarations named `name` at module level (or a class itself) in `file`. */
+  topLevel(file: string, name: string): DeclInfo | null {
+    const map = this.declsOf(file);
+    const direct = map.get(name);
+    if (direct) return direct;
+    for (const info of map.values()) {
+      if (info.decl.name === name && !info.decl.qualname.includes(".")) return info;
+    }
+    return null;
+  }
+
+  addEdge(edge: GraphEdge): void {
+    const key = `${edge.from}\u0000${edge.to}\u0000${edge.kind}`;
+    const prev = this.edges.get(key);
+    if (prev && rank(prev.confidence) >= rank(edge.confidence)) return;
+    this.edges.set(key, edge);
+  }
+
+  addUnverified(file: string, line: number | undefined, reason: string): void {
+    const key = `${file}\u0000${line ?? ""}\u0000${reason}`;
+    if (this.unverified.has(key)) return;
+    this.unverified.set(key, { file, line, reason, language: "python" });
+  }
+
+  addFileNode(file: string): GraphNode {
+    const existing = this.nodes.get(file);
+    if (existing) return existing;
+    const info = this.index.get(file);
+    const node: GraphNode = {
+      id: file,
+      kind: "file",
+      name: info?.name ?? file,
+      language: "python",
+      file,
+      line: 1,
+      granularity: "file",
+    };
+    this.nodes.set(file, node);
+    return node;
+  }
+
+  attachEntry(id: NodeId, entry: GraphNode["entry"]): void {
+    const node = this.nodes.get(id);
+    if (node && entry && !node.entry) node.entry = entry;
+  }
+
+  /** Import bindings visible in `file`, keyed by the name written in the source. */
+  bindingsOf(file: string): Map<string, Binding> {
+    const cached = this.bindingMaps.get(file);
+    if (cached) return cached;
+    const map = new Map<string, Binding>();
+    const stars: string[] = [];
+    this.bindingMaps.set(file, map);
+    this.starMaps.set(file, stars);
+    const facts = this.factsOf(file);
+    if (!facts) return map;
+
+    for (const imp of facts.imports) {
+      const target = this.index.resolve(file, imp.module, imp.level);
+      if (imp.star) {
+        if (target) stars.push(target.file);
+        continue;
+      }
+      if (!target) {
+        if (imp.level > 0) {
+          const written = ".".repeat(imp.level) + (imp.module ?? "");
+          this.addUnverified(file, imp.line, `unresolved relative import (${written})`);
+        }
+        continue;
+      }
+      const plainImport = imp.level === 0 && imp.module !== null && imp.names.length === 1 && imp.names[0]?.name === imp.module;
+      if (plainImport) {
+        const alias = imp.names[0]!;
+        const key = alias.asname ?? alias.name.split(".")[0]!;
+        map.set(key, {
+          kind: "module",
+          module: alias.name,
+          file: target.file,
+          name: null,
+          confidence: alias.asname || imp.scope !== "module" ? "inferred" : "resolved",
+        });
+        continue;
+      }
+      const pkg = this.index.packageParts(file).join(".");
+      for (const name of imp.names) {
+        if (name.name === "*") continue;
+        const key = name.asname ?? name.name;
+        const submodule = imp.module === null ? this.index.submodule(pkg, name.name) : null;
+        if (submodule) {
+          map.set(key, {
+            kind: "module",
+            module: submodule.name,
+            file: submodule.file,
+            name: null,
+            confidence: imp.scope === "module" ? "resolved" : "inferred",
+          });
+          continue;
+        }
+        map.set(key, {
+          kind: "from",
+          module: imp.module ?? "",
+          file: target.file,
+          name: name.name,
+          confidence: name.asname || imp.scope !== "module" ? "inferred" : "resolved",
+        });
+      }
+    }
+    return map;
+  }
+
+  starTargets(file: string): string[] {
+    this.bindingsOf(file);
+    return this.starMaps.get(file) ?? [];
+  }
+
+  /**
+   * Where a `from m import name` binding really lands: the declaration in the target module,
+   * a submodule, or one re-export hop through a package `__init__.py`.
+   */
+  followFrom(binding: Binding, depth = 0): { resolved: ResolvedName; reexport: boolean } | null {
+    if (binding.kind !== "from" || binding.name === null) return null;
+    const direct = this.topLevel(binding.file, binding.name);
+    if (direct) {
+      return { resolved: { file: binding.file, qualname: direct.decl.qualname, confidence: binding.confidence }, reexport: false };
+    }
+    const sub = this.index.submodule(binding.module, binding.name);
+    if (sub) return null; // a submodule, not a symbol
+    if (depth >= 2) return null;
+    const inner = this.bindingsOf(binding.file).get(binding.name);
+    if (!inner) return null;
+    if (inner.kind === "module") {
+      return { resolved: { file: inner.file, qualname: inner.name ?? "", confidence: "inferred" }, reexport: false };
+    }
+    const next = this.followFrom(inner, depth + 1);
+    if (!next) return null;
+    return { resolved: { ...next.resolved, confidence: "inferred" }, reexport: true };
+  }
+
+  /** Resolve a bare imported name (`head`) to a declaration, or null. */
+  resolveImported(file: string, head: string): { resolved: ResolvedName; reexport: boolean } | null {
+    const binding = this.bindingsOf(file).get(head);
+    if (binding && binding.kind === "from") return this.followFrom(binding);
+
+    for (const star of this.starTargets(file)) {
+      const hit = this.topLevel(star, head);
+      if (hit) {
+        return {
+          resolved: { file: star, qualname: hit.decl.qualname, confidence: "inferred" },
+          reexport: true,
+        };
+      }
+    }
+    return null;
+  }
+
+  /** Base class declarations of `qualname` that live in the project. */
+  baseClasses(file: string, qualname: string): ResolvedName[] {
+    const info = this.decl(file, qualname);
+    if (!info) return [];
+    const out: ResolvedName[] = [];
+    for (const base of info.decl.bases) {
+      const resolved = this.resolveName(file, base);
+      if (resolved) out.push(resolved);
+    }
+    return out;
+  }
+
+  /** Resolve a dotted name written in `file` to a project declaration (no call semantics). */
+  resolveName(file: string, dotted: string, depth = 0): ResolvedName | null {
+    if (depth > 6) return null;
+    const head = dotted.split(".")[0]!;
+    const local = this.declsOf(file).get(dotted) ?? this.topLevel(file, dotted);
+    if (local) return { file, qualname: local.decl.qualname, confidence: "resolved" };
+
+    const binding = this.bindingsOf(file).get(head);
+    if (!binding) return null;
+    if (binding.kind === "from") {
+      const followed = this.followFrom(binding);
+      if (!followed) return null;
+      if (dotted.includes(".")) {
+        const rest = dotted.slice(head.length + 1);
+        return this.resolveName(followed.resolved.file, rest, depth + 1);
+      }
+      return followed.resolved;
+    }
+    const moduleSegments = binding.module.split(".");
+    const segments = dotted.split(".");
+    if (segments[0] !== head) return null;
+    let restSegments: string[] | null = null;
+    if (segments.length > moduleSegments.length && moduleSegments.every((s, i) => segments[i] === s)) {
+      restSegments = segments.slice(moduleSegments.length);
+    } else if (segments.length > 1) {
+      // `import a.b as m` (aliased) or `import a.b` used as `a.fn`.
+      restSegments = segments.slice(1);
+    }
+    if (!restSegments || restSegments.length === 0) return null;
+    const rest = restSegments.join(".");
+    const target = this.decl(binding.file, rest) ?? this.topLevel(binding.file, rest);
+    if (!target) return null;
+    return { file: binding.file, qualname: target.decl.qualname, confidence: binding.confidence };
+  }
+
+  /** True when `file` has an import that resolves to `targetFile`. */
+  importsFile(file: string, targetFile: string): boolean {
+    const facts = this.factsOf(file);
+    if (!facts) return false;
+    for (const imp of facts.imports) {
+      const target = this.index.resolve(file, imp.module, imp.level);
+      if (target?.file === targetFile) return true;
+    }
+    for (const binding of this.bindingsOf(file).values()) {
+      if (binding.file === targetFile) return true;
+    }
+    return false;
+  }
+
+  /** Graph document built so far, sorted deterministically. */
+  graph(): { nodes: GraphNode[]; edges: GraphEdge[]; unverified: Unverified[] } {
+    const nodes = [...this.nodes.values()].sort((a, b) => compareStrings(a.file, b.file) || compareStrings(a.id, b.id));
+    const edges = [...this.edges.values()].sort(
+      (a, b) => compareStrings(a.from, b.from) || compareStrings(a.to, b.to) || compareStrings(a.kind, b.kind) || a.line - b.line,
+    );
+    const unverified = [...this.unverified.values()].sort(
+      (a, b) => compareStrings(a.file, b.file) || (a.line ?? 0) - (b.line ?? 0) || compareStrings(a.reason, b.reason),
+    );
+    return { nodes, edges, unverified };
+  }
+}
+
+function rank(c: Confidence): number {
+  return c === "resolved" ? 3 : c === "inferred" ? 2 : c === "name-match" ? 1 : 0;
+}

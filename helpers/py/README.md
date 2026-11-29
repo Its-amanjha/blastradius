@@ -74,10 +74,26 @@ Exit codes: `0` on success (including files that fail to parse or cannot be read
 | `exec-eval` | `exec(...)`, `eval(...)` (and the `builtins.` forms). |
 | `dynamic-call` | **Not in C3's list.** A call whose target is neither dotted nor a subscript, e.g. `(a or b)()` or `make()()`. C3 requires every call with `callee: null` to appear in `dynamic`, and none of the listed reasons fits, so this one was added. Reported as a deviation. |
 
+## Additive extensions (used by the Python adapter, WP-13)
+
+These fields are **additions** to C3, not replacements; every C3 field keeps its meaning.
+
+| stdin | effect |
+|---|---|
+| `"sources": {"<path>": "<text>"}` | Overrides the disk read for that path (the path is still listed in `files`). The adapter uses it to parse old revisions from `git show` without writing files, so a changed-file diff can compare signatures. A missing/undefined entry falls back to reading `root/<path>`. Malformed `sources` (not an object of strings) exits 2 like other bad stdin. |
+
+| extra output field | meaning |
+|---|---|
+| `calls[].args` | Positional arguments, in order: `{"text": <source text>}`, plus `"str": <value>` for string literals and `"dotted": <dotted name>` for `Name`/`Attribute` arguments. Used to detect `path("checkout/", view)` and function-valued arguments. |
+| `calls[].keywords` | `{keyword: <arg fact>}` for `call(name=...)`; `**kwargs` is skipped (no name). |
+| `decls[].decoratorKeywords` | `{decorator: [keyword names]}` — needed to tell a parametrised `@pytest.fixture(params=[...])` from a plain one. |
+| `decls[].decoratorLines` | Line number of each decorator, in source order — the registration site of a route/task entry (`@router.post` lives one line above the `def`). |
+| `dunderAllLine` | Line of the first `__all__` assignment (`null` when absent) — the registration site of a `public-api` entry. |
+
 ## Tests
 
 ```
-python -I -S -m unittest discover -s helpers/py/tests    # 28 tests, stdlib unittest
+python -I -S -m unittest discover -s helpers/py/tests    # 34 tests, stdlib unittest
 node --test "test/unit/helpers-py/br_ast.test.mjs"       # Node side, skips without python
 ```
 

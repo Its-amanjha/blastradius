@@ -197,19 +197,44 @@ def param_names(args):
 
 
 def decorator_info(nodes):
-    """(dotted decorator texts, {decorator: first positional string argument})."""
+    """(dotted decorator texts, {decorator: first positional string argument},
+    {decorator: [keyword names]}, [decorator line numbers])."""
     names = []
     arguments = {}
+    keywords = {}
+    lines = []
     for node in nodes:
         target = node.func if isinstance(node, ast.Call) else node
         text = decorator_text(target)
         names.append(text)
+        lines.append(node.lineno)
         if isinstance(node, ast.Call):
             for arg in node.args:
                 if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
                     arguments[text] = arg.value
                     break
-    return names, arguments
+            key_names = [kw.arg for kw in node.keywords if kw.arg]
+            if key_names:
+                keywords[text] = key_names
+    return names, arguments, keywords, lines
+
+
+def _safe_unparse(node):
+    try:
+        return ast.unparse(node)
+    except Exception:  # pragma: no cover - unparse is total on parsed trees
+        return "<?>"
+
+
+def call_arg_fact(node):
+    """One call argument: source text, plus `str` for literals and `dotted` for names."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return {"text": node.value, "str": node.value}
+    fact = {"text": _safe_unparse(node)}
+    dotted = expr_text(node)
+    if dotted is not None:
+        fact["dotted"] = dotted
+    return fact
 
 
 # ---------------------------------------------------------------------------
@@ -227,6 +252,7 @@ class Collector(ast.NodeVisitor):
         self.assigns = []
         self.dynamic = []
         self.dunder_all = []
+        self.dunder_all_line = None
         self.main_block = False
         self._frames = []  # (kind, qualname): kind is "class" or "function"
         self._ctrl = []  # enclosing "try" / "if" statements
@@ -320,7 +346,7 @@ class Collector(ast.NodeVisitor):
         else:
             kind = "async_function" if isinstance(node, ast.AsyncFunctionDef) else "function"
 
-        decorators, arguments = decorator_info(node.decorator_list)
+        decorators, arguments, keywords, decorator_lines = decorator_info(node.decorator_list)
         self.decls.append({
             "qualname": qualname,
             "name": node.name,
@@ -330,6 +356,8 @@ class Collector(ast.NodeVisitor):
             "endLine": self._end_line(node),
             "decorators": decorators,
             "decoratorArgs": arguments,
+            "decoratorKeywords": keywords,
+            "decoratorLines": decorator_lines,
             "params": param_names(node.args),
             "bases": [],
             "signature": signature(node.name, node.args, node.returns),
@@ -349,7 +377,7 @@ class Collector(ast.NodeVisitor):
 
         qualname = self._child_prefix() + node.name
         bases = [decorator_text(base) for base in node.bases]
-        decorators, arguments = decorator_info(node.decorator_list)
+        decorators, arguments, keywords, decorator_lines = decorator_info(node.decorator_list)
         self.decls.append({
             "qualname": qualname,
             "name": node.name,
@@ -359,6 +387,8 @@ class Collector(ast.NodeVisitor):
             "endLine": self._end_line(node),
             "decorators": decorators,
             "decoratorArgs": arguments,
+            "decoratorKeywords": keywords,
+            "decoratorLines": decorator_lines,
             "params": [],
             "bases": bases,
             "signature": node.name + "(" + ", ".join(bases) + ")",
@@ -437,6 +467,8 @@ class Collector(ast.NodeVisitor):
             "_col": node.col_offset,
             "scope": self._scope(),
             "callee": callee,
+            "args": [call_arg_fact(arg) for arg in node.args],
+            "keywords": {kw.arg: call_arg_fact(kw.value) for kw in node.keywords if kw.arg},
         })
         self.generic_visit(node)
 
@@ -466,6 +498,8 @@ class Collector(ast.NodeVisitor):
             if not isinstance(target, ast.Name):
                 continue
             if target.id == "__all__" and value is not None:
+                if self.dunder_all_line is None:
+                    self.dunder_all_line = node.lineno
                 self.dunder_all.extend(_string_items(value))
             if isinstance(value, ast.Call):
                 callee = expr_text(value.func)
@@ -501,6 +535,7 @@ def collect(text, filename):
         "calls": _sorted(collector.calls),
         "assigns": _sorted(collector.assigns),
         "dunderAll": list(collector.dunder_all),
+        "dunderAllLine": collector.dunder_all_line,
         "mainBlock": collector.main_block,
         "dynamic": _sorted(collector.dynamic),
     }
@@ -515,6 +550,7 @@ def empty_entry(file):
         "calls": [],
         "assigns": [],
         "dunderAll": [],
+        "dunderAllLine": None,
         "mainBlock": False,
         "dynamic": [],
     }
@@ -528,12 +564,24 @@ def abs_path_for(root, rel):
     return path
 
 
-def analyse_file(root, rel):
-    """Per-file entry; never raises."""
+def analyse_file(root, rel, sources=None):
+    """Per-file entry; never raises. `sources` overrides the disk read for a path."""
     file = rel.replace("\\", "/")
     while file.startswith("./"):
         file = file[2:]
     entry = empty_entry(file)
+    override = sources.get(file) if sources else None
+    if override is not None:
+        try:
+            facts = collect(override, file)
+        except SyntaxError as exc:
+            entry["error"] = {"line": line_for(exc), "msg": exc.msg or "invalid syntax"}
+            return entry
+        except Exception as exc:  # pragma: no cover - defensive
+            entry["error"] = {"line": 1, "msg": exc.__class__.__name__}
+            return entry
+        entry.update(facts)
+        return entry
     try:
         with open(abs_path_for(root, file), "rb") as handle:
             data = handle.read()
@@ -568,7 +616,7 @@ def python_version():
     return "%d.%d.%d" % (sys.version_info[0], sys.version_info[1], sys.version_info[2])
 
 
-def analyse_request(root, files):
+def analyse_request(root, files, sources=None):
     """The full stdout document for one request."""
     ordered = []
     seen = set()
@@ -583,7 +631,7 @@ def analyse_request(root, files):
         "helper": HELPER,
         "version": VERSION,
         "python": python_version(),
-        "files": [analyse_file(root, rel) for rel in ordered],
+        "files": [analyse_file(root, rel, sources) for rel in ordered],
     }
 
 
@@ -625,7 +673,16 @@ def main(argv=None):
         sys.stderr.write("br_ast: 'files' must be an array of strings\n")
         return 2
 
-    document = analyse_request(root, files)
+    sources = request.get("sources")
+    if sources is not None:
+        if not isinstance(sources, dict) or not all(
+            isinstance(key, str) and isinstance(value, str) for key, value in sources.items()
+        ):
+            sys.stderr.write("br_ast: 'sources' must be an object of path -> source text\n")
+            return 2
+        sources = {key.replace("\\", "/"): value for key, value in sources.items()}
+
+    document = analyse_request(root, files, sources)
     sys.stdout.write(json.dumps(document, ensure_ascii=False, separators=(",", ":")) + "\n")
     sys.stdout.flush()
     return 0

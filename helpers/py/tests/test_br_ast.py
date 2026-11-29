@@ -137,6 +137,63 @@ class DeclTests(unittest.TestCase):
         self.assertEqual(decls["C.kwjob"]["decoratorArgs"], {})
 
 
+class ExtensionTests(unittest.TestCase):
+    """Additive fields beyond C3: call args/keywords, __all__ line, decorator keywords."""
+
+    def test_call_args_and_keywords(self):
+        facts = facts_of("path('checkout/', view, name='checkout')\n")
+        call = facts["calls"][0]
+        self.assertEqual(call["callee"], "path")
+        self.assertEqual(call["args"][0], {"text": "checkout/", "str": "checkout/"})
+        self.assertEqual(call["args"][1], {"text": "view", "dotted": "view"})
+        self.assertEqual(call["keywords"], {"name": {"text": "checkout", "str": "checkout"}})
+
+    def test_decorator_keywords(self):
+        facts = facts_of("@pytest.fixture(params=[1, 2])\ndef f(): pass\n")
+        self.assertEqual(facts["decls"][0]["decorators"], ["pytest.fixture"])
+        self.assertEqual(facts["decls"][0]["decoratorKeywords"], {"pytest.fixture": ["params"]})
+
+    def test_dunder_all_line(self):
+        facts = facts_of("x = 1\n__all__ = ['a']\n")
+        self.assertEqual(facts["dunderAllLine"], 2)
+        self.assertIsNone(facts_of("x = 1\n")["dunderAllLine"])
+
+    def test_sources_override_disk(self):
+        with tempfile.TemporaryDirectory() as root:
+            write(root, "mod.py", "def on_disk(): pass\n")
+            entry = br_ast.analyse_file(root, "mod.py", {"mod.py": "def from_stdin(): pass\n"})
+            self.assertEqual(entry["decls"][0]["name"], "from_stdin")
+            # A missing file is fine when the text is supplied.
+            entry = br_ast.analyse_file(root, "gone.py", {"gone.py": "def ghost(): pass\n"})
+            self.assertIsNone(entry["error"])
+            self.assertEqual(entry["decls"][0]["name"], "ghost")
+            # Broken override text still produces an error object, not an exception.
+            entry = br_ast.analyse_file(root, "mod.py", {"mod.py": "def broken(:\n"})
+            self.assertEqual(entry["error"]["line"], 1)
+
+    def test_sources_over_stdin(self):
+        payload = json.dumps({
+            "root": HELPER_DIR,
+            "files": ["virtual.py"],
+            "sources": {"virtual.py": "class V:\n    def m(self): pass\n"},
+        }).encode("utf-8")
+        result = subprocess.run(
+            [sys.executable, "-I", "-S", HELPER], input=payload,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+        document = json.loads(result.stdout.decode("utf-8"))
+        entry = document["files"][0]
+        self.assertIsNone(entry["error"])
+        self.assertEqual(entry["decls"][1]["qualname"], "V.m")
+
+    def test_bad_sources_shape_exits_nonzero(self):
+        payload = json.dumps({"root": ".", "files": [], "sources": {"x.py": 3}}).encode("utf-8")
+        result = subprocess.run([sys.executable, "-I", "-S", HELPER], input=payload,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertNotEqual(result.returncode, 0)
+
+
 class ImportTests(unittest.TestCase):
     def test_fields(self):
         facts = facts_of(

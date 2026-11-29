@@ -1,18 +1,58 @@
-import type { Adapter } from "../../core/adapter.js";
+import type { Adapter, AdapterContext, FileRef } from "../../core/adapter.js";
+import type { Confidence, Graph, GraphEdge, GraphNode, NodeId, Unverified } from "../../core/model.js";
+import { compareStrings } from "../../core/paths.js";
+import { changedSymbolsFor } from "./changes.js";
+import { degradedModuleGraph, degradedResolveUses, sortDegraded } from "./degraded.js";
+import { collectEntries, readProjectMeta } from "./entries.js";
+import { loadFacts, type PyImport } from "./facts.js";
+import { isTestFile, ModuleIndex, type ModuleInfo } from "./modules.js";
+import { Project } from "./project.js";
+import { makeTargets, resolveSymbols } from "./resolve.js";
 import { resolvePython } from "./toolchain.js";
 
 /**
- * Python adapter. M1 scope: file claiming and toolchain detection only.
- * Graph building (M3) plugs the stdlib AST helper (helpers/py/br_ast.py) in here.
+ * Python adapter (PRD §7.3). All syntax comes from the stdlib helper `helpers/py/br_ast.py`,
+ * one process per batch, cached per file hash. The analysed project is never imported or run.
  */
 
-function notYet(method: string): never {
-  throw new Error(`python adapter: ${method} is not implemented yet (M3)`);
+/** Module index + file refs remembered from the last `moduleGraph`, used by `resolveUses`. */
+const projects = new Map<string, { index: ModuleIndex; refs: Map<string, FileRef> }>();
+const warned = new WeakSet<AdapterContext>();
+
+function warnDegraded(ctx: AdapterContext, why: string): void {
+  if (warned.has(ctx)) return;
+  warned.add(ctx);
+  ctx.warn(`python: ${why} — falling back to line scanning (import edges inferred, calls name-match only)`);
+}
+
+/**
+ * Files an import statement points at. `from . import a, b` names submodules, so each name
+ * resolves to its own file (namespace packages included); otherwise the imported module does.
+ */
+function importTargets(index: ModuleIndex, file: string, imp: PyImport): ModuleInfo[] {
+  if (imp.module === null) {
+    const pkg = index.packageParts(file).join(".");
+    const subs: ModuleInfo[] = [];
+    for (const name of imp.names) {
+      const sub = index.submodule(pkg, name.name);
+      if (sub) subs.push(sub);
+    }
+    if (subs.length > 0) return subs;
+  }
+  const target = index.resolve(file, imp.module, imp.level);
+  return target ? [target] : [];
+}
+
+function remember(ctx: AdapterContext, index: ModuleIndex, files: FileRef[]): void {
+  const refs = projects.get(ctx.root)?.refs ?? new Map<string, FileRef>();
+  for (const ref of files) refs.set(ref.path, ref);
+  projects.set(ctx.root, { index, refs });
 }
 
 export const pythonAdapter: Adapter = {
   id: "python",
   claims: (p) => p.endsWith(".py"),
+
   async capabilities() {
     const { toolchain, notes } = resolvePython();
     if (!toolchain) {
@@ -31,8 +71,124 @@ export const pythonAdapter: Adapter = {
       degradedReason: null,
     };
   },
-  moduleGraph: async () => notYet("moduleGraph"),
-  changedSymbols: async () => notYet("changedSymbols"),
-  resolveUses: async () => notYet("resolveUses"),
-  testSelector: async () => notYet("testSelector"),
+
+  /** Cheap tier: file nodes + `imports` edges. One helper process for all cache misses. */
+  async moduleGraph(files: FileRef[], ctx: AdapterContext): Promise<Graph> {
+    const { toolchain } = resolvePython();
+    if (!toolchain) {
+      warnDegraded(ctx, "python unavailable");
+      return sortDegraded(degradedModuleGraph(files, ctx.root));
+    }
+
+    const index = ModuleIndex.build(files.map((f) => f.path));
+    remember(ctx, index, files);
+    const loaded = loadFacts(toolchain, files, ctx, files.map((f) => f.path));
+    if (files.length > 0 && loaded.failed.length === files.length) {
+      warnDegraded(ctx, `analysis helper failed (${loaded.error ?? "no output"})`);
+      return sortDegraded(degradedModuleGraph(files, ctx.root));
+    }
+
+    const nodes: GraphNode[] = [];
+    const edges = new Map<string, GraphEdge>();
+    const unverified = new Map<string, Unverified>();
+
+    for (const ref of files) {
+      const info = index.get(ref.path);
+      nodes.push({
+        id: ref.path,
+        kind: "file",
+        name: info?.name ?? ref.path,
+        language: "python",
+        file: ref.path,
+        line: 1,
+        granularity: "file",
+      });
+      const facts = loaded.facts.get(ref.path);
+      if (!facts || facts.error !== null) continue;
+      for (const imp of facts.imports) {
+        const targets = importTargets(index, ref.path, imp);
+        if (targets.length === 0) {
+          if (imp.level > 0) {
+            const written = ".".repeat(imp.level) + (imp.module ?? "");
+            unverified.set(`${ref.path}\u0000${imp.line}\u0000${written}`, {
+              file: ref.path,
+              line: imp.line,
+              reason: `unresolved relative import (${written})`,
+              language: "python",
+            });
+          }
+          continue;
+        }
+        const confidence: Confidence = imp.scope === "module" ? "resolved" : "inferred";
+        for (const target of targets) {
+          if (target.file === ref.path) continue;
+          const key = `${ref.path}\u0000${target.file}\u0000imports`;
+          if (!edges.has(key)) {
+            edges.set(key, {
+              from: ref.path,
+              to: target.file,
+              kind: "imports",
+              confidence,
+              file: ref.path,
+              line: imp.line,
+            });
+          }
+        }
+      }
+    }
+
+    return {
+      nodes: nodes.sort((a, b) => compareStrings(a.id, b.id)),
+      edges: [...edges.values()].sort(
+        (a, b) => compareStrings(a.from, b.from) || compareStrings(a.to, b.to) || a.line - b.line,
+      ),
+      unverified: [...unverified.values()].sort(
+        (a, b) => compareStrings(a.file, b.file) || (a.line ?? 0) - (b.line ?? 0),
+      ),
+    };
+  },
+
+  /** Symbol tier: declarations, calls, inheritance, fixtures, entries for the candidate files. */
+  async resolveUses(targets: NodeId[], candidates: FileRef[], ctx: AdapterContext): Promise<Graph> {
+    const { toolchain } = resolvePython();
+    const targetSet = makeTargets(targets);
+    if (!toolchain) {
+      warnDegraded(ctx, "python unavailable");
+      return sortDegraded(degradedResolveUses(candidates, ctx.root, targetSet));
+    }
+
+    const remembered = projects.get(ctx.root);
+    const index = remembered?.index ?? ModuleIndex.build(candidates.map((f) => f.path));
+    const refs = remembered?.refs ?? new Map(candidates.map((f) => [f.path, f] as const));
+    remember(ctx, index, candidates);
+
+    const project = new Project(index, refs, toolchain, ctx);
+    project.prepare(candidates);
+
+    resolveSymbols(project, candidates, { targets: targetSet, fixtures: true });
+    collectEntries(project, candidates, readProjectMeta(ctx.root));
+    return project.graph();
+  },
+
+  async changedSymbols(diffs, ctx) {
+    const { toolchain } = resolvePython();
+    if (!toolchain) {
+      warnDegraded(ctx, "python unavailable");
+      return [];
+    }
+    try {
+      return changedSymbolsFor(toolchain, diffs, ctx);
+    } catch (err) {
+      ctx.warn(`python: changedSymbols failed (${(err as Error).message})`);
+      return [];
+    }
+  },
+
+  async testSelector() {
+    return {
+      isTestFile,
+      /** Runner commands land with the pytest runner work (M7). */
+      plan: async () => [],
+    };
+  },
 };
