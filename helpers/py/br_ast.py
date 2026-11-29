@@ -254,8 +254,10 @@ class Collector(ast.NodeVisitor):
         self.dunder_all = []
         self.dunder_all_line = None
         self.main_block = False
+        self.main_block_line = None
         self._frames = []  # (kind, qualname): kind is "class" or "function"
         self._ctrl = []  # enclosing "try" / "if" statements
+        self._main_depth = 0  # nesting inside a module-level __main__ block
         self._dynamic_seen = set()
 
     # -- scope helpers ------------------------------------------------------
@@ -431,10 +433,17 @@ class Collector(ast.NodeVisitor):
         self.visit_Try(node)
 
     def visit_If(self, node):
-        if not self._frames and _is_main_guard(node.test):
+        is_main = not self._frames and _is_main_guard(node.test)
+        if is_main:
             self.main_block = True
+            if self.main_block_line is None:
+                self.main_block_line = node.lineno
         self._ctrl.append("if")
+        if is_main:
+            self._main_depth += 1
         self.generic_visit(node)
+        if is_main:
+            self._main_depth -= 1
         self._ctrl.pop()
 
     # -- calls --------------------------------------------------------------
@@ -462,14 +471,17 @@ class Collector(ast.NodeVisitor):
         elif callee.endswith(".getfixturevalue"):
             self._dynamic(node, "getfixturevalue")
 
-        self.calls.append({
+        call = {
             "line": node.lineno,
             "_col": node.col_offset,
             "scope": self._scope(),
             "callee": callee,
             "args": [call_arg_fact(arg) for arg in node.args],
             "keywords": {kw.arg: call_arg_fact(kw.value) for kw in node.keywords if kw.arg},
-        })
+        }
+        if self._main_depth > 0:
+            call["inMainBlock"] = True
+        self.calls.append(call)
         self.generic_visit(node)
 
     def visit_Subscript(self, node):
@@ -537,6 +549,7 @@ def collect(text, filename):
         "dunderAll": list(collector.dunder_all),
         "dunderAllLine": collector.dunder_all_line,
         "mainBlock": collector.main_block,
+        "mainBlockLine": collector.main_block_line,
         "dynamic": _sorted(collector.dynamic),
     }
 
@@ -552,6 +565,7 @@ def empty_entry(file):
         "dunderAll": [],
         "dunderAllLine": None,
         "mainBlock": False,
+        "mainBlockLine": None,
         "dynamic": [],
     }
 

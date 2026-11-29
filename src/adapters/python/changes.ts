@@ -105,6 +105,11 @@ function exportedOf(decl: DeclSpan | null, file: string): boolean {
   return !decl.decl.name.startsWith("_") && !isTestFile(file);
 }
 
+/** File name for module-level changes (the report schema requires a non-empty `symbol`). */
+function baseName(file: string): string {
+  return file.slice(file.lastIndexOf("/") + 1);
+}
+
 function mergeHunks(ranges: Range[]): Range[] {
   const sorted = [...ranges].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   const out: Range[] = [];
@@ -168,7 +173,7 @@ export function changedSymbolsFor(
         id: diff.file,
         file: diff.file,
         line: diff.hunks[0]?.newStart ?? 1,
-        symbol: "",
+        symbol: baseName(diff.file),
         kind: "file",
         language: "python",
         exported: false,
@@ -187,7 +192,7 @@ export function changedSymbolsFor(
         id: key === "" ? diff.file : `${diff.file}#${key}`,
         file: diff.file,
         line,
-        symbol: key,
+        symbol: key === "" ? baseName(diff.file) : key,
         kind: kindOf(decl, diff.file),
         language: "python",
         exported: exportedOf(decl, diff.file),

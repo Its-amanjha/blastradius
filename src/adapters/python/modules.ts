@@ -122,8 +122,12 @@ export function isConftest(file: string): boolean {
 }
 
 export function isTestFile(file: string): boolean {
+  // `conftest.py` is deliberately **not** a test file here: it defines fixtures, and a fixture
+  // whose body calls the changed code is a *dependent* (the answer keys list
+  // `tests/conftest.py#cart_service` under `affected`, not under `tests`). Conftest symbols are
+  // still never exported (`isConftest`) and conftest boundaries still govern fixture lookup.
+  if (isConftest(file)) return false;
   const base = file.slice(file.lastIndexOf("/") + 1);
-  if (isConftest(file)) return true;
   if (/^test_.*\.py$/.test(base) || /.*_test\.py$/.test(base)) return true;
   return file.startsWith("tests/") || file.includes("/tests/");
 }

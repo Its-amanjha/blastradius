@@ -176,11 +176,13 @@ test("cli: click, typer, management command, console script, main block", { skip
       ["cli.py#typer_cmd", "cli", "cli typer_cmd"],
       ["shop/console.py#main", "cli", "console script demo"],
       ["shop/management/commands/cleanup.py#Command", "cli", "management command cleanup"],
-      ["script.py", "cli", "python script.py"],
+      ["script.py#main", "cli", "python -m script"],
+      ["pkg/entry.py#main", "cli", "python -m pkg.entry"],
     ].sort(),
   );
-  // A main block inside a package is not an entry (would be `python -m pkg.entry`).
-  assert.equal(rows.some((e) => e.id === "pkg/entry.py"), false);
+  // `if __name__ == "__main__":` entries carry the line of the `if`, not of the function.
+  const script = rows.find((e) => e.id === "script.py#main");
+  assert.equal(script.line, 5);
 });
 
 test("public-api needs a library pyproject and an __all__ re-export", { skip }, async () => {

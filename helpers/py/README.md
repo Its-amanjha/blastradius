@@ -86,14 +86,16 @@ These fields are **additions** to C3, not replacements; every C3 field keeps its
 |---|---|
 | `calls[].args` | Positional arguments, in order: `{"text": <source text>}`, plus `"str": <value>` for string literals and `"dotted": <dotted name>` for `Name`/`Attribute` arguments. Used to detect `path("checkout/", view)` and function-valued arguments. |
 | `calls[].keywords` | `{keyword: <arg fact>}` for `call(name=...)`; `**kwargs` is skipped (no name). |
+| `calls[].inMainBlock` | `true` only for calls written inside a module-level `if __name__ == "__main__":` block (omitted otherwise); those functions become `cli` entry points. |
 | `decls[].decoratorKeywords` | `{decorator: [keyword names]}` — needed to tell a parametrised `@pytest.fixture(params=[...])` from a plain one. |
 | `decls[].decoratorLines` | Line number of each decorator, in source order — the registration site of a route/task entry (`@router.post` lives one line above the `def`). |
 | `dunderAllLine` | Line of the first `__all__` assignment (`null` when absent) — the registration site of a `public-api` entry. |
+| `mainBlockLine` | Line of the module-level `if __name__ == "__main__":` (`null` when absent) — the registration site of a `cli` entry. |
 
 ## Tests
 
 ```
-python -I -S -m unittest discover -s helpers/py/tests    # 34 tests, stdlib unittest
+python -I -S -m unittest discover -s helpers/py/tests    # 35 tests, stdlib unittest
 node --test "test/unit/helpers-py/br_ast.test.mjs"       # Node side, skips without python
 ```
 

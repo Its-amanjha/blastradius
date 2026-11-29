@@ -116,10 +116,20 @@ export function collectEntries(project: Project, candidates: FileRef[], meta: Pr
 
     collectPublicApi(project, ref.path, meta, isTest);
 
-    const module = project.index.get(ref.path);
-    if (facts.mainBlock && module && module.parts.length === 1 && !module.isPackage) {
-      const node = project.addFileNode(ref.path);
-      project.attachEntry(node.id, { kind: "cli", label: `python ${ref.path}`, file: ref.path, line: 1 });
+    // `if __name__ == "__main__":` -- every function it calls is a CLI entry point, filed
+    // under the module that wraps it (brief §5; the py-basic key expects `run`).
+    if (facts.mainBlock && facts.mainBlockLine !== null) {
+      const module = project.index.get(ref.path);
+      const fallback = ref.path.replace(/\.py$/, "").split("/").join(".");
+      const label = `python -m ${module?.name || fallback}`;
+      for (const call of facts.calls) {
+        if (call.inMainBlock !== true || call.callee === null) continue;
+        const target = project.resolveName(ref.path, call.callee);
+        if (!target) continue;
+        const info = project.decl(target.file, target.qualname);
+        if (!info || (info.decl.kind !== "function" && info.decl.kind !== "async_function")) continue;
+        project.attachEntry(info.id, { kind: "cli", label, file: ref.path, line: facts.mainBlockLine });
+      }
     }
   }
 

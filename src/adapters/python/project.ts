@@ -12,7 +12,7 @@ import type { Confidence, GraphEdge, GraphNode, NodeId, NodeKind, Unverified } f
 import { compareStrings } from "../../core/paths.js";
 import type { FileFacts, PyDecl } from "./facts.js";
 import { loadFacts } from "./facts.js";
-import { ModuleIndex, isTestFile } from "./modules.js";
+import { ModuleIndex, isConftest, isTestFile } from "./modules.js";
 import type { PythonToolchain } from "./toolchain.js";
 
 export interface DeclInfo {
@@ -166,7 +166,7 @@ export class Project {
       for (const decl of facts.decls) {
         const id: NodeId = `${file}#${decl.qualname}`;
         const kind = this.kindOf(decl, testFile);
-        const exported = !decl.name.startsWith("_") && !testFile;
+        const exported = !decl.name.startsWith("_") && !testFile && !isConftest(file);
         map.set(decl.qualname, { id, file, decl, kind, exported });
         if (!this.nodes.has(id)) {
           this.nodes.set(id, {
@@ -218,23 +218,6 @@ export class Project {
     const key = `${file}\u0000${line ?? ""}\u0000${reason}`;
     if (this.unverified.has(key)) return;
     this.unverified.set(key, { file, line, reason, language: "python" });
-  }
-
-  addFileNode(file: string): GraphNode {
-    const existing = this.nodes.get(file);
-    if (existing) return existing;
-    const info = this.index.get(file);
-    const node: GraphNode = {
-      id: file,
-      kind: "file",
-      name: info?.name ?? file,
-      language: "python",
-      file,
-      line: 1,
-      granularity: "file",
-    };
-    this.nodes.set(file, node);
-    return node;
   }
 
   attachEntry(id: NodeId, entry: GraphNode["entry"]): void {

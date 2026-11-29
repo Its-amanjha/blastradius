@@ -187,6 +187,24 @@ class ExtensionTests(unittest.TestCase):
         self.assertIsNone(entry["error"])
         self.assertEqual(entry["decls"][1]["qualname"], "V.m")
 
+    def test_main_block_line_and_calls(self):
+        facts = facts_of(
+            "def run():\n"
+            "    return 1\n"
+            "\n"
+            "\n"
+            "if __name__ == '__main__':\n"
+            "    run()\n"
+            "\n"
+            "def after():\n"
+            "    return 2\n"
+        )
+        self.assertTrue(facts["mainBlock"])
+        self.assertEqual(facts["mainBlockLine"], 5)
+        main_calls = [c for c in facts["calls"] if c.get("inMainBlock")]
+        self.assertEqual([(c["line"], c["callee"]) for c in main_calls], [(6, "run")])
+        self.assertIsNone(facts_of("x = 1\n")["mainBlockLine"])
+
     def test_bad_sources_shape_exits_nonzero(self):
         payload = json.dumps({"root": ".", "files": [], "sources": {"x.py": 3}}).encode("utf-8")
         result = subprocess.run([sys.executable, "-I", "-S", HELPER], input=payload,

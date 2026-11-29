@@ -87,7 +87,8 @@ test("degraded changedSymbols returns [] instead of throwing", async () => {
 test("degraded testSelector still recognises test files", async () => {
   const selector = await pythonAdapter.testSelector(makeContext(root, cacheDir));
   assert.equal(selector.isTestFile("tests/test_cart.py"), true);
-  assert.equal(selector.isTestFile("tests/conftest.py"), true);
+  // conftest.py holds fixtures, not tests: its symbols must stay in `affected` (answer keys).
+  assert.equal(selector.isTestFile("tests/conftest.py"), false);
   assert.equal(selector.isTestFile("shop/cart_test.py"), true);
   assert.equal(selector.isTestFile("shop/cart.py"), false);
   assert.deepEqual(await selector.plan(["tests/test_cart.py"], makeContext(root, cacheDir)), []);

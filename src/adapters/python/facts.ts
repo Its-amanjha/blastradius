@@ -64,6 +64,8 @@ export interface PyCall {
   callee: string | null;
   args: ArgFact[];
   keywords: Record<string, ArgFact>;
+  /** True only for calls written inside a module-level `if __name__ == "__main__":`. */
+  inMainBlock?: boolean;
 }
 
 export interface PyAssign {
@@ -88,6 +90,8 @@ export interface FileFacts {
   dunderAll: string[];
   dunderAllLine: number | null;
   mainBlock: boolean;
+  /** Line of the module-level `if __name__ == "__main__":`, null when absent. */
+  mainBlockLine: number | null;
   dynamic: PyDynamic[];
 }
 
@@ -126,6 +130,7 @@ function normaliseFacts(raw: unknown): FileFacts | null {
     dunderAll: strings(r.dunderAll),
     dunderAllLine: typeof r.dunderAllLine === "number" ? r.dunderAllLine : null,
     mainBlock: r.mainBlock === true,
+    mainBlockLine: typeof r.mainBlockLine === "number" ? r.mainBlockLine : null,
     dynamic: Array.isArray(r.dynamic) ? (r.dynamic as PyDynamic[]) : [],
   };
 }

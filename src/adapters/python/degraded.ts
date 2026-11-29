@@ -11,7 +11,7 @@ import type { FileRef } from "../../core/adapter.js";
 import type { GraphEdge, GraphNode, NodeId } from "../../core/model.js";
 import { compareStrings } from "../../core/paths.js";
 import type { PyImport } from "./facts.js";
-import { isTestFile, ModuleIndex } from "./modules.js";
+import { isConftest, isTestFile, ModuleIndex } from "./modules.js";
 import type { Targets } from "./resolve.js";
 
 export interface ScannedDecl {
@@ -191,7 +191,7 @@ export function degradedResolveUses(files: FileRef[], root: string, targets: Tar
         language: "python",
         file: ref.path,
         line: decl.line,
-        exported: !decl.name.startsWith("_") && !testFile,
+        exported: !decl.name.startsWith("_") && !testFile && !isConftest(ref.path),
         isTest: kind === "test",
         granularity: "symbol",
       };

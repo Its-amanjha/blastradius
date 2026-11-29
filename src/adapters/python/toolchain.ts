@@ -50,10 +50,16 @@ export function isStoreStub(exePath: string): boolean {
 
 export function resolvePython(env: NodeJS.ProcessEnv = process.env): PythonResolution {
   const candidates: Array<{ exe: string | null; prefix: string[]; label: string }> = [];
-  if (env.BLASTRADIUS_PYTHON) candidates.push({ exe: env.BLASTRADIUS_PYTHON, prefix: [], label: "BLASTRADIUS_PYTHON" });
-  const names = IS_WINDOWS ? [["py", ["-3"]], ["python", []]] : [["python3", []], ["python", []]];
-  for (const [cmd, prefix] of names as Array<[string, string[]]>) {
-    candidates.push({ exe: which(cmd, env.PATH), prefix, label: [cmd, ...prefix].join(" ") });
+  if (env.BLASTRADIUS_PYTHON) {
+    // An explicit override is authoritative: if it does not work, python is reported as
+    // unavailable (and the adapter degrades honestly) instead of silently using another
+    // interpreter than the one the user asked for.
+    candidates.push({ exe: env.BLASTRADIUS_PYTHON, prefix: [], label: "BLASTRADIUS_PYTHON" });
+  } else {
+    const names = IS_WINDOWS ? [["py", ["-3"]], ["python", []]] : [["python3", []], ["python", []]];
+    for (const [cmd, prefix] of names as Array<[string, string[]]>) {
+      candidates.push({ exe: which(cmd, env.PATH), prefix, label: [cmd, ...prefix].join(" ") });
+    }
   }
 
   const notes: string[] = [];

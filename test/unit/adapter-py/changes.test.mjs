@@ -50,7 +50,7 @@ const CASES = {
     old: "x = 1\n",
     next: "x = 1\ny = 2\n",
     hunk: { oldStart: 1, oldLines: 0, newStart: 2, newLines: 1 },
-    expect: { id: "module.py", symbol: "", kind: "file", changeType: "body", line: 2, exported: false, hunks: [[2, 2]] },
+    expect: { id: "module.py", symbol: "module.py", kind: "file", changeType: "body", line: 2, exported: false, hunks: [[2, 2]] },
   },
   "decorator.py": {
     old: "def f():\n    return 1\n",
@@ -121,7 +121,7 @@ test("changedSymbols of an unparseable file still reports the file", { skip }, a
   );
   assert.deepEqual(
     out.map((c) => [c.file, c.changeType, c.symbol]),
-    [["bad.py", "body", ""]],
+    [["bad.py", "body", "bad.py"]],
   );
   removeDir(brokenRoot);
 });
