@@ -1,0 +1,7 @@
+[project]
+name = "shop-checkout"
+version = "0.1.0"
+description = "M6/M7 fixture for blastradius: checkout route, celery task, stdlib unittest suite."
+requires-python = ">=3.9"
+# Declared only so entry-point detection can see the framework names. Nothing is installed.
+dependencies = ["fastapi", "celery", "django"]

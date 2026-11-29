@@ -1,0 +1,5 @@
+[project]
+name = "shop-demo"
+version = "0.1.0"
+description = "Layout fixture for blastradius M3: src/ layout, re-exports, relative import, conftest fixture."
+requires-python = ">=3.9"

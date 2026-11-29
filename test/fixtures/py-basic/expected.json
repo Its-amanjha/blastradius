@@ -1,0 +1,83 @@
+{
+  "fixture": "py-basic",
+  "language": "python",
+  "covers": [
+    "M3: src/ layout with [project] in pyproject.toml",
+    "M3: __init__.py re-export consumed as `from shop import calculate_total` -> inferred",
+    "M3: relative import `from ..pricing import rate` -> resolved",
+    "M3: class method `self.other()` and `super().save()` -> resolved",
+    "M3: conftest fixture matched by argument name -> inferred (decided 2026-11-30)",
+    "M3: getattr(obj, name)() -> unverified (reason getattr)",
+    "M3: request.getfixturevalue(name) -> unverified (reason getfixturevalue)",
+    "M3: fixture override in tests/sub/conftest.py -> unverified",
+    "M1: deliberate syntax error in src/shop/broken.py (run must survive it)",
+    "M1: directory name with a space, src/shop/odd dir/ (used module: text.py)",
+    "M3: __all__ public API entry in a library (pyproject has [project])"
+  ],
+  "nodes": [
+    { "id": "src/shop/pricing.py#rate", "kind": "function", "exported": true, "line": 9 },
+    { "id": "src/shop/storage.py#BaseStore", "kind": "class", "exported": true, "line": 4 },
+    { "id": "src/shop/storage.py#BaseStore.save", "kind": "method", "exported": true, "line": 7 },
+    { "id": "src/shop/cart.py#calculate_total", "kind": "function", "exported": true, "line": 7 },
+    { "id": "src/shop/cart.py#Cart", "kind": "class", "exported": true, "line": 13 },
+    { "id": "src/shop/cart.py#Cart.__init__", "kind": "method", "exported": false, "line": 16 },
+    { "id": "src/shop/cart.py#Cart.other", "kind": "method", "exported": true, "line": 19 },
+    { "id": "src/shop/cart.py#Cart.total", "kind": "method", "exported": true, "line": 22 },
+    { "id": "src/shop/cart.py#Cart.persist", "kind": "method", "exported": true, "line": 25 },
+    { "id": "src/app/main.py#run", "kind": "function", "exported": true, "line": 6 },
+    { "id": "src/shop/api/dispatch.py#price_for", "kind": "function", "exported": true, "line": 6 },
+    { "id": "src/shop/plugins.py#run_plugin", "kind": "function", "exported": true, "line": 4 },
+    { "id": "src/shop/odd dir/text.py#shout", "kind": "function", "exported": true, "line": 4 },
+    { "id": "src/shop/odd dir/report.py#headline", "kind": "function", "exported": true, "line": 6 },
+    { "id": "tests/conftest.py#cart_service", "kind": "function", "exported": false, "line": 9 },
+    { "id": "tests/conftest.py#discount_policy", "kind": "function", "exported": false, "line": 15 },
+    { "id": "tests/sub/conftest.py#discount_policy", "kind": "function", "exported": false, "line": 7 },
+    { "id": "tests/test_reports.py#test_x", "kind": "test", "exported": false, "line": 4 },
+    { "id": "tests/test_dynamic.py#test_dynamic", "kind": "test", "exported": false, "line": 4 },
+    { "id": "tests/sub/test_override.py#test_override", "kind": "test", "exported": false, "line": 4 }
+  ],
+  "edges": [
+    { "from": "src/shop/cart.py#calculate_total", "to": "src/shop/pricing.py#rate",
+      "kind": "calls", "confidence": "resolved", "line": 10 },
+    { "from": "src/shop/cart.py#Cart", "to": "src/shop/storage.py#BaseStore",
+      "kind": "extends", "confidence": "resolved", "line": 13 },
+    { "from": "src/shop/cart.py#Cart.total", "to": "src/shop/cart.py#calculate_total",
+      "kind": "calls", "confidence": "resolved", "line": 23 },
+    { "from": "src/shop/cart.py#Cart.persist", "to": "src/shop/storage.py#BaseStore.save",
+      "kind": "calls", "confidence": "resolved", "line": 26 },
+    { "from": "src/shop/cart.py#Cart.persist", "to": "src/shop/cart.py#Cart.other",
+      "kind": "calls", "confidence": "resolved", "line": 27 },
+    { "from": "src/app/main.py#run", "to": "src/shop/cart.py#calculate_total",
+      "kind": "calls", "confidence": "inferred", "line": 7 },
+    { "from": "src/shop/api/dispatch.py#price_for", "to": "src/shop/pricing.py#rate",
+      "kind": "calls", "confidence": "resolved", "line": 7 },
+    { "from": "src/shop/odd dir/report.py#headline", "to": "src/shop/odd dir/text.py#shout",
+      "kind": "calls", "confidence": "resolved", "line": 7 },
+    { "from": "tests/conftest.py#cart_service", "to": "src/shop/cart.py#calculate_total",
+      "kind": "calls", "confidence": "resolved", "line": 11 },
+    { "from": "tests/test_reports.py#test_x", "to": "tests/conftest.py#cart_service",
+      "kind": "calls", "confidence": "inferred", "line": 4 }
+  ],
+  "entries": [
+    { "id": "src/shop/cart.py#calculate_total", "kind": "public-api", "label": "shop.calculate_total" }
+  ],
+  "unverified": [
+    { "file": "src/shop/plugins.py", "line": 6, "reasonContains": "getattr" },
+    { "file": "tests/test_dynamic.py", "line": 5, "reasonContains": "getfixturevalue" },
+    { "file": "tests/sub/test_override.py", "line": 4, "reasonContains": "fixture override" }
+  ],
+  "scenarios": [
+    {
+      "name": "change calculate_total signature",
+      "change": { "file": "src/shop/cart.py", "symbol": "calculate_total", "changeType": "signature" },
+      "affected": [
+        { "id": "src/app/main.py#run", "distance": 1, "risk": "high", "confidence": "resolved" },
+        { "id": "src/shop/cart.py#Cart.total", "distance": 1, "risk": "med", "confidence": "resolved" },
+        { "id": "tests/conftest.py#cart_service", "distance": 1, "risk": "med", "confidence": "resolved" }
+      ],
+      "tests": [
+        { "file": "tests/test_reports.py", "confidence": "inferred" }
+      ]
+    }
+  ]
+}

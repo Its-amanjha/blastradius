@@ -1,0 +1,71 @@
+{
+  "fixture": "py-checkout",
+  "language": "python",
+  "covers": [
+    "M6: calculate_total <- place_order <- POST /api/checkout (@router.post), all high",
+    "M6: Django-style path() view registration makes checkout_view an entry point (high)",
+    "M6: @shared_task send_receipt is a task entry point (high)",
+    "M6: monthly_report has a proven edge but no entry point within 2 hops -> med",
+    "M6: same-named calculate_total in shop/legacy/totals.py -> name-match, low",
+    "M7: unittest suite that runs with the stdlib only (no pytest installed)",
+    "M7: celery `.delay()` resolved by string name -> unverified",
+    "M1: deliberate syntax error in shop/broken.py",
+    "M1: directory name with a space, shop/odd dir/"
+  ],
+  "nodes": [
+    { "id": "shop/cart.py#calculate_total", "kind": "function", "exported": true, "line": 4 },
+    { "id": "shop/views.py#checkout_view", "kind": "function", "exported": true, "line": 6 },
+    { "id": "shop/api/orders.py#place_order", "kind": "function", "exported": true, "line": 11 },
+    { "id": "shop/tasks.py#send_receipt", "kind": "task", "exported": true, "line": 9 },
+    { "id": "shop/tasks.py#enqueue_receipt", "kind": "function", "exported": true, "line": 15 },
+    { "id": "shop/reports.py#monthly_report", "kind": "function", "exported": true, "line": 6 },
+    { "id": "shop/legacy/totals.py#calculate_total", "kind": "function", "exported": true, "line": 4 },
+    { "id": "shop/odd dir/labels.py#label", "kind": "function", "exported": true, "line": 4 },
+    { "id": "tests/test_cart.py#CalculateTotalTest", "kind": "class", "exported": false, "line": 8 },
+    { "id": "tests/test_cart.py#CalculateTotalTest.test_sum_of_prices", "kind": "test", "exported": false, "line": 11 },
+    { "id": "tests/test_cart.py#CalculateTotalTest.test_foreign_currency", "kind": "test", "exported": false, "line": 15 },
+    { "id": "tests/test_views.py#CheckoutViewTest", "kind": "class", "exported": false, "line": 8 },
+    { "id": "tests/test_views.py#CheckoutViewTest.test_returns_total", "kind": "test", "exported": false, "line": 11 }
+  ],
+  "edges": [
+    { "from": "shop/views.py#checkout_view", "to": "shop/cart.py#calculate_total",
+      "kind": "calls", "confidence": "resolved", "line": 8 },
+    { "from": "shop/api/orders.py#place_order", "to": "shop/cart.py#calculate_total",
+      "kind": "calls", "confidence": "resolved", "line": 13 },
+    { "from": "shop/tasks.py#send_receipt", "to": "shop/cart.py#calculate_total",
+      "kind": "calls", "confidence": "resolved", "line": 11 },
+    { "from": "shop/reports.py#monthly_report", "to": "shop/cart.py#calculate_total",
+      "kind": "calls", "confidence": "resolved", "line": 7 },
+    { "from": "tests/test_cart.py#CalculateTotalTest.test_sum_of_prices", "to": "shop/cart.py#calculate_total",
+      "kind": "calls", "confidence": "resolved", "line": 13 },
+    { "from": "tests/test_cart.py#CalculateTotalTest.test_foreign_currency", "to": "shop/cart.py#calculate_total",
+      "kind": "calls", "confidence": "resolved", "line": 17 },
+    { "from": "tests/test_views.py#CheckoutViewTest.test_returns_total", "to": "shop/views.py#checkout_view",
+      "kind": "calls", "confidence": "resolved", "line": 13 }
+  ],
+  "entries": [
+    { "id": "shop/api/orders.py#place_order", "kind": "route", "label": "POST /api/checkout" },
+    { "id": "shop/views.py#checkout_view", "kind": "route", "label": "HTTP view /checkout/" },
+    { "id": "shop/tasks.py#send_receipt", "kind": "task", "label": "celery task send_receipt" }
+  ],
+  "unverified": [
+    { "file": "shop/tasks.py", "line": 17, "reasonContains": "celery" }
+  ],
+  "scenarios": [
+    {
+      "name": "change calculate_total signature",
+      "change": { "file": "shop/cart.py", "symbol": "calculate_total", "changeType": "signature" },
+      "affected": [
+        { "id": "shop/api/orders.py#place_order", "distance": 1, "risk": "high", "confidence": "resolved" },
+        { "id": "shop/views.py#checkout_view", "distance": 1, "risk": "high", "confidence": "resolved" },
+        { "id": "shop/tasks.py#send_receipt", "distance": 1, "risk": "high", "confidence": "resolved" },
+        { "id": "shop/reports.py#monthly_report", "distance": 1, "risk": "med", "confidence": "resolved" },
+        { "id": "shop/legacy/totals.py#calculate_total", "distance": 1, "risk": "low", "confidence": "name-match" }
+      ],
+      "tests": [
+        { "file": "tests/test_cart.py", "confidence": "resolved" },
+        { "file": "tests/test_views.py", "confidence": "resolved" }
+      ]
+    }
+  ]
+}
