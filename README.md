@@ -66,8 +66,8 @@ node dist/cli.js doctor        # shows which toolchains were found
 npm link                       # optional: installs the `blastradius` and `br` commands
 ```
 
-`br changed`, `br uses`, `br map`, `br report` and `br doctor` work today; test selection
-(`br test`, "Tests to run") arrives with the test-runner milestone (M7).
+`br changed`, `br uses`, `br map`, `br report`, `br test` and `br doctor` work today. Python
+analysis is being finished; until then Python files are listed but not analysed.
 
 ## Commands
 
@@ -117,7 +117,7 @@ Data formats: [`docs/CONTRACTS.md`](docs/CONTRACTS.md).
 | M4 Go adapter | ✅ done: package and symbol graph, offline (cold module cache works), degraded mode without Go |
 | M5 `br changed` | 🔨 works end to end (TypeScript verified); test selection, Python wiring and speed pending |
 | M6 Risk ranking | ✅ ranking, why phrases and package roll-up done, verified on all six answer keys (end to end with M5) |
-| M7 Test selection and runners | ⏳ planned |
+| M7 Test selection and runners | 🔨 runner detection, exact commands, gated validation and merging done (`br test` runs them); real-run verification pending |
 | M8 Report + JSON | ✅ text, JSON (schema-valid) and HTML output wired into the CLI |
 | M9 Measured accuracy on real repositories | 🔨 target repositories selected and verified; harness next |
 

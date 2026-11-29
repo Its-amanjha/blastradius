@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import Ajv2020 from "ajv/dist/2020.js";
-import { run, runCommand } from "../../../dist/core/proc.js";
+import { run, runCommand, which } from "../../../dist/core/proc.js";
 import { adapters } from "../../../dist/registry.js";
 
 const cli = fileURLToPath(new URL("../../../dist/cli.js", import.meta.url));
@@ -18,7 +18,8 @@ function git(root, ...args) {
 }
 
 function br(root, ...args) {
-  return run(process.execPath, [cli, ...args], { cwd: root, timeoutMs: 60000 });
+  // Generous limit: correctness is tested here; speed is measured separately (cold Go/TS runs are slow under load).
+  return run(process.execPath, [cli, ...args], { cwd: root, timeoutMs: 180000 });
 }
 
 function jsonResult(result) {
@@ -105,9 +106,16 @@ test("missing toolchains degrade and preserve the changed files", t => {
   git(root, "init", "-q");
   writeFileSync(path.join(root, "sample.py"), "def sample(): return 0\n");
   writeFileSync(path.join(root, "sample.go"), "package main\nfunc sample() {}\n");
-  const report = jsonResult(run(process.execPath, [cli, "changed", "--json"], {
-    cwd: root, env: { ...process.env, BLASTRADIUS_PYTHON: "missing-python", BLASTRADIUS_GO: "missing-go" },
-  }));
+  // Really hide the toolchains: a fresh env (not a copy; Windows env names are case-insensitive)
+  // whose PATH holds only git, with no standard Go install location to fall back to.
+  const gitExe = runCommand("git", ["--exec-path"]).ok ? path.dirname(which("git")) : "";
+  const env = {
+    SystemRoot: process.env.SystemRoot ?? "", TEMP: os.tmpdir(), TMP: os.tmpdir(), HOME: os.homedir(),
+    USERPROFILE: os.homedir(), LOCALAPPDATA: process.env.LOCALAPPDATA ?? os.tmpdir(),
+    PATH: gitExe, ProgramFiles: path.join(root, "no-program-files"),
+    BLASTRADIUS_PYTHON: "missing-python", BLASTRADIUS_GO: "missing-go",
+  };
+  const report = jsonResult(run(process.execPath, [cli, "changed", "--json"], { cwd: root, env, timeoutMs: 60000 }));
   assert.deepEqual(report.changedFiles, ["sample.go", "sample.py"]);
   assert.ok(report.warnings.some(warning => warning.startsWith("python:")));
   assert.ok(report.warnings.some(warning => warning.startsWith("go:")));
