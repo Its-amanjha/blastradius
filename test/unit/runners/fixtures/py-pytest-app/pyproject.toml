@@ -1,0 +1,6 @@
+[project]
+name = "py-pytest-app"
+version = "0.0.0"
+
+[dependency-groups]
+dev = ["pytest"]
