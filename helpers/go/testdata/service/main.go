@@ -21,7 +21,7 @@ func main() {
 	_ = cart.Sum()
 	_ = dispatch.Sum()
 	_ = handlers["total"]()
-	r.ValueOf(cart)
+	r.ValueOf(handler).Call(nil)
 	plugin.Open("example")
 	missing.Ping()
 	http.HandleFunc("POST /x", handler)

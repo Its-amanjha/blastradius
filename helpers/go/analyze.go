@@ -31,16 +31,18 @@ type unit struct {
 }
 
 type analyzer struct {
-	fset    *token.FileSet
-	units   map[string]*unit
-	checked map[string]*types.Package
-	ids     map[token.Pos]string
-	names   map[string]map[string]string
+	modulePath string
+	fset       *token.FileSet
+	units      map[string]*unit
+	checked    map[string]*types.Package
+	ids        map[token.Pos]string
+	names      map[string]map[string]string
 }
 
 func analyze(input request) []result {
 	a := analyzer{
-		fset: token.NewFileSet(), units: make(map[string]*unit),
+		modulePath: input.ModulePath,
+		fset:       token.NewFileSet(), units: make(map[string]*unit),
 		checked: make(map[string]*types.Package), ids: make(map[token.Pos]string),
 		names: make(map[string]map[string]string),
 	}
@@ -115,30 +117,23 @@ func (a *analyzer) check(pkg string, visited map[string]bool) {
 		a.check(dep, visited)
 	}
 	files := make([]*ast.File, 0, len(u.files))
-	for _, src := range u.files {
+	for i := range u.files {
+		src := &u.files[i]
+		src.aliases = a.importAliases(src.file)
 		files = append(files, src.file)
 	}
 	u.info = types.Info{
 		Uses: make(map[*ast.Ident]types.Object), Types: make(map[ast.Expr]types.TypeAndValue),
 		Selections: make(map[*ast.SelectorExpr]*types.Selection),
 	}
+	var diagnostics []error
 	config := types.Config{Importer: a, FakeImportC: true, Error: func(err error) {
-		if typeErr, ok := err.(types.Error); ok {
-			pos := a.fset.PositionFor(typeErr.Pos, false)
-			for _, src := range u.files {
-				if a.fset.PositionFor(src.file.Pos(), false).Filename == pos.Filename {
-					pos.Filename = src.path
-					break
-				}
-			}
-			u.Errors = append(u.Errors, pos.String()+": "+typeErr.Msg)
-			return
-		}
-		u.Errors = append(u.Errors, err.Error())
+		diagnostics = append(diagnostics, err)
 	}}
 	if len(files) > 0 {
 		a.checked[pkg], _ = config.Check(pkg, a.fset, files, &u.info)
 	}
+	a.addTypeErrors(u, diagnostics)
 }
 
 func (a *analyzer) Import(importPath string) (*types.Package, error) {
@@ -224,4 +219,22 @@ func receiverName(expr ast.Expr) string {
 		return receiverName(expr.X)
 	}
 	return ""
+}
+
+func (a *analyzer) importAliases(file *ast.File) map[string]string {
+	aliases := make(map[string]string)
+	for _, spec := range file.Imports {
+		pkg, _ := strconv.Unquote(spec.Path.Value)
+		name := path.Base(pkg)
+		if target := a.units[pkg]; target != nil {
+			name = target.Name
+		}
+		if spec.Name != nil {
+			name = spec.Name.Name
+		}
+		if name != "_" && name != "." {
+			aliases[name] = pkg
+		}
+	}
+	return aliases
 }

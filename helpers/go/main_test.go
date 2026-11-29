@@ -73,7 +73,7 @@ func TestService(t *testing.T) {
 	}
 	diagnostics := strings.Join(main.Errors, "\n")
 	if strings.Contains(diagnostics, req.Root) || !strings.Contains(diagnostics, "broken.go:") ||
-		!strings.Contains(diagnostics, "undefined: missing.Ping") || len(cart.Errors) != 0 {
+		strings.Contains(diagnostics, "undefined: missing.Ping") || len(cart.Errors) != 0 {
 		t.Fatalf("incorrect diagnostics: %s; cart: %v", diagnostics, cart.Errors)
 	}
 	for _, reason := range []string{"interface-call", "map-func-dispatch", "reflect", "plugin"} {
@@ -100,5 +100,76 @@ func requireCall(t *testing.T, pkg result, from, to string) {
 		return ref.From == from && ref.To == to && ref.Kind == "call" && ref.Resolution == "types"
 	}) {
 		t.Errorf("missing types call %s -> %s: %+v", from, to, pkg.Refs)
+	}
+}
+
+func TestReviewCases(t *testing.T) {
+	req := serviceRequest(t)
+	req.Packages[0].GoFiles = append(req.Packages[0].GoFiles, "callbacks.go", "initializers.go", "diagnostics.go", "reflection.go")
+	main := analyze(req)[0]
+
+	t.Run("callbacks", func(t *testing.T) {
+		const from = "callbacks.go#RegisterRoutes"
+		const handler = "callbacks.go#checkoutHandler"
+		requireRefs(t, main, from, handler, "selector", 2)
+		requireRefs(t, main, from, handler, "call", 1)
+		requireRefs(t, main, from, "callbacks.go#callbackID", "selector", 1)
+		requireRefs(t, main, from, "callbacks.go#routeName", "selector", 1)
+		found := slices.ContainsFunc(main.Registrations, func(r registration) bool {
+			return r.Pattern == "/callback" && r.Handler != nil && *r.Handler == handler
+		})
+		if !found {
+			t.Errorf("missing callback registration: %+v", main.Registrations)
+		}
+	})
+
+	t.Run("initializers", func(t *testing.T) {
+		const file = "initializers.go#"
+		requireRefs(t, main, file+"globalHandlers", file+"doA", "selector", 1)
+		requireRefs(t, main, file+"left", file+"doA", "selector", 1)
+		requireRefs(t, main, file+"right", file+"doB", "selector", 1)
+		requireRefs(t, main, file+"left", file+"doB", "selector", 0)
+		requireRefs(t, main, file+"right", file+"doA", "selector", 0)
+		requireRefs(t, main, file+"tupleLeft", file+"makePair", "call", 1)
+		requireRefs(t, main, file+"tupleRight", file+"makePair", "call", 1)
+		requireRefs(t, main, file+"initial", file+"base", "selector", 1)
+		requireRefs(t, main, file+"repeated", file+"base", "selector", 1)
+	})
+
+	t.Run("diagnostics", func(t *testing.T) {
+		for _, text := range []string{"broken.go:", "undefined: cart.Missing", "undefined: missingLocal", "cannot use"} {
+			if !strings.Contains(strings.Join(main.Errors, "\n"), text) {
+				t.Errorf("missing diagnostic %q: %v", text, main.Errors)
+			}
+		}
+		if len(main.Errors) != 4 {
+			t.Errorf("expected four real diagnostics: %v", main.Errors)
+		}
+	})
+
+	t.Run("reflect", func(t *testing.T) {
+		var lines []int
+		for _, site := range main.Dynamic {
+			if site.File == "reflection.go" && site.Reason == "reflect" {
+				lines = append(lines, site.Line)
+			}
+		}
+		want := []int{13, 15, 16, 16, 17, 18}
+		if !slices.Equal(lines, want) {
+			t.Errorf("reflect dispatch lines = %v, want %v", lines, want)
+		}
+	})
+}
+
+func requireRefs(t *testing.T, pkg result, from, to, kind string, want int) {
+	t.Helper()
+	count := 0
+	for _, ref := range pkg.Refs {
+		if ref.From == from && ref.To == to && ref.Kind == kind && ref.Resolution == "types" {
+			count++
+		}
+	}
+	if count != want {
+		t.Errorf("%s refs %s -> %s = %d, want %d", kind, from, to, count, want)
 	}
 }

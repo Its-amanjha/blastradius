@@ -2,8 +2,8 @@ package main
 
 import (
 	"go/ast"
+	"go/token"
 	"go/types"
-	"path"
 	"regexp"
 	"sort"
 	"strconv"
@@ -12,47 +12,15 @@ import (
 
 func (a *analyzer) scan(u *unit) {
 	for _, src := range u.files {
-		src.aliases = make(map[string]string)
-		for _, spec := range src.file.Imports {
-			pkg, _ := strconv.Unquote(spec.Path.Value)
-			name := path.Base(pkg)
-			if target := a.units[pkg]; target != nil {
-				name = target.Name
-			}
-			if spec.Name != nil {
-				name = spec.Name.Name
-			}
-			if name != "_" && name != "." {
-				src.aliases[name] = pkg
-			}
-		}
 		for _, node := range src.file.Decls {
-			fn, ok := node.(*ast.FuncDecl)
-			if !ok || fn.Body == nil {
-				continue
+			switch decl := node.(type) {
+			case *ast.FuncDecl:
+				if decl.Body != nil {
+					a.scanNode(u, src, a.ids[decl.Name.Pos()], decl.Body)
+				}
+			case *ast.GenDecl:
+				a.scanInitializers(u, src, decl)
 			}
-			from := a.ids[fn.Name.Pos()]
-			callees := make(map[*ast.SelectorExpr]bool)
-			ast.Inspect(fn.Body, func(node ast.Node) bool {
-				if node == nil {
-					return true
-				}
-				loc := location{src.path, a.fset.PositionFor(node.Pos(), false).Line}
-				switch expr := node.(type) {
-				case *ast.CallExpr:
-					callee := callable(expr.Fun, &u.info)
-					if sel, ok := callee.(*ast.SelectorExpr); ok {
-						callees[sel] = true
-					}
-					a.addRef(u, src, loc, from, callee, "call")
-					a.scanCall(u, src, loc, expr, callee)
-				case *ast.SelectorExpr:
-					if !callees[expr] {
-						a.addRef(u, src, loc, from, expr, "selector")
-					}
-				}
-				return true
-			})
 		}
 	}
 	byLocation := func(a, b location) bool {
@@ -65,6 +33,57 @@ func (a *analyzer) scan(u *unit) {
 	sort.SliceStable(u.Dynamic, func(i, j int) bool { return byLocation(u.Dynamic[i].location, u.Dynamic[j].location) })
 	sort.SliceStable(u.Registrations, func(i, j int) bool { return byLocation(u.Registrations[i].location, u.Registrations[j].location) })
 	sort.SliceStable(u.GRPC, func(i, j int) bool { return byLocation(u.GRPC[i].location, u.GRPC[j].location) })
+}
+
+func (a *analyzer) scanInitializers(u *unit, src source, decl *ast.GenDecl) {
+	if decl.Tok != token.VAR && decl.Tok != token.CONST {
+		return
+	}
+	var values []ast.Expr
+	for _, node := range decl.Specs {
+		spec := node.(*ast.ValueSpec)
+		if len(spec.Values) > 0 || decl.Tok == token.VAR {
+			values = spec.Values
+		}
+		for i, name := range spec.Names {
+			from := a.ids[name.Pos()]
+			switch {
+			case len(values) == 1:
+				// A single multi-result initializer contributes to every declared name.
+				a.scanNode(u, src, from, values[0])
+			case i < len(values):
+				a.scanNode(u, src, from, values[i])
+			}
+		}
+	}
+}
+
+func (a *analyzer) scanNode(u *unit, src source, from string, root ast.Node) {
+	callees := make(map[ast.Expr]bool)
+	selectorNames := make(map[*ast.Ident]bool)
+	ast.Inspect(root, func(node ast.Node) bool {
+		if node == nil {
+			return true
+		}
+		loc := location{src.path, a.fset.PositionFor(node.Pos(), false).Line}
+		switch expr := node.(type) {
+		case *ast.CallExpr:
+			callee := callable(expr.Fun, &u.info)
+			callees[callee] = true
+			a.addRef(u, src, loc, from, callee, "call")
+			a.scanCall(u, src, loc, expr, callee)
+		case *ast.SelectorExpr:
+			selectorNames[expr.Sel] = true
+			if !callees[expr] {
+				a.addRef(u, src, loc, from, expr, "selector")
+			}
+		case *ast.Ident:
+			if !callees[expr] && !selectorNames[expr] {
+				a.addRef(u, src, loc, from, expr, "selector")
+			}
+		}
+		return true
+	})
 }
 
 func callable(expr ast.Expr, info *types.Info) ast.Expr {
@@ -140,9 +159,12 @@ func (a *analyzer) scanCall(u *unit, src source, loc location, call *ast.CallExp
 		name = expr.Name
 	case *ast.SelectorExpr:
 		name = expr.Sel.Name
-		switch importedPath(u, src, expr) {
-		case "reflect":
+		if isReflectDispatch(name) && (importedPath(u, src, expr) == "reflect" ||
+			isReflectReceiver(u, src, expr.X, make(map[*ast.Object]bool))) {
 			mark("reflect")
+		}
+		switch importedPath(u, src, expr) {
+
 		case "plugin":
 			if name == "Open" {
 				mark("plugin")
