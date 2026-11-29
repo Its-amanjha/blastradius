@@ -1,0 +1,25 @@
+2 files changed since HEAD~1
+  shop/cart.py
+  shop/pricing.py
+
+Blast radius: 5 symbols across 5 files   [python]
+
+  HIGH  place_order()     shop/api/orders.py:41  calls calculate_total
+        reached by POST /api/checkout (@router.post)  urls.py:9
+  HIGH  checkout_view()   shop/views.py:12       calls calculate_total
+        reached by HTTP view  urls.py:14
+  MED   Cart.total()      shop/cart.py:54        method on changed class
+  MED   monthly_report()  shop/reports.py:88     calls calculate_total
+  LOW   format_money()    shop/utils.py:12       name match only (guess)
+
+Tests to run: 3 of 96
+  tests/test_cart.py      imports shop.cart                proven
+  tests/test_checkout.py  imports shop.api.orders          proven
+  tests/test_reports.py   fixture cart_service (conftest)  inferred
+
+Can't prove (3)
+  tests/test_admin.py:22  request.getfixturevalue(name)
+  shop/tasks.py:63        celery task resolved by string name
+  shop/plugins/legacy.py  getattr() dispatch
+
+1,214 files · 8,402 links · 1.7s

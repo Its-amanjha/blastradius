@@ -1,0 +1,24 @@
+3 files changed since HEAD~1
+  src/components/CheckoutButton.tsx
+  src/lib/cart.ts
+  src/lib/pricing.ts
+
+Blast radius: 5 symbols across 5 files   [typescript]
+
+  HIGH  placeOrder()      src/api/orders.ts:41            calls calculateTotal
+        reached by POST /api/checkout  route.ts:9
+  HIGH  useCart()         src/hooks/useCart.ts:22         calls calculateTotal
+  MED   invoicePdf()      src/lib/invoice.ts:88           calls calculateTotal
+  MED   OrderSummary()    components/OrderSummary.tsx:30  renders useCart
+  LOW   formatCurrency()  src/lib/format.ts:12            name match only (guess)
+
+Tests to run: 3 of 214
+  src/lib/cart.test.ts        imports cart.ts          proven
+  src/hooks/useCart.test.tsx  imports useCart.ts       proven
+  e2e/checkout.spec.ts        hits POST /api/checkout  unproven
+
+Can't prove (2)
+  src/workers/report.worker.ts:63  call via string key
+  src/legacy/discounts.js          plain JS, no types
+
+812 files · 19,833 links · 2.1s

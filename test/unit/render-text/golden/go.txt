@@ -1,0 +1,23 @@
+2 files changed since HEAD~1
+  internal/cart/cart.go
+  internal/pricing/pricing.go
+
+Blast radius: 4 packages across 2 modules   [go]
+
+  HIGH  internal/api     internal/api/handler.go:41    calls cart.Total
+        reached by HTTP handler  router.go:22
+  HIGH  cmd/server       cmd/server/main.go:14         imports internal/api
+        reached by main  cmd/server/main.go:14
+  MED   internal/report  internal/report/report.go:88  calls cart.Total
+  LOW   internal/legacy  internal/legacy/legacy.go:1   name match only (guess)
+
+Tests to run: 3 packages of 41
+  ./internal/cart    Total() tests live in this package  proven
+  ./internal/api     imports internal/cart               proven
+  ./internal/report  imports internal/cart               proven
+
+Can't prove (2)
+  internal/dispatch/handlers.go:63  map[string]func dispatch (interface call)
+  internal/report/plugin.go         reflect.ValueOf(...).Call
+
+310 files · 5,100 links · 1.4s
