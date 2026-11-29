@@ -1,0 +1,334 @@
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { adapters as registeredAdapters } from "../registry.js";
+import type { Adapter, AdapterContext, FileDiff, FileRef, TestSelector } from "./adapter.js";
+import { Cache } from "./cache.js";
+import { discover } from "./discover.js";
+import { diffAgainst, headSha, isDirty, repoRoot, showFile } from "./git.js";
+import { GraphStore } from "./graph.js";
+import type { ChangedSymbol, Graph, GraphEdge, GraphNode, Report, TestCandidate, TestEntry } from "./model.js";
+import { compareStrings, toPosix } from "./paths.js";
+import { rankAffected } from "./risk.js";
+import { reverseBfs } from "./traverse.js";
+
+export type AnalyzeMode = { kind: "changed"; ref: string } | { kind: "uses"; target: string } | { kind: "map" };
+export interface AnalyzeOptions {
+  root: string;
+  mode: AnalyzeMode;
+  languages?: string[];
+  runnerGateOpen: boolean;
+  maxDepth?: number;
+}
+
+const budget = 5000;
+const version = (JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as
+  { version: string }).version;
+const kinds = ["imports", "calls", "references", "extends", "implements", "renders", "tests"] as const;
+
+interface RunnerSelection {
+  root: string;
+  candidates: TestCandidate[];
+  changedFiles: string[];
+  languages: string[];
+  ctx: AdapterContext;
+}
+
+interface Runners {
+  selectTests(input: RunnerSelection): Promise<Pick<Report["stats"], "testsTotal" | "testsTotalSource"> &
+    { tests: TestEntry[]; warnings: string[] }>;
+  runTests(tests: TestEntry[], options: { root: string; dryRun: boolean; runnerArgs?: string[] }): Promise<number>;
+}
+
+export async function loadRunners(): Promise<Runners | undefined> {
+  // Optional until the runner module lands.
+  const module = new URL("../runners/index.js", import.meta.url);
+  if (!existsSync(fileURLToPath(module))) return undefined;
+  return await import(module.href) as Runners;
+}
+
+interface ActiveAdapter {
+  adapter: Adapter;
+  files: FileRef[];
+  selector?: TestSelector;
+}
+
+export async function analyze(opts: AnalyzeOptions, adapters = registeredAdapters): Promise<Report> {
+  return (await analyzeGraph(opts, adapters)).report;
+}
+
+export async function analyzeGraph(opts: AnalyzeOptions, adapters = registeredAdapters):
+  Promise<{ report: Report; graph: Graph }> {
+  const start = performance.now();
+  const requested = path.resolve(opts.root);
+  const repo = repoRoot(requested);
+  if (!repo && opts.mode.kind === "changed") throw new Error("No Git repository found in the current directory.");
+  const root = repo ?? requested;
+  const warnings = new Set<string>();
+  const warn = (text: string): void => { warnings.add(clean(text, root)); };
+  const issues = new Map<string, Set<string>>();
+  const ctx: AdapterContext = { root, cacheDir: path.join(root, ".blastradius"),
+    runnerGateOpen: opts.runnerGateOpen, warn };
+  const issue = (adapter: Adapter, text: string): void => {
+    const messages = issues.get(adapter.id) ?? new Set<string>();
+    messages.add(text);
+    issues.set(adapter.id, messages);
+  };
+  async function safely<T>(adapter: Adapter, work: () => Promise<T>): Promise<T | undefined> {
+    try { return await work(); }
+    catch (error) {
+      issue(adapter, error instanceof Error ? error.message : String(error));
+      return undefined;
+    }
+  }
+
+  const canClaim = (adapter: Adapter, file: string): boolean => {
+    try { return adapter.claims(file); }
+    catch (error) {
+      issue(adapter, error instanceof Error ? error.message : String(error));
+      return false;
+    }
+  };
+  const chosen = adapters.filter(adapter => !opts.languages || opts.languages.includes(adapter.id));
+  for (const language of opts.languages ?? []) {
+    if (!chosen.some(adapter => adapter.id === language)) warn(`${language}: adapter is unavailable`);
+  }
+  const discovery = discover(root, chosen.map(adapter => ({
+    ...adapter, claims: file => canClaim(adapter, file),
+  })));
+  const active: ActiveAdapter[] = [];
+  const graph: Graph = { nodes: [], edges: [], unverified: [] };
+  const nodes = new Map<string, GraphNode>();
+  const store = new GraphStore();
+  const merge = (part: Graph): void => {
+    for (const node of part.nodes) {
+      if (!validFile(node.file)) continue;
+      const prior = nodes.get(node.id);
+      if (!prior || node.entry || node.isTest && !prior.isTest) nodes.set(node.id, node);
+      store.addNode(node);
+    }
+    for (const edge of part.edges) {
+      if (!validFile(edge.file)) continue;
+      store.addEdge(edge);
+    }
+    for (const site of part.unverified) {
+      if (validFile(site.file)) store.addUnverified(site);
+    }
+  };
+  const dirty = !!repo && isDirty(root);
+  if (opts.mode.kind === "changed" && opts.mode.ref.startsWith("-")) {
+    throw new Error("The comparison ref must be a Git revision.");
+  }
+  const diffs = opts.mode.kind === "changed" ? diffAgainst(root, opts.mode.ref)
+    .filter(diff => !diff.file.startsWith(".blastradius/")) : [];
+  if (opts.mode.kind === "changed") {
+    for (const diff of diffs) {
+      if (diff.status === "modified" || diff.status === "deleted" || diff.status === "renamed") {
+        diff.oldText = showFile(root, opts.mode.ref, diff.oldFile ?? diff.file) ?? undefined;
+      }
+    }
+  }
+
+  const changed: ChangedSymbol[] = [];
+  for (const adapter of chosen) {
+    const files = discovery.byAdapter.get(adapter.id) ?? [];
+    const owned = diffs.filter(diff => canClaim(adapter, diff.file));
+    if (!files.length && !owned.length) continue;
+    const capabilities = await safely(adapter, () => adapter.capabilities(ctx));
+    if (capabilities?.degradedReason || capabilities?.available === false) {
+      issue(adapter, capabilities.degradedReason ?? "adapter unavailable");
+    }
+    const modules = await safely(adapter, () => adapter.moduleGraph(files, ctx));
+    if (modules) {
+      merge(modules);
+      const selector = await safely(adapter, () => adapter.testSelector(ctx));
+      active.push({ adapter, files, selector });
+    }
+    for (const file of files) {
+      if (nodes.has(file.path)) continue;
+      const node: GraphNode = { id: file.path, file: file.path, name: path.posix.basename(file.path),
+        kind: "file", granularity: "file", language: adapter.id, line: 1 };
+      nodes.set(node.id, node);
+      store.addNode(node);
+    }
+    if (owned.length) {
+      const symbols = await safely(adapter, () => adapter.changedSymbols(owned, ctx));
+      const attributed = new Set(symbols?.map(symbol => symbol.file));
+      changed.push(...(symbols ?? []), ...owned.filter(diff => !attributed.has(diff.file)).map(diff =>
+        fileChange(adapter.id, diff.file, diff.hunks[0]?.newStart || diff.hunks[0]?.oldStart || 1)));
+    }
+  }
+
+  const cache = Cache.load(ctx.cacheDir);
+  if (opts.mode.kind === "uses") {
+    const needle = opts.mode.target;
+    const at = /^(.+):(\d+)$/.exec(needle);
+    if (at) {
+      const file = toPosix(path.relative(root, path.resolve(requested, at[1]!)));
+      const line = Number(at[2]);
+      const owner = active.find(item => item.files.some(candidate => candidate.path === file));
+      if (!owner || !Number.isSafeInteger(line) || line < 1) throw new Error(`Unknown target '${needle}'.`);
+      const found = await safely(owner.adapter, () => owner.adapter.changedSymbols([
+        syntheticDiff(file, line, 1),
+      ], ctx));
+      changed.push(...(found?.length ? found : [fileChange(owner.adapter.id, file, line)]));
+    } else {
+      const file = toPosix(path.relative(root, path.resolve(requested, needle)));
+      const exact = active.find(item => item.files.some(candidate => candidate.path === file));
+      if (exact) changed.push(fileChange(exact.adapter.id, file, 1));
+      else {
+        const inventory = await declarations(active, ctx, cache, safely);
+        const matches = inventory.filter(node => node.id === needle || node.symbol === needle ||
+          node.id.slice(node.file.length + 1) === needle);
+        if (matches.length !== 1) throw new Error(matches.length ?
+          `Ambiguous symbol '${needle}': ${matches.map(node => node.id).sort(compareStrings).slice(0, 5).join(", ")}` :
+          `Unknown symbol '${needle}'.`);
+        changed.push(...matches);
+      }
+    }
+  }
+
+  const full = opts.mode.kind === "map";
+  const depth = opts.maxDepth ?? 3;
+  const changedFiles = [...new Set(opts.mode.kind === "changed" ? diffs.map(diff => diff.file) :
+    changed.map(node => node.file))].filter(validFile).sort(compareStrings);
+  const inventory = full ? await declarations(active, ctx, cache, safely) : [];
+  cache.save();
+  const seeds = full ? inventory : changed;
+  for (const symbol of seeds) {
+    if (nodes.has(symbol.id) || !validFile(symbol.file)) continue;
+    merge({ nodes: [{ id: symbol.id, file: symbol.file, line: symbol.line,
+      kind: symbol.kind, name: symbol.symbol, language: symbol.language,
+      granularity: symbol.id === symbol.file ? "file" : "symbol", exported: symbol.exported }],
+      edges: [], unverified: [] });
+  }
+  const candidatePaths = new Set(changedFiles);
+  for (const diff of diffs) if (diff.oldFile) candidatePaths.add(diff.oldFile);
+  if (full) {
+    for (const item of active) for (const file of item.files) candidatePaths.add(file.path);
+  } else {
+    const packages = [...nodes.values()].filter(node => node.granularity === "package");
+    const packageDir = (node: GraphNode): string => node.id.startsWith("pkg:") ?
+      node.id.slice(4) || "." : path.posix.dirname(node.file);
+    const directories = new Set([...candidatePaths].map(file => path.posix.dirname(file)));
+    const moduleSeeds = [...candidatePaths, ...packages.filter(pkg => directories.has(packageDir(pkg))).map(pkg => pkg.id)];
+    const importers = reverseBfs(store, moduleSeeds, { maxDepth: depth + 1, budget, kinds: ["imports"] });
+    if (importers.truncated) warn(`Analysis truncated at ${budget} import dependents.`);
+    const reachable = new Set([...moduleSeeds, ...importers.reached.map(item => item.id)]);
+    for (const id of reachable) {
+      const node = nodes.get(id);
+      if (node?.granularity !== "package") candidatePaths.add(node?.file ?? id);
+    }
+    const packageDirs = new Set(packages.filter(pkg => reachable.has(pkg.id)).map(packageDir));
+    if (packageDirs.size) {
+      for (const { files } of active) for (const file of files) {
+        if (packageDirs.has(path.posix.dirname(file.path))) candidatePaths.add(file.path);
+      }
+    }
+  }
+  const candidates = active.map(item => ({ ...item, files: item.files.filter(file => candidatePaths.has(file.path)) }));
+  const starts = [...new Set(seeds.map(node => node.id))];
+  let frontier = starts;
+  let traversal: ReturnType<typeof reverseBfs> = { reached: [], truncated: false };
+  const queried = new Set<string>();
+  for (let hop = 1; hop <= (full ? 1 : depth) && frontier.length; hop++) {
+    for (const item of candidates) {
+      const ids = frontier.filter(id => nodes.get(id)?.language === item.adapter.id);
+      if (!ids.length || !item.files.length) continue;
+      const uses = await safely(item.adapter, () => item.adapter.resolveUses(ids, item.files, ctx));
+      if (uses) merge(uses);
+    }
+    if (full) break;
+    for (const id of frontier) queried.add(id);
+    traversal = reverseBfs(store, starts, { maxDepth: hop, budget, kinds });
+    if (traversal.truncated) {
+      warn(`Analysis truncated at ${budget} dependents.`);
+      break;
+    }
+    frontier = traversal.reached.filter(item => !queried.has(item.id)).map(item => item.id);
+  }
+
+  for (const [language, messages] of issues) warn(`${language}: ${[...messages].join("; ")}`);
+  graph.nodes = [...nodes.values()].sort((a, b) => compareStrings(a.id, b.id));
+  graph.edges = graph.nodes.flatMap(node => store.incoming(node.id)).filter(edge => nodes.has(edge.from));
+  graph.unverified = store.unverified().filter(site => candidatePaths.has(site.file));
+  const rankedStore = new GraphStore();
+  rankedStore.add(graph);
+  const isTestNode = (node: GraphNode): boolean =>
+    !!node.isTest || node.kind === "test" || !!active.find(item => item.adapter.id === node.language)
+      ?.selector?.isTestFile(node.file);
+  const ranked = rankAffected({ store: rankedStore, changed, reached: traversal.reached, isTestNode });
+  const languages = chosen.filter(adapter => discovery.byAdapter.get(adapter.id)?.length).map(adapter => adapter.id)
+    .sort(compareStrings);
+
+  const runners = await loadRunners();
+  const selected = runners ? await runners.selectTests({
+    root, candidates: ranked.graphTests, changedFiles, languages, ctx,
+  }) : { tests: [], testsTotal: active.reduce((total, item) =>
+    total + item.files.filter(file => item.selector?.isTestFile(file.path)).length, 0),
+    testsTotalSource: "glob" as const, warnings: [] };
+  for (const warning of selected.warnings) warn(warning);
+  if (!runners && (ranked.graphTests.length || opts.runnerGateOpen)) warn("Test selection and execution are unavailable.");
+
+  const report: Report = {
+    tool: "blastradius", version, source: { root, sha: repo ? headSha(root) : null,
+      dirty, ref: opts.mode.kind === "changed" ? opts.mode.ref : "HEAD", languages },
+    changedFiles, changed: changed.filter(node => validFile(node.file)),
+    affected: ranked.affected.filter(node => nodes.has(node.id) && validFile(node.file)),
+    tests: selected.tests.filter(test => validFile(test.file)), unverified: graph.unverified.map(site =>
+      ({ ...site, reason: clean(site.reason, root) })),
+    warnings: [...warnings].sort(compareStrings),
+    stats: { files: discovery.totalFiles, symbols: graph.nodes.filter(node => node.granularity === "symbol").length,
+      links: graph.edges.length, ms: Math.round(performance.now() - start),
+      testsTotal: selected.testsTotal, testsTotalSource: selected.testsTotalSource },
+  };
+  return { report, graph };
+}
+
+function fileChange(language: string, file: string, line: number): ChangedSymbol {
+  return { id: file, file, line, symbol: path.posix.basename(file), kind: "file", language,
+    exported: false, changeType: "body", hunks: [] };
+}
+
+function syntheticDiff(file: string, line: number, count: number): FileDiff {
+  return { file, status: "modified", hunks: [{ oldStart: line, oldLines: count, newStart: line, newLines: count }] };
+}
+
+async function declarations(
+  active: ActiveAdapter[], ctx: AdapterContext, cache: Cache,
+  safely: <T>(adapter: Adapter, work: () => Promise<T>) => Promise<T | undefined>,
+): Promise<ChangedSymbol[]> {
+  const inventory: ChangedSymbol[] = [];
+  for (const { adapter, files } of active) {
+    const namespace = adapter.id + "@pipeline-declarations-1";
+    for (const file of files) {
+      const cached = cache.get(namespace, file.path, file.hash) as ChangedSymbol[] | undefined;
+      if (cached) {
+        inventory.push(...cached);
+        continue;
+      }
+      const found = await safely(adapter, async () => {
+        const text = readFileSync(file.abs, "utf8");
+        return adapter.changedSymbols([syntheticDiff(file.path, 1, text.split("\n").length)], ctx);
+      });
+      if (found) {
+        cache.set(namespace, file.path, file.hash, found);
+        inventory.push(...found);
+      }
+    }
+    cache.prune(namespace, files.map(file => file.path));
+  }
+  return inventory;
+}
+
+function validFile(file: string): boolean {
+  return !!file && !path.posix.isAbsolute(file) && !path.win32.isAbsolute(file) &&
+    !file.includes("\\") && !file.split("/").includes("..");
+}
+
+function clean(text: string, root: string): string {
+  return text.replaceAll(root, ".").replaceAll(toPosix(root), ".")
+    .replace(/(^|[\s("'=])[A-Za-z]:[\\/][^"'<>|;\r\n]*?\.exe\b/gi, "$1<path>")
+    .replace(/(^|[\s("'=])(?:[A-Za-z]:[\\/]|[\\/]{2}|\/)[^\s"'<>|]+/g, "$1<path>")
+    .replace(/\s+/g, " ").trim();
+}

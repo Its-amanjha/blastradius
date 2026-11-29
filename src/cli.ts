@@ -1,95 +1,129 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
+import { runChanged } from "./commands/changed.js";
 import { runDoctor } from "./commands/doctor.js";
+import { runMap } from "./commands/map.js";
+import { runReport } from "./commands/report.js";
+import { runTest } from "./commands/test.js";
+import { runUses } from "./commands/uses.js";
 
-/** Exit codes (see README). Only TOOL_ERROR and OK are used in M0. */
-const EXIT_OK = 0;
-const EXIT_TOOL_ERROR = 3;
-
-const COMMANDS = [
-  ["changed", "[--since <ref>] [--lang ts|py|go|all] [--json] [--fail-on none|med|high] [--top N] [--runner-assist]", "what your uncommitted change affects"],
+const commands = [
+  ["changed", "[--since <ref>] [--lang ts|py|go|all] [--json] [--out <file>] [--fail-on none|med|high] [--top N] [--runner-assist]", "what your uncommitted change affects"],
   ["uses", "<symbol|file:line> [--depth N] [--json]", "what depends on one symbol"],
   ["test", "[--dry-run] [--changed] [-- <runner args>]", "run only the affected tests"],
   ["report", "[--out blastradius-report.html]", "write the offline HTML chart"],
   ["map", "[--json]", "the whole dependency map"],
-  ["doctor", "", "show the detected environment"],
+  ["doctor", "[path]", "show the detected environment"],
 ] as const;
 
-function readVersion(): string {
-  const pkgUrl = new URL("../package.json", import.meta.url);
-  const pkg = JSON.parse(readFileSync(pkgUrl, "utf8")) as { version?: unknown };
-  return typeof pkg.version === "string" ? pkg.version : "0.0.0";
-}
+const bool = { type: "boolean" } as const;
+const string = { type: "string" } as const;
+const help = { type: "boolean", short: "h" } as const;
 
 function helpText(): string {
-  const width = Math.max(...COMMANDS.map(([name]) => name.length));
-  const lines = COMMANDS.map(
-    ([name, args, summary]) => `  br ${name.padEnd(width)}  ${summary}\n  ${" ".repeat(width + 5)}${args}`.trimEnd(),
-  );
   return [
     "blastradius (alias: br) - tells you what your change affected",
     "",
     "Usage: br <command> [options]",
     "",
-    "Commands:",
-    ...lines,
+    ...commands.map(([name, options, summary]) => `  br ${name} ${options}\n    ${summary}`),
     "",
-    "Options:",
     "  -h, --help     show this help",
     "  -v, --version  print the version",
+    "",
+    "Exit codes for changed:",
+    "  --fail-on none (default) exits 0 after a successful analysis.",
+    "  --fail-on high exits 2 for high risk, otherwise 0.",
+    "  --fail-on med exits 2 for high risk, 1 for medium risk, otherwise 0.",
+    "  Tool and argument errors exit 3.",
     "",
   ].join("\n");
 }
 
-async function main(argv: string[]): Promise<number> {
-  let parsed;
-  try {
-    parsed = parseArgs({
-      args: argv,
-      options: {
-        help: { type: "boolean", short: "h" },
-        version: { type: "boolean", short: "v" },
-      },
-      allowPositionals: true,
-      strict: false,
-    });
-  } catch (err) {
-    process.stderr.write(`blastradius: ${(err as Error).message}\n`);
-    return EXIT_TOOL_ERROR;
+function integer(flag: string, value?: string): number | undefined {
+  if (value === undefined) return undefined;
+  const number = Number(value);
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(number)) {
+    throw new Error(`--${flag} must be a non-negative integer.`);
   }
-
-  const { values, positionals } = parsed;
-  const command = positionals[0];
-
-  if (values.version === true && command === undefined) {
-    process.stdout.write(`${readVersion()}\n`);
-    return EXIT_OK;
-  }
-  if (command === undefined || values.help === true) {
-    process.stdout.write(helpText());
-    return EXIT_OK;
-  }
-
-  if (command === "doctor") {
-    return runDoctor(positionals[1]);
-  }
-
-  if (COMMANDS.some(([name]) => name === command)) {
-    process.stderr.write(`blastradius: '${command}' is not implemented yet (M0 skeleton).\n`);
-    return EXIT_TOOL_ERROR;
-  }
-
-  process.stderr.write(`blastradius: unknown command '${command}'. Run 'br --help' for the list.\n`);
-  return EXIT_TOOL_ERROR;
+  return number;
 }
 
-main(process.argv.slice(2)).then(
-  (code) => {
-    process.exitCode = code;
-  },
-  (err: unknown) => {
-    process.stderr.write(`blastradius: ${err instanceof Error ? err.message : String(err)}\n`);
-    process.exitCode = EXIT_TOOL_ERROR;
-  },
-);
+function positionalCount(positionals: string[], min: number, max: number, command: string): void {
+  if (positionals.length < min || positionals.length > max) {
+    const usage = commands.find(([name]) => name === command)?.[1] ?? "";
+    throw new Error(`Usage: br ${command} ${usage}`.trimEnd());
+  }
+}
+
+async function main(argv: string[]): Promise<number> {
+  const [command, ...args] = argv;
+  if ((command === "--version" || command === "-v") && !args.length) {
+    const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
+    process.stdout.write(pkg.version + "\n");
+    return 0;
+  }
+  if (!command || (command === "--help" || command === "-h") && !args.length) {
+    process.stdout.write(helpText());
+    return 0;
+  }
+  const parse = <T extends Record<string, typeof bool | typeof string>>(options: T, input = args) =>
+    parseArgs({ args: input, options: { ...options, help }, allowPositionals: true });
+  const showHelp = (requested?: boolean): boolean => {
+    if (requested) process.stdout.write(helpText());
+    return requested === true;
+  };
+
+  switch (command) {
+    case "changed": {
+      const { values, positionals } = parse({ since: string, lang: string, json: bool, out: string,
+        "fail-on": string, top: string, "runner-assist": bool });
+      if (showHelp(values.help)) return 0;
+      positionalCount(positionals, 0, 0, command);
+      return runChanged({ since: values.since, language: values.lang, json: values.json, out: values.out,
+        failOn: values["fail-on"], top: integer("top", values.top), runnerAssist: values["runner-assist"] });
+    }
+    case "uses": {
+      const { values, positionals } = parse({ depth: string, json: bool });
+      if (showHelp(values.help)) return 0;
+      positionalCount(positionals, 1, 1, command);
+      return runUses(positionals[0]!, integer("depth", values.depth), values.json);
+    }
+    case "test": {
+      const delimiter = args.indexOf("--");
+      const { values, positionals } = parse({ "dry-run": bool, changed: bool },
+        delimiter < 0 ? args : args.slice(0, delimiter));
+      if (showHelp(values.help)) return 0;
+      positionalCount(positionals, 0, 0, command);
+      return runTest(values["dry-run"] === true, delimiter < 0 ? [] : args.slice(delimiter + 1));
+    }
+    case "report": {
+      const { values, positionals } = parse({ out: string });
+      if (showHelp(values.help)) return 0;
+      positionalCount(positionals, 0, 0, command);
+      return runReport(values.out);
+    }
+    case "map": {
+      const { values, positionals } = parse({ json: bool });
+      if (showHelp(values.help)) return 0;
+      positionalCount(positionals, 0, 0, command);
+      return runMap(values.json === true);
+    }
+    case "doctor": {
+      const { values, positionals } = parse({});
+      if (showHelp(values.help)) return 0;
+      positionalCount(positionals, 0, 1, command);
+      return runDoctor(positionals[0]);
+    }
+    default:
+      throw new Error(`Unknown command or option '${command}'. Run 'br --help' for usage.`);
+  }
+}
+
+main(process.argv.slice(2)).then(code => {
+  process.exitCode = code;
+}, (error: unknown) => {
+  process.stderr.write(`blastradius: ${error instanceof Error ? error.message : String(error)}\n`);
+  process.exitCode = 3;
+});
