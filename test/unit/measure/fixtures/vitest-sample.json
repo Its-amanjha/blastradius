@@ -1,0 +1,1 @@
+{"numTotalTests":3,"numFailedTests":1,"testResults":[{"name":"C:/repo/pkgs/core/src/addDays/test.ts","assertionResults":[{"fullName":"addDays adds days","status":"failed","failureMessages":["boom"]},{"fullName":"addDays skips","status":"skipped","failureMessages":[]},{"fullName":"subDays works","status":"passed","failureMessages":[]}]}]}

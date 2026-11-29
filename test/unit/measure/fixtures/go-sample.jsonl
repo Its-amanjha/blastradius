@@ -1,0 +1,5 @@
+{"Time":"2026-11-30T00:00:00Z","Action":"pass","Package":"pkg/math","Test":"TestAdd","Elapsed":0.01}
+{"Time":"2026-11-30T00:00:00Z","Action":"fail","Package":"pkg/math","Test":"TestSub","Elapsed":0.02}
+{"Time":"2026-11-30T00:00:00Z","Action":"output","Package":"pkg/math","Output":"--- FAIL: TestSub (0.00s)"}
+{"Time":"2026-11-30T00:00:00Z","Action":"output","Package":"pkg/other","Output":"[build failed]"}
+{"Time":"2026-11-30T00:00:00Z","Action":"fail","Package":"pkg/other","Elapsed":0.03}
