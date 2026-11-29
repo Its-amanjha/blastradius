@@ -346,3 +346,18 @@ WALL_SECONDS=5.4378898
 | `rs/zerolog` | `284f7c889533b78603191349f4a5c48628d7afd2`; 83 `.go` | Below the 100-file floor |
 | `dop251/goja` | `516d13cfa287a45b1a2e92093f2471ffe9a2850d`; 129 `.go`, 1,135 `Test*` | Viable but external dependencies; not timed |
 | `golang/crypto` | `4dc4fb521066771bf29f551e6bc3912493c58b7c`; 279 `.go`, 646 `Test*` | Viable but external dependencies; not timed |
+
+## Review notes (2026-11-30)
+
+- **Independent rerun** on the same machine, at the stated commits with unmodified clones:
+  date-fns 3,148 passed / 19 skipped (7 s); werkzeug 1,015 passed / 1 skipped (46 s); echo, all
+  packages `ok`.
+- **Werkzeug is weak on the conftest criterion.** Its `tests/` defines only 3 fixtures (2 in
+  `conftest.py`), used by few tests. It measures ordinary import-graph recall well but barely
+  exercises the conftest failure mode that M9 exists to measure. Before M9, time the
+  fixture-heavy backup listed above twice; switch if it passes offline in under 5 minutes.
+- **Harness note:** echo's tests start local HTTP servers. The dead `HTTP_PROXY`/`HTTPS_PROXY`/
+  `ALL_PROXY` variables used for the date-fns offline run make three echo tests fail. For Go,
+  `GOPROXY=off` alone keeps runs offline.
+- **Harness note:** the Go install needed one `go mod download` with network access. The harness
+  must prepare dependency caches once, outside the measured runs.

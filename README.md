@@ -119,7 +119,7 @@ Full specification: [`docs/PRD.md`](docs/PRD.md). Data formats: [`docs/CONTRACTS
 | M6 Risk ranking | ⏳ planned |
 | M7 Test selection and runners | ⏳ planned |
 | M8 Report + JSON | 🔨 terminal, JSON and HTML renderers + schema done; CLI wiring next |
-| M9 Measured accuracy on real repositories | ⏳ planned |
+| M9 Measured accuracy on real repositories | 🔨 target repositories selected and verified; harness next |
 
 No accuracy claims are made until M9 publishes measured precision and recall per language.
 
