@@ -111,8 +111,8 @@ Data formats: [`docs/CONTRACTS.md`](docs/CONTRACTS.md).
 | Milestone | State |
 |---|---|
 | M0 CLI skeleton (`--version`, `--help`, `doctor`) | ✅ done |
-| M1 Core: discovery, git diff, graph, traversal | ✅ done (TypeScript files are counted once the M2 adapter lands) |
-| M2 TypeScript adapter | 🔨 in progress (test fixtures done) |
+| M1 Core: discovery, git diff, graph, traversal | ✅ done |
+| M2 TypeScript adapter | ✅ done: compiler-API graph, entries, change detection. Cold start on 1,795 files is 5.6 s, above target; speed-up pending |
 | M3 Python adapter | 🔨 AST helper + fixtures done; adapter next |
 | M4 Go adapter | ✅ done: package and symbol graph, offline (cold module cache works), degraded mode without Go |
 | M5 `br changed` | ⏳ planned |
