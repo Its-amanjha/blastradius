@@ -1,0 +1,635 @@
+#!/usr/bin/env python3
+"""br_ast -- stdlib-only Python syntactic-facts helper for blastradius.
+
+Contract: docs/agents/CONTRACTS.md C3 (per-file syntactic facts, JSON in, JSON out).
+Called as `<python> -I -S helpers/py/br_ast.py`.
+
+HARD RULE: the analysed project is never imported, executed or evaluated. Source files are
+read as bytes, decoded with `tokenize.detect_encoding` rules and handed to `ast.parse` only.
+
+Python >= 3.9 syntax; it parses whatever the running interpreter supports.
+"""
+
+from __future__ import annotations
+
+import ast
+import io
+import json
+import os
+import sys
+import tokenize
+
+HELPER = "br_ast"
+VERSION = 1
+
+
+class _SourceError(Exception):
+    """A file-level problem that becomes the per-file `error` object."""
+
+    def __init__(self, line, msg):
+        Exception.__init__(self, msg)
+        self.line = line
+        self.msg = msg
+
+
+# ---------------------------------------------------------------------------
+# Source decoding
+# ---------------------------------------------------------------------------
+
+
+def _decode(data):
+    """Decode source bytes exactly like the tokenizer does (PEP 263 / BOM)."""
+    try:
+        encoding, _ = tokenize.detect_encoding(io.BytesIO(data).readline)
+    except SyntaxError as exc:
+        msg = getattr(exc, "msg", None) or str(exc) or "invalid encoding declaration"
+        raise _SourceError(line_for(exc), msg)
+    except UnicodeDecodeError as exc:
+        raise _SourceError(1, "invalid encoding declaration: %s" % exc.reason)
+    try:
+        return data.decode(encoding)
+    except (UnicodeDecodeError, LookupError) as exc:
+        reason = getattr(exc, "reason", None) or exc.__class__.__name__
+        raise _SourceError(1, "could not decode source as %s: %s" % (encoding, reason))
+
+
+def line_for(exc):
+    """Best-effort line number for a decode failure."""
+    lineno = getattr(exc, "lineno", None)
+    return lineno if isinstance(lineno, int) and lineno > 0 else 1
+
+
+# ---------------------------------------------------------------------------
+# Expression text helpers
+# ---------------------------------------------------------------------------
+
+
+def expr_text(node):
+    """Dotted source text of an expression, or None when it is not a dotted name."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        base = expr_text(node.value)
+        if base is None:
+            base = call_name(node.value)
+        return None if base is None else base + "." + node.attr
+    if isinstance(node, ast.Await):
+        return expr_text(node.value)
+    return None
+
+
+def call_name(node):
+    """Dotted name of a call's target when it is itself written in dotted form."""
+    if isinstance(node, ast.Call):
+        return expr_text(node.func)
+    if isinstance(node, ast.Await):
+        return call_name(node.value)
+    return None
+
+
+def decorator_text(node):
+    """Decorator text without the '@' and without call arguments."""
+    text = expr_text(node)
+    if text is not None:
+        return text
+    try:
+        return ast.unparse(node)
+    except Exception:  # pragma: no cover - unparse is total on parsed trees
+        return "<decorator>"
+
+
+def _string_items(node):
+    """String literals from a __all__-style sequence expression, in source order."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return [node.value]
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        out = []
+        for elt in node.elts:
+            out.extend(_string_items(elt))
+        return out
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return _string_items(node.left) + _string_items(node.right)
+    return []
+
+
+def _is_main_guard(test):
+    def is_name(node):
+        return isinstance(node, ast.Name) and node.id == "__name__"
+
+    def is_main(node):
+        return isinstance(node, ast.Constant) and node.value == "__main__"
+
+    if not isinstance(test, ast.Compare):
+        return False
+    if len(test.ops) != 1 or not isinstance(test.ops[0], ast.Eq):
+        return False
+    left, right = test.left, test.comparators[0]
+    return (is_name(left) and is_main(right)) or (is_main(left) and is_name(right))
+
+
+def _is_globals_call(node):
+    return isinstance(node, ast.Call) and expr_text(node.func) == "globals"
+
+
+# ---------------------------------------------------------------------------
+# Signatures
+# ---------------------------------------------------------------------------
+
+
+def _arg_text(arg, default):
+    text = arg.arg
+    if arg.annotation is not None:
+        try:
+            text += ": " + ast.unparse(arg.annotation)
+        except Exception:  # pragma: no cover
+            text += ": ?"
+    if default is not None:
+        try:
+            text += "=" + ast.unparse(default)
+        except Exception:  # pragma: no cover
+            text += "=?"
+    return text
+
+
+def signature(name, args, returns):
+    """Canonical def-line text: name, params (defaults/annotations), return annotation."""
+    parts = []
+    posonly = list(getattr(args, "posonlyargs", []))
+    positional = posonly + list(args.args)
+    defaults = list(args.defaults)
+    first_default = len(positional) - len(defaults)
+
+    for index, arg in enumerate(positional):
+        default = defaults[index - first_default] if index >= first_default else None
+        parts.append(_arg_text(arg, default))
+        if posonly and index == len(posonly) - 1:
+            parts.append("/")
+
+    if args.vararg is not None:
+        parts.append("*" + _arg_text(args.vararg, None))
+    elif args.kwonlyargs:
+        parts.append("*")
+
+    for arg, default in zip(args.kwonlyargs, args.kw_defaults):
+        parts.append(_arg_text(arg, default))
+
+    if args.kwarg is not None:
+        parts.append("**" + _arg_text(args.kwarg, None))
+
+    text = name + "(" + ", ".join(parts) + ")"
+    if returns is not None:
+        try:
+            text += " -> " + ast.unparse(returns)
+        except Exception:  # pragma: no cover
+            text += " -> ?"
+    return text
+
+
+def param_names(args):
+    names = [a.arg for a in getattr(args, "posonlyargs", [])]
+    names.extend(a.arg for a in args.args)
+    if args.vararg is not None:
+        names.append(args.vararg.arg)
+    names.extend(a.arg for a in args.kwonlyargs)
+    if args.kwarg is not None:
+        names.append(args.kwarg.arg)
+    return names
+
+
+def decorator_info(nodes):
+    """(dotted decorator texts, {decorator: first positional string argument})."""
+    names = []
+    arguments = {}
+    for node in nodes:
+        target = node.func if isinstance(node, ast.Call) else node
+        text = decorator_text(target)
+        names.append(text)
+        if isinstance(node, ast.Call):
+            for arg in node.args:
+                if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                    arguments[text] = arg.value
+                    break
+    return names, arguments
+
+
+# ---------------------------------------------------------------------------
+# Per-file collection
+# ---------------------------------------------------------------------------
+
+
+class Collector(ast.NodeVisitor):
+    """Collects the C3 facts of one parsed module. Never touches the filesystem."""
+
+    def __init__(self):
+        self.decls = []
+        self.imports = []
+        self.calls = []
+        self.assigns = []
+        self.dynamic = []
+        self.dunder_all = []
+        self.main_block = False
+        self._frames = []  # (kind, qualname): kind is "class" or "function"
+        self._ctrl = []  # enclosing "try" / "if" statements
+        self._dynamic_seen = set()
+
+    # -- scope helpers ------------------------------------------------------
+
+    def _scope(self):
+        return self._frames[-1][1] if self._frames else "<module>"
+
+    def _child_prefix(self):
+        if not self._frames:
+            return ""
+        kind, qualname = self._frames[-1]
+        return qualname + (".<locals>." if kind == "function" else ".")
+
+    def _import_scope(self):
+        for kind, _ in reversed(self._frames):
+            if kind == "function":
+                return "function"
+        if self._ctrl:
+            return self._ctrl[-1]
+        return "module"
+
+    def _dynamic(self, node, reason):
+        key = (node.lineno, node.col_offset, reason)
+        if key in self._dynamic_seen:
+            return
+        self._dynamic_seen.add(key)
+        self.dynamic.append({
+            "line": node.lineno,
+            "_col": node.col_offset,
+            "scope": self._scope(),
+            "reason": reason,
+        })
+
+    def _end_line(self, node):
+        end = getattr(node, "end_lineno", None)
+        return end if isinstance(end, int) else node.lineno
+
+    # -- imports ------------------------------------------------------------
+
+    def visit_Import(self, node):
+        scope = self._import_scope()
+        for alias in node.names:
+            self.imports.append({
+                "line": node.lineno,
+                "_col": node.col_offset,
+                "module": alias.name,
+                "level": 0,
+                "names": [{"name": alias.name, "asname": alias.asname}],
+                "star": False,
+                "scope": scope,
+            })
+        self.generic_visit(node)
+
+    def visit_ImportFrom(self, node):
+        scope = self._import_scope()
+        star = any(alias.name == "*" for alias in node.names)
+        names = [] if star else [{"name": a.name, "asname": a.asname} for a in node.names]
+        self.imports.append({
+            "line": node.lineno,
+            "_col": node.col_offset,
+            "module": node.module,
+            "level": node.level or 0,
+            "names": names,
+            "star": star,
+            "scope": scope,
+        })
+        if star:
+            self._dynamic(node, "star-import")
+        self.generic_visit(node)
+
+    # -- declarations -------------------------------------------------------
+
+    def visit_FunctionDef(self, node):
+        self._function(node)
+
+    def visit_AsyncFunctionDef(self, node):
+        self._function(node)
+
+    def _function(self, node):
+        # Decorators, defaults and annotations are evaluated in the enclosing scope.
+        self._visit_decorators(node.decorator_list)
+        self._visit_defaults(node.args)
+
+        qualname = self._child_prefix() + node.name
+        in_class_body = bool(self._frames) and self._frames[-1][0] == "class"
+        if in_class_body:
+            kind = "method"
+        else:
+            kind = "async_function" if isinstance(node, ast.AsyncFunctionDef) else "function"
+
+        decorators, arguments = decorator_info(node.decorator_list)
+        self.decls.append({
+            "qualname": qualname,
+            "name": node.name,
+            "kind": kind,
+            "line": node.lineno,
+            "_col": node.col_offset,
+            "endLine": self._end_line(node),
+            "decorators": decorators,
+            "decoratorArgs": arguments,
+            "params": param_names(node.args),
+            "bases": [],
+            "signature": signature(node.name, node.args, node.returns),
+        })
+
+        self._frames.append(("function", qualname))
+        for child in node.body:
+            self.visit(child)
+        self._frames.pop()
+
+    def visit_ClassDef(self, node):
+        self._visit_decorators(node.decorator_list)
+        for base in node.bases:
+            self.visit(base)
+        for keyword in node.keywords:
+            self.visit(keyword.value)
+
+        qualname = self._child_prefix() + node.name
+        bases = [decorator_text(base) for base in node.bases]
+        decorators, arguments = decorator_info(node.decorator_list)
+        self.decls.append({
+            "qualname": qualname,
+            "name": node.name,
+            "kind": "class",
+            "line": node.lineno,
+            "_col": node.col_offset,
+            "endLine": self._end_line(node),
+            "decorators": decorators,
+            "decoratorArgs": arguments,
+            "params": [],
+            "bases": bases,
+            "signature": node.name + "(" + ", ".join(bases) + ")",
+        })
+
+        self._frames.append(("class", qualname))
+        for child in node.body:
+            self.visit(child)
+        self._frames.pop()
+
+    def _visit_decorators(self, nodes):
+        for node in nodes:
+            self.visit(node)
+
+    def _visit_defaults(self, args):
+        for node in args.defaults:
+            self.visit(node)
+        for node in args.kw_defaults:
+            if node is not None:
+                self.visit(node)
+        for arg in list(getattr(args, "posonlyargs", [])) + list(args.args):
+            if arg.annotation is not None:
+                self.visit(arg.annotation)
+        for arg in args.kwonlyargs:
+            if arg.annotation is not None:
+                self.visit(arg.annotation)
+        if args.vararg is not None and args.vararg.annotation is not None:
+            self.visit(args.vararg.annotation)
+        if args.kwarg is not None and args.kwarg.annotation is not None:
+            self.visit(args.kwarg.annotation)
+
+    # -- control-flow context (import scope only) ---------------------------
+
+    def visit_Try(self, node):
+        self._ctrl.append("try")
+        self.generic_visit(node)
+        self._ctrl.pop()
+
+    def visit_TryStar(self, node):  # Python >= 3.11
+        self.visit_Try(node)
+
+    def visit_If(self, node):
+        if not self._frames and _is_main_guard(node.test):
+            self.main_block = True
+        self._ctrl.append("if")
+        self.generic_visit(node)
+        self._ctrl.pop()
+
+    # -- calls --------------------------------------------------------------
+
+    def visit_Call(self, node):
+        func = node.func
+        callee = expr_text(func)
+
+        is_getattr_target = isinstance(func, ast.Call) and expr_text(func.func) in (
+            "getattr",
+            "builtins.getattr",
+        )
+        if is_getattr_target:
+            # getattr(obj, name)() -- the call target is built from a string.
+            self._dynamic(node, "getattr")
+        elif callee is None:
+            reason = "subscript-call" if isinstance(func, ast.Subscript) else "dynamic-call"
+            self._dynamic(node, reason)
+        elif callee in ("exec", "eval", "builtins.exec", "builtins.eval"):
+            self._dynamic(node, "exec-eval")
+        elif callee in ("importlib.import_module", "import_module"):
+            first = node.args[0] if node.args else None
+            if not (isinstance(first, ast.Constant) and isinstance(first.value, str)):
+                self._dynamic(node, "importlib-var")
+        elif callee.endswith(".getfixturevalue"):
+            self._dynamic(node, "getfixturevalue")
+
+        self.calls.append({
+            "line": node.lineno,
+            "_col": node.col_offset,
+            "scope": self._scope(),
+            "callee": callee,
+        })
+        self.generic_visit(node)
+
+    def visit_Subscript(self, node):
+        if _is_globals_call(node.value):
+            self._dynamic(node, "globals-subscript")
+        self.generic_visit(node)
+
+    # -- assignments --------------------------------------------------------
+
+    def visit_Assign(self, node):
+        self._assignment(node, node.targets, node.value)
+        self.generic_visit(node)
+
+    def visit_AnnAssign(self, node):
+        self._assignment(node, [node.target], node.value)
+        self.generic_visit(node)
+
+    def visit_AugAssign(self, node):
+        self._assignment(node, [node.target], node.value)
+        self.generic_visit(node)
+
+    def _assignment(self, node, targets, value):
+        if self._frames:
+            return  # module level only (CONTRACTS C3)
+        for target in targets:
+            if not isinstance(target, ast.Name):
+                continue
+            if target.id == "__all__" and value is not None:
+                self.dunder_all.extend(_string_items(value))
+            if isinstance(value, ast.Call):
+                callee = expr_text(value.func)
+                if callee is not None:
+                    self.assigns.append({
+                        "line": node.lineno,
+                        "_col": node.col_offset,
+                        "name": target.id,
+                        "value": callee,
+                    })
+
+
+# ---------------------------------------------------------------------------
+# Request handling
+# ---------------------------------------------------------------------------
+
+
+def _sorted(entries):
+    entries.sort(key=lambda entry: (entry["line"], entry["_col"]))
+    for entry in entries:
+        del entry["_col"]
+    return entries
+
+
+def collect(text, filename):
+    """Syntactic facts of one module's source text."""
+    tree = ast.parse(text, filename=filename)
+    collector = Collector()
+    collector.visit(tree)
+    return {
+        "decls": _sorted(collector.decls),
+        "imports": _sorted(collector.imports),
+        "calls": _sorted(collector.calls),
+        "assigns": _sorted(collector.assigns),
+        "dunderAll": list(collector.dunder_all),
+        "mainBlock": collector.main_block,
+        "dynamic": _sorted(collector.dynamic),
+    }
+
+
+def empty_entry(file):
+    return {
+        "file": file,
+        "error": None,
+        "decls": [],
+        "imports": [],
+        "calls": [],
+        "assigns": [],
+        "dunderAll": [],
+        "mainBlock": False,
+        "dynamic": [],
+    }
+
+
+def abs_path_for(root, rel):
+    parts = [part for part in rel.replace("\\", "/").split("/") if part not in ("", ".")]
+    path = root
+    for part in parts:
+        path = os.path.join(path, part)
+    return path
+
+
+def analyse_file(root, rel):
+    """Per-file entry; never raises."""
+    file = rel.replace("\\", "/")
+    while file.startswith("./"):
+        file = file[2:]
+    entry = empty_entry(file)
+    try:
+        with open(abs_path_for(root, file), "rb") as handle:
+            data = handle.read()
+    except OSError as exc:
+        reason = getattr(exc, "strerror", None) or exc.__class__.__name__
+        entry["error"] = {"line": 1, "msg": "could not read file: " + str(reason)}
+        return entry
+
+    try:
+        facts = collect(_decode(data), file)
+    except _SourceError as exc:
+        entry["error"] = {"line": exc.line, "msg": exc.msg}
+        return entry
+    except SyntaxError as exc:
+        entry["error"] = {"line": line_for(exc), "msg": exc.msg or "invalid syntax"}
+        return entry
+    except ValueError as exc:  # e.g. source with NUL bytes
+        entry["error"] = {"line": 1, "msg": str(exc) or "invalid source"}
+        return entry
+    except RecursionError:
+        entry["error"] = {"line": 1, "msg": "source nesting too deep"}
+        return entry
+    except Exception as exc:  # one bad file must never kill the run
+        entry["error"] = {"line": 1, "msg": exc.__class__.__name__}
+        return entry
+
+    entry.update(facts)
+    return entry
+
+
+def python_version():
+    return "%d.%d.%d" % (sys.version_info[0], sys.version_info[1], sys.version_info[2])
+
+
+def analyse_request(root, files):
+    """The full stdout document for one request."""
+    ordered = []
+    seen = set()
+    for rel in files:
+        norm = rel.replace("\\", "/")
+        if norm in seen:
+            continue
+        seen.add(norm)
+        ordered.append(norm)
+    ordered.sort()
+    return {
+        "helper": HELPER,
+        "version": VERSION,
+        "python": python_version(),
+        "files": [analyse_file(root, rel) for rel in ordered],
+    }
+
+
+def _reconfigure_stdout():
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+    except (AttributeError, ValueError):  # pragma: no cover
+        pass
+
+
+def main(argv=None):
+    _reconfigure_stdout()
+
+    raw = b""
+    try:
+        raw = sys.stdin.buffer.read()
+    except Exception:  # pragma: no cover - stdin always has a buffer in practice
+        raw = sys.stdin.read()
+
+    try:
+        if isinstance(raw, bytes):
+            request = json.loads(raw.decode("utf-8"))
+        else:
+            request = json.loads(raw)
+    except Exception as exc:
+        sys.stderr.write("br_ast: invalid stdin JSON: %s\n" % exc)
+        return 2
+
+    if not isinstance(request, dict):
+        sys.stderr.write("br_ast: stdin must be a JSON object\n")
+        return 2
+
+    root = request.get("root")
+    files = request.get("files")
+    if not isinstance(root, str) or not root:
+        sys.stderr.write("br_ast: 'root' must be a non-empty string\n")
+        return 2
+    if not isinstance(files, list) or not all(isinstance(item, str) for item in files):
+        sys.stderr.write("br_ast: 'files' must be an array of strings\n")
+        return 2
+
+    document = analyse_request(root, files)
+    sys.stdout.write(json.dumps(document, ensure_ascii=False, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

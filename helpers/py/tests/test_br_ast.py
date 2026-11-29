@@ -1,0 +1,403 @@
+"""Tests for helpers/py/br_ast.py (stdlib unittest only).
+
+Run with:  python -I -S -m unittest discover -s helpers/py/tests
+"""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+HELPER_DIR = os.path.dirname(HERE)
+HELPER = os.path.join(HELPER_DIR, "br_ast.py")
+sys.path.insert(0, HELPER_DIR)
+
+import br_ast  # noqa: E402  (path is fixed above on purpose)
+
+
+def write(root, rel, text, encoding="utf-8"):
+    path = os.path.join(root, *rel.split("/"))
+    parent = os.path.dirname(path)
+    if parent and not os.path.isdir(parent):
+        os.makedirs(parent)
+    with open(path, "wb") as handle:
+        handle.write(text.encode(encoding))
+    return path
+
+
+def facts_of(source, rel="sample.py"):
+    """Analyse one source string without touching the disk."""
+    return br_ast.collect(source, rel)
+
+
+def entry_of(root, rel):
+    return br_ast.analyse_file(root, rel)
+
+
+def by_qualname(decls):
+    return dict((decl["qualname"], decl) for decl in decls)
+
+
+def names(entries):
+    return [entry.get("qualname") or entry.get("name") for entry in entries]
+
+
+class DeclTests(unittest.TestCase):
+    def test_kinds_and_qualnames(self):
+        facts = facts_of(
+            "async def top(): pass\n"
+            "class Outer:\n"
+            "    class Inner:\n"
+            "        def method(self): pass\n"
+            "    async def amethod(self): pass\n"
+            "def outer():\n"
+            "    def inner(): pass\n"
+            "    class Local:\n"
+            "        def deep(self): pass\n"
+        )
+        decls = by_qualname(facts["decls"])
+        self.assertEqual(
+            sorted(decls),
+            sorted([
+                "top",
+                "Outer",
+                "Outer.Inner",
+                "Outer.Inner.method",
+                "Outer.amethod",
+                "outer",
+                "outer.<locals>.inner",
+                "outer.<locals>.Local",
+                "outer.<locals>.Local.deep",
+            ]),
+        )
+        self.assertEqual(decls["top"]["kind"], "async_function")
+        self.assertEqual(decls["Outer"]["kind"], "class")
+        self.assertEqual(decls["Outer.Inner"]["kind"], "class")
+        self.assertEqual(decls["Outer.Inner.method"]["kind"], "method")
+        self.assertEqual(decls["Outer.amethod"]["kind"], "method")
+        self.assertEqual(decls["outer.<locals>.inner"]["kind"], "function")
+        self.assertEqual(decls["outer.<locals>.Local.deep"]["kind"], "method")
+        self.assertEqual(decls["Outer.Inner.method"]["params"], ["self"])
+
+    def test_lines_and_endlines(self):
+        facts = facts_of("def f():\n    return 1\n")
+        decl = facts["decls"][0]
+        self.assertEqual((decl["line"], decl["endLine"]), (1, 2))
+
+    def test_signature_is_body_and_comment_independent(self):
+        one = facts_of("def f(a, b=1, *args, c: int = 2, **kw) -> str:\n    return a\n")
+        two = facts_of(
+            "def f(\n"
+            "        a,  # a comment\n"
+            "        b=1,\n"
+            "        *args,\n"
+            "        c: int = 2,\n"
+            "        **kw,\n"
+            ") -> str:\n"
+            "    x = 1\n"
+            "    return repr(x)\n"
+        )
+        self.assertEqual(one["decls"][0]["signature"], two["decls"][0]["signature"])
+        self.assertEqual(one["decls"][0]["signature"], "f(a, b=1, *args, c: int=2, **kw) -> str")
+
+    def test_signature_changes_with_default(self):
+        one = facts_of("def f(a=1): pass\n")
+        two = facts_of("def f(a=2): pass\n")
+        self.assertNotEqual(one["decls"][0]["signature"], two["decls"][0]["signature"])
+
+    def test_class_bases_and_signature(self):
+        facts = facts_of("class Cart(abc.ABC, Base, metaclass=Meta):\n    pass\n")
+        decl = facts["decls"][0]
+        self.assertEqual(decl["bases"], ["abc.ABC", "Base"])
+        self.assertEqual(decl["signature"], "Cart(abc.ABC, Base)")
+
+    def test_decorators_and_decorator_args(self):
+        facts = facts_of(
+            "class C:\n"
+            "    @property\n"
+            "    def total(self): pass\n"
+            "    @router.post('/api/checkout')\n"
+            "    async def checkout(self): pass\n"
+            "    @app.task('queue')\n"
+            "    def job(): pass\n"
+            "    @app.task(bind=True)\n"
+            "    def kwjob(): pass\n"
+        )
+        decls = by_qualname(facts["decls"])
+        self.assertEqual(decls["C.total"]["decorators"], ["property"])
+        self.assertEqual(decls["C.total"]["decoratorArgs"], {})
+        self.assertEqual(decls["C.checkout"]["decorators"], ["router.post"])
+        self.assertEqual(decls["C.checkout"]["decoratorArgs"], {"router.post": "/api/checkout"})
+        self.assertEqual(decls["C.job"]["decorators"], ["app.task"])
+        self.assertEqual(decls["C.job"]["decoratorArgs"], {"app.task": "queue"})
+        # keyword-only arguments are not "the first positional string argument"
+        self.assertEqual(decls["C.kwjob"]["decoratorArgs"], {})
+
+
+class ImportTests(unittest.TestCase):
+    def test_fields(self):
+        facts = facts_of(
+            "import os, json as j\n"
+            "from . import helpers\n"
+            "from ..pkg.mod import rate as r, tax\n"
+            "from x import *\n"
+        )
+        imports = facts["imports"]
+        self.assertEqual(imports[0]["module"], "os")
+        self.assertEqual(imports[0]["names"], [{"name": "os", "asname": None}])
+        self.assertEqual(imports[1]["names"], [{"name": "json", "asname": "j"}])
+        self.assertEqual((imports[2]["module"], imports[2]["level"]), (None, 1))
+        self.assertEqual(imports[2]["names"], [{"name": "helpers", "asname": None}])
+        self.assertEqual((imports[3]["module"], imports[3]["level"]), ("pkg.mod", 2))
+        self.assertEqual(
+            imports[3]["names"],
+            [{"name": "rate", "asname": "r"}, {"name": "tax", "asname": None}],
+        )
+        self.assertTrue(imports[4]["star"])
+        self.assertEqual(imports[4]["names"], [])
+        for entry in imports:
+            self.assertEqual(entry["scope"], "module")
+
+    def test_scopes(self):
+        facts = facts_of(
+            "try:\n"
+            "    import a\n"
+            "except ImportError:\n"
+            "    import b\n"
+            "if True:\n"
+            "    import c\n"
+            "def f():\n"
+            "    import d\n"
+            "try:\n"
+            "    def g():\n"
+            "        import e\n"
+            "except Exception:\n"
+            "    pass\n"
+        )
+        scopes = dict((entry["line"], entry["scope"]) for entry in facts["imports"])
+        self.assertEqual(scopes[2], "try")
+        self.assertEqual(scopes[4], "try")
+        self.assertEqual(scopes[6], "if")
+        self.assertEqual(scopes[8], "function")
+        self.assertEqual(scopes[11], "function")
+
+    def test_star_import_is_dynamic(self):
+        facts = facts_of("from x import *\n")
+        self.assertEqual([d["reason"] for d in facts["dynamic"]], ["star-import"])
+
+
+class CallTests(unittest.TestCase):
+    def test_callee_text_and_scope(self):
+        facts = facts_of(
+            "mod.fn()\n"
+            "class Cart:\n"
+            "    def total(self):\n"
+            "        self.save()\n"
+            "        super().x()\n"
+            "        calculate_total(1)\n"
+        )
+        calls = [(call["line"], call["scope"], call["callee"]) for call in facts["calls"]]
+        self.assertIn((1, "<module>", "mod.fn"), calls)
+        self.assertIn((4, "Cart.total", "self.save"), calls)
+        self.assertIn((5, "Cart.total", "super.x"), calls)
+        self.assertIn((5, "Cart.total", "super"), calls)
+        self.assertIn((6, "Cart.total", "calculate_total"), calls)
+
+    def test_nondotted_callee_is_null_and_dynamic(self):
+        facts = facts_of("def f():\n    handlers[key]()\n")
+        self.assertEqual(facts["calls"][0]["callee"], None)
+        self.assertEqual(facts["calls"][0]["scope"], "f")
+        self.assertIn("subscript-call", [d["reason"] for d in facts["dynamic"]])
+
+    def test_decorator_calls_are_module_scope(self):
+        facts = facts_of("@app.route('/x')\ndef handler(): pass\n")
+        calls = [(c["line"], c["scope"], c["callee"]) for c in facts["calls"]]
+        self.assertIn((1, "<module>", "app.route"), calls)
+
+
+class AssignTests(unittest.TestCase):
+    def test_module_level_call_assigns(self):
+        facts = facts_of(
+            "router = APIRouter()\n"
+            "app = Flask(__name__)\n"
+            "x = 1\n"
+            "class C:\n"
+            "    inner = Factory()\n"
+            "def f():\n"
+            "    local = Factory()\n"
+        )
+        self.assertEqual(
+            facts["assigns"],
+            [
+                {"line": 1, "name": "router", "value": "APIRouter"},
+                {"line": 2, "name": "app", "value": "Flask"},
+            ],
+        )
+
+
+class DunderAndMainTests(unittest.TestCase):
+    def test_dunder_all(self):
+        facts = facts_of(
+            "__all__ = ['a', 'b']\n"
+            "__all__ += ('c',)\n"
+        )
+        self.assertEqual(facts["dunderAll"], ["a", "b", "c"])
+
+    def test_main_block(self):
+        self.assertTrue(facts_of("if __name__ == '__main__':\n    main()\n")["mainBlock"])
+        self.assertFalse(facts_of("if __name__ == 'x':\n    main()\n")["mainBlock"])
+        self.assertFalse(facts_of("def f():\n    if __name__ == '__main__': pass\n")["mainBlock"])
+
+
+class DynamicTests(unittest.TestCase):
+    def test_all_reasons(self):
+        source = (
+            "getattr(obj, 'go')()\n"                                   # 1 getattr
+            "globals()['x']()\n"                                       # 2 globals-subscript + subscript-call
+            "importlib.import_module(name)\n"                          # 3 importlib-var
+            "importlib.import_module('fixed')\n"                       # 4 literal: not dynamic
+            "request.getfixturevalue('db')\n"                          # 5 getfixturevalue
+            "table[key]()\n"                                           # 6 subscript-call
+            "exec('1')\n"                                              # 7 exec-eval
+            "eval('1')\n"                                              # 8 exec-eval
+        )
+        facts = facts_of(source)
+        got = sorted((d["line"], d["reason"]) for d in facts["dynamic"])
+        self.assertEqual(
+            got,
+            [
+                (1, "getattr"),
+                (2, "globals-subscript"),
+                (2, "subscript-call"),
+                (3, "importlib-var"),
+                (5, "getfixturevalue"),
+                (6, "subscript-call"),
+                (7, "exec-eval"),
+                (8, "exec-eval"),
+            ],
+        )
+        self.assertEqual(facts["calls"][0]["callee"], None)  # getattr(...)()
+
+    def test_scope_recorded(self):
+        facts = facts_of("def f():\n    eval('1')\n")
+        self.assertEqual(facts["dynamic"][0]["scope"], "f")
+
+
+class FileTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = self._tmp.name
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_syntax_error(self):
+        write(self.root, "bad.py", "def broken(:\n")
+        entry = entry_of(self.root, "bad.py")
+        self.assertEqual(entry["file"], "bad.py")
+        self.assertIsNotNone(entry["error"])
+        self.assertEqual(entry["error"]["line"], 1)
+        self.assertTrue(entry["error"]["msg"])
+        for key in ("decls", "imports", "calls", "assigns", "dunderAll", "dynamic"):
+            self.assertEqual(entry[key], [], key)
+        self.assertFalse(entry["mainBlock"])
+
+    def test_non_utf8_with_encoding_cookie(self):
+        write(self.root, "latin.py", "# -*- coding: latin-1 -*-\ndef caf\u00e9():\n    return 1\n", "latin-1")
+        entry = entry_of(self.root, "latin.py")
+        self.assertIsNone(entry["error"])
+        self.assertEqual(entry["decls"][0]["name"], "caf\u00e9")
+
+    def test_bom(self):
+        with open(os.path.join(self.root, "bom.py"), "wb") as handle:
+            handle.write(b"\xef\xbb\xbfx = 1\n")
+        self.assertIsNone(entry_of(self.root, "bom.py")["error"])
+
+    def test_empty_file(self):
+        write(self.root, "empty.py", "")
+        entry = entry_of(self.root, "empty.py")
+        self.assertIsNone(entry["error"])
+        self.assertEqual(entry["decls"], [])
+        self.assertEqual(entry["calls"], [])
+        self.assertFalse(entry["mainBlock"])
+
+    def test_missing_file(self):
+        entry = entry_of(self.root, "nope.py")
+        self.assertIsNotNone(entry["error"])
+        self.assertIn("could not read file", entry["error"]["msg"])
+
+    def test_subdirectory_and_windows_separators(self):
+        write(self.root, "pkg/mod.py", "x = 1\n")
+        entry = entry_of(self.root, "pkg\\mod.py")
+        self.assertEqual(entry["file"], "pkg/mod.py")
+        self.assertIsNone(entry["error"])
+
+
+class ProcessTests(unittest.TestCase):
+    """The real invocation: <python> -I -S br_ast.py, JSON on stdin."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = self._tmp.name
+        write(self.root, "a/one.py", "import b\n\n\ndef run():\n    return b.f()\n")
+        write(self.root, "b.py", "def f():\n    return 1\n")
+        write(self.root, "bad.py", "def broken(:\n")
+        write(self.root, "empty.py", "")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def run_helper(self, payload):
+        return subprocess.run(
+            [sys.executable, "-I", "-S", HELPER],
+            input=payload,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+
+    def request(self, files):
+        return json.dumps({"root": self.root, "files": files}).encode("utf-8")
+
+    def test_document_shape(self):
+        result = self.run_helper(self.request(["a/one.py", "b.py", "bad.py", "empty.py"]))
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+        document = json.loads(result.stdout.decode("utf-8"))
+        self.assertEqual(document["helper"], "br_ast")
+        self.assertEqual(document["version"], 1)
+        self.assertRegex(document["python"], r"^\d+\.\d+\.\d+$")
+        self.assertEqual(
+            [entry["file"] for entry in document["files"]],
+            ["a/one.py", "b.py", "bad.py", "empty.py"],
+        )
+        first = document["files"][0]
+        self.assertEqual(first["decls"][0]["qualname"], "run")
+        self.assertEqual(first["imports"][0]["module"], "b")
+        self.assertEqual(first["calls"][0]["callee"], "b.f")
+        self.assertIsNotNone(document["files"][2]["error"])
+
+    def test_deterministic_bytes(self):
+        payload = self.request(["a/one.py", "b.py", "bad.py", "empty.py"])
+        one = self.run_helper(payload)
+        two = self.run_helper(payload)
+        self.assertEqual(one.stdout, two.stdout)
+
+    def test_duplicate_and_unsorted_files_are_normalised(self):
+        result = self.run_helper(self.request(["b.py", "a/one.py", "b.py"]))
+        document = json.loads(result.stdout.decode("utf-8"))
+        self.assertEqual([entry["file"] for entry in document["files"]], ["a/one.py", "b.py"])
+
+    def test_malformed_stdin_exits_nonzero(self):
+        result = self.run_helper(b"{not json")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"invalid stdin JSON", result.stderr)
+
+    def test_bad_root_type_exits_nonzero(self):
+        result = self.run_helper(json.dumps({"root": 1, "files": []}).encode("utf-8"))
+        self.assertNotEqual(result.returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
