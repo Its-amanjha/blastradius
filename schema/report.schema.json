@@ -124,7 +124,8 @@
         "task",
         "test",
         "interface",
-        "type"
+        "type",
+        "variable"
       ]
     },
     "changeType": {

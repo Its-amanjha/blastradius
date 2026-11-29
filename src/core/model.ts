@@ -12,7 +12,9 @@ export type Risk = "high" | "med" | "low";
 
 export type NodeKind =
   | "file" | "module" | "package" | "function" | "class" | "struct" | "method"
-  | "component" | "hook" | "route" | "task" | "test" | "interface" | "type";
+  | "component" | "hook" | "route" | "task" | "test" | "interface" | "type"
+  /** package-level var/const whose initializer references other symbols */
+  | "variable";
 
 export type EdgeKind =
   | "imports" | "calls" | "renders" | "extends" | "implements" | "tests" | "decorates"
