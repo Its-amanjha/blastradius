@@ -21,6 +21,18 @@ const ANSI = {
 
 const RISK_ORDER: Record<Risk, number> = { high: 0, med: 1, low: 2 };
 
+/** Only callable node names get parentheses in the affected list. */
+const CALLABLE_KINDS: ReadonlySet<AffectedEntry["kind"]> = new Set([
+  "function",
+  "method",
+  "component",
+  "hook",
+]);
+
+function plural(count: number, singular: string, multiple: string): string {
+  return count === 1 ? singular : multiple;
+}
+
 /** Lexicographic comparison that does not depend on the machine's locale. */
 function cmp(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
@@ -61,8 +73,8 @@ function confidenceLabel(test: TestEntry): string {
 }
 
 function symbolName(entry: AffectedEntry): string {
-  if (entry.granularity === "package") return entry.symbol;
-  return entry.symbol.endsWith("()") ? entry.symbol : `${entry.symbol}()`;
+  if (entry.symbol.endsWith("()")) return entry.symbol;
+  return CALLABLE_KINDS.has(entry.kind) ? `${entry.symbol}()` : entry.symbol;
 }
 
 function location(entry: AffectedEntry): string {
@@ -116,7 +128,10 @@ export function renderText(report: Report, opts: TextOptions): string {
 
   const lines: string[] = [];
 
-  lines.push(`${report.changedFiles.length} files changed since ${report.source.ref}`);
+  const changedCount = report.changedFiles.length;
+  lines.push(
+    `${changedCount} ${plural(changedCount, "file", "files")} changed since ${report.source.ref}`,
+  );
   for (const file of report.changedFiles) lines.push(`  ${file}`);
   lines.push("");
 
@@ -125,12 +140,12 @@ export function renderText(report: Report, opts: TextOptions): string {
       affected.map((entry) => entry.symbol.split("/")[0] ?? entry.symbol),
     );
     lines.push(
-      `Blast radius: ${affected.length} packages across ${modules.size} modules   [${language}]`,
+      `Blast radius: ${affected.length} ${plural(affected.length, "package", "packages")} across ${modules.size} ${plural(modules.size, "module", "modules")}   [${language}]`,
     );
   } else {
     const files = new Set(affected.map((entry) => entry.file));
     lines.push(
-      `Blast radius: ${affected.length} symbols across ${files.size} files   [${language}]`,
+      `Blast radius: ${affected.length} ${plural(affected.length, "symbol", "symbols")} across ${files.size} ${plural(files.size, "file", "files")}   [${language}]`,
     );
   }
   lines.push("");
@@ -141,7 +156,7 @@ export function renderText(report: Report, opts: TextOptions): string {
   const testCount = report.tests.length;
   lines.push(
     packageMode
-      ? `Tests to run: ${testCount} packages of ${report.stats.testsTotal}`
+      ? `Tests to run: ${testCount} ${plural(testCount, "package", "packages")} of ${report.stats.testsTotal}`
       : `Tests to run: ${testCount} of ${report.stats.testsTotal}`,
   );
   if (testCount > 0) {
@@ -172,7 +187,7 @@ export function renderText(report: Report, opts: TextOptions): string {
   lines.push("");
 
   lines.push(
-    `${withCommas(report.stats.files)} files · ${withCommas(report.stats.links)} links · ${seconds(report.stats.ms)}s`,
+    `${withCommas(report.stats.files)} ${plural(report.stats.files, "file", "files")} · ${withCommas(report.stats.links)} ${plural(report.stats.links, "link", "links")} · ${seconds(report.stats.ms)}s`,
   );
 
   return lines.join("\n") + "\n";

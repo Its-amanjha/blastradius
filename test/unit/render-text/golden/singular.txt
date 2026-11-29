@@ -1,0 +1,14 @@
+1 file changed since HEAD~1
+  src/api/route.ts
+
+Blast radius: 1 symbol across 1 file   [typescript]
+
+  HIGH  POST /api/legacy  src/api/route.ts:9  registers legacy
+        reached by POST /api/legacy  src/api/route.ts:9
+
+Tests to run: 1 of 1
+  src/api/route.test.ts  imports route.ts  proven
+
+Can't prove (0)
+
+1 file · 1 link · 1.0s
