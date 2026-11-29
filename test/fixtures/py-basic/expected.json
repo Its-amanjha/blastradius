@@ -14,7 +14,8 @@
     "M1: directory name with a space, src/shop/odd dir/ (used module: text.py)",
     "M3: __all__ public API entry in a library (pyproject has [project])",
     "C6.2: entries carry file + line of the registration site (__all__ line)",
-    "C6.8: a test reachable only through a fixture override appears in scenario tests as unknown"
+    "C6.8: a test reachable only through a fixture override appears in scenario tests as unknown",
+    "M3: `if __name__ == \"__main__\"` makes main.py#run a cli entry point"
   ],
   "nodes": [
     { "id": "src/shop/pricing.py#rate", "kind": "function", "exported": true, "line": 9 },
@@ -62,7 +63,9 @@
   ],
   "entries": [
     { "id": "src/shop/cart.py#calculate_total", "kind": "public-api", "label": "shop.calculate_total",
-      "file": "src/shop/__init__.py", "line": 9 }
+      "file": "src/shop/__init__.py", "line": 9 },
+    { "id": "src/app/main.py#run", "kind": "cli", "label": "python -m app.main",
+      "file": "src/app/main.py", "line": 10 }
   ],
   "unverified": [
     { "file": "src/shop/plugins.py", "line": 6, "reasonContains": "getattr" },
