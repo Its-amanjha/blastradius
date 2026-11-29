@@ -1,5 +1,5 @@
 /**
- * `go list` inventory (PRD §7.4): one -json object per package, no -deps,
+ * `go list` inventory: one -json object per package, no -deps,
  * always with the offline Go environment. Pure parsing helpers are exported so
  * they can be unit-tested without spawning anything.
  */

@@ -156,6 +156,8 @@ stdout:
   whose first argument is a string literal starting with `/` or matching `"METHOD /path"`.
 - Files with syntax errors: report in `errors`, skip them, continue.
 - Sorted output, paths posix and relative to `root`.
+- Optional stdin field `"sources": {"<path>": "<text>"}`: parse that text instead of the file on
+  disk (used by `changedSymbols` for edited and deleted files). Nothing is written to the project.
 
 ---
 

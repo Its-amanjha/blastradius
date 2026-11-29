@@ -1,5 +1,5 @@
 /**
- * Go adapter (PRD §5.2, §7.4; C4/C6). Two tiers:
+ * Go adapter (contracts C4/C6). Two tiers:
  *   moduleGraph — `go list` inventory: files, packages, in-module imports, test edges;
  *   resolveUses — `brgo` symbol graph: declarations, references, entries, Can't prove.
  *

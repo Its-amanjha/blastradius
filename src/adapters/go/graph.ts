@@ -136,7 +136,7 @@ export function brgoGraph(
     }
   }
 
-  // mainFunc: `func main` is an entry point (PRD §5.3).
+  // mainFunc: `func main` is an entry point.
   const mainIds = new Set(response.packages.map((result) => result.mainFunc).filter((id): id is string => id !== null));
   for (const id of mainIds) {
     const node = byId.get(id);

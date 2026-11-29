@@ -12,7 +12,8 @@ import { resolveGo } from "../../../dist/adapters/go/toolchain.js";
 const REPO = fileURLToPath(new URL("../../..", import.meta.url));
 const FIXTURES = path.join(REPO, "test", "fixtures");
 const HELPER_TESTDATA = path.join(REPO, "helpers", "go", "testdata", "service");
-const ECHO = "C:\\Users\\admin\\AppData\\Local\\Temp\\opencode\\wp11\\echo";
+// Optional real-repo speed check: set BLASTRADIUS_M9_ROOT to the folder holding the echo clone.
+const ECHO = path.join(process.env.BLASTRADIUS_M9_ROOT ?? path.join(REPO, ".no-m9-root"), "echo");
 
 function temp(prefix) {
   const dir = mkdtempSync(path.join(tmpdir(), prefix));

@@ -1,5 +1,5 @@
 /**
- * Degraded Go analysis (PRD §5.2): no `go`, no helper, no process spawn.
+ * Degraded Go analysis: no `go`, no helper, no process spawn.
  * Reads source text only; produces package/file nodes, inferred `imports`
  * edges and `name-match` calls. Never throws on a broken file.
  */

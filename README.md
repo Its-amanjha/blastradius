@@ -114,7 +114,7 @@ Data formats: [`docs/CONTRACTS.md`](docs/CONTRACTS.md).
 | M1 Core: discovery, git diff, graph, traversal | ✅ done (TypeScript files are counted once the M2 adapter lands) |
 | M2 TypeScript adapter | 🔨 in progress (test fixtures done) |
 | M3 Python adapter | 🔨 AST helper + fixtures done; adapter next |
-| M4 Go adapter | 🔨 `go/types` helper + fixtures done; adapter next |
+| M4 Go adapter | ✅ done: package and symbol graph, offline (cold module cache works), degraded mode without Go |
 | M5 `br changed` | ⏳ planned |
 | M6 Risk ranking | ✅ ranking, why phrases and package roll-up done, verified on all six answer keys (end to end with M5) |
 | M7 Test selection and runners | ⏳ planned |
