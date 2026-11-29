@@ -6,7 +6,7 @@ import type { Adapter, AdapterContext, FileDiff, FileRef, TestSelector } from ".
 import { Cache } from "./cache.js";
 import { discover, listProjectFiles } from "./discover.js";
 import { FileStamps } from "./file-stamps.js";
-import { createGitRunner, diffAgainst, headSha, isDirty, repoRoot, showFile, workingTree } from "./git.js";
+import { createGitRunner, diffAgainst, headSha, isDirty, listFiles, repository, showFiles, workingTree } from "./git.js";
 import { GraphStore } from "./graph.js";
 import type { ChangedSymbol, Graph, GraphEdge, GraphNode, Report, TestCandidate, TestEntry } from "./model.js";
 import { compareStrings, toPosix } from "./paths.js";
@@ -63,9 +63,9 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters = registeredAd
   const start = performance.now();
   const requested = path.resolve(opts.root);
   const git = createGitRunner();
-  const repo = repoRoot(requested, git);
+  const repo = repository(requested, git);
   if (!repo && opts.mode.kind === "changed") throw new Error("No Git repository found in the current directory.");
-  const root = repo ?? requested;
+  const root = repo?.root ?? requested;
   const warnings = new Set<string>();
   const warn = (text: string): void => { warnings.add(clean(text, root)); };
   const issues = new Map<string, Set<string>>();
@@ -100,16 +100,6 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters = registeredAd
   for (const language of opts.languages ?? []) {
     if (!chosen.some(adapter => adapter.id === language)) warn(`${language}: adapter is unavailable`);
   }
-  const projectFiles = listProjectFiles(root, !!repo, state?.untracked, git);
-  const owners = new Map(projectFiles.paths.map(file =>
-    [file, chosen.find(adapter => canClaim(adapter, file))]));
-  await fileStamps.prefetch(projectFiles.paths.filter(file => owners.get(file)).map(file => path.join(root, file)));
-  const discovery = discover(root, chosen.map(adapter => ({
-    ...adapter, claims: file => owners.get(file) === adapter,
-  })), { cache, stamps: fileStamps, inventory: projectFiles });
-  if (chosen.some(adapter => discovery.byAdapter.get(adapter.id)?.length)) {
-    try { mkdirSync(cacheDir, { recursive: true }); } catch { /* caching is best effort */ }
-  }
   const active: ActiveAdapter[] = [];
   const graph: Graph = { nodes: [], edges: [], unverified: [] };
   const nodes = new Map<string, GraphNode>();
@@ -134,22 +124,53 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters = registeredAd
   }
   const diffs = opts.mode.kind === "changed" ? diffAgainst(root, opts.mode.ref, state, git)
     .filter(diff => !diff.file.startsWith(".blastradius/")) : [];
+  const enabled = opts.mode.kind === "changed"
+    ? chosen.filter(adapter => diffs.some(diff => canClaim(adapter, diff.file)))
+    : chosen;
+  const revision = opts.mode.kind === "changed" && opts.mode.ref === "HEAD" ? state?.sha : undefined;
   if (opts.mode.kind === "changed") {
-    for (const diff of diffs) {
-      if (diff.status === "modified" || diff.status === "deleted" || diff.status === "renamed") {
-        const file = diff.oldFile ?? diff.file;
-        const revision = opts.mode.ref === "HEAD" ? state?.sha : undefined;
-        const saved = revision ? cache.get("git-old-text@1", file, revision) : undefined;
-        const text = typeof saved === "string" ? saved : showFile(root, revision ?? opts.mode.ref, file, git);
-        if (revision && text !== null && text !== saved) cache.set("git-old-text@1", file, revision, text);
-        diff.oldText = text ?? undefined;
-      }
+    const needsText = diffs.filter(diff => ["modified", "deleted", "renamed"].includes(diff.status) &&
+      enabled.some(adapter => canClaim(adapter, diff.file)));
+    const missing = new Set<string>();
+    for (const diff of needsText) {
+      const file = diff.oldFile ?? diff.file;
+      const saved = revision && cache.get("git-old-text@1", file, revision);
+      if (typeof saved === "string") diff.oldText = saved;
+      else missing.add(file);
     }
+    const blobs = showFiles(root, revision ?? opts.mode.ref, [...missing], git);
+    for (const diff of needsText) {
+      if (diff.oldText !== undefined) continue;
+      const file = diff.oldFile ?? diff.file;
+      diff.oldText = blobs.get(file);
+      if (revision && diff.oldText !== undefined) cache.set("git-old-text@1", file, revision, diff.oldText);
+    }
+    cache.prune("git-old-text@1", needsText.map(diff => diff.oldFile ?? diff.file));
   }
 
-  cache.prune("git-old-text@1", diffs.map(diff => diff.oldFile ?? diff.file));
+  const indexStamp = repo && state && fileStamps.stamp(repo.index);
+  const inventoryKey = repo && state && indexStamp ? JSON.stringify([root, repo.index, state.sha, indexStamp]) : undefined;
+  const savedFiles = inventoryKey && cache.get("git-index@1", "tracked", inventoryKey);
+  const tracked = Array.isArray(savedFiles) ? savedFiles as string[] : state ? listFiles(root, [], git) : null;
+  if (tracked && inventoryKey && tracked !== savedFiles) cache.set("git-index@1", "tracked", inventoryKey, tracked);
+  const projectFiles = tracked && state ? {
+    paths: [...new Set([...tracked, ...state.untracked])].sort(compareStrings), usedGit: true,
+  } : listProjectFiles(root, !!repo, state?.untracked, git);
+  const owners = new Map(projectFiles.paths.map(file =>
+    [file, chosen.find(adapter => canClaim(adapter, file))]));
+  const enabledSet = new Set(enabled);
+  await fileStamps.prefetch(projectFiles.paths.filter(file => {
+    const owner = owners.get(file);
+    return owner && enabledSet.has(owner);
+  }).map(file => path.join(root, file)));
+  const discovery = discover(root, enabled.map(adapter => ({
+    ...adapter, claims: file => owners.get(file) === adapter,
+  })), { cache, stamps: fileStamps, inventory: projectFiles });
+  if (enabled.some(adapter => discovery.byAdapter.get(adapter.id)?.length)) {
+    try { mkdirSync(cacheDir, { recursive: true }); } catch { /* caching is best effort */ }
+  }
   const changed: ChangedSymbol[] = [];
-  for (const adapter of chosen) {
+  for (const adapter of enabled) {
     const files = discovery.byAdapter.get(adapter.id) ?? [];
     const owned = diffs.filter(diff => canClaim(adapter, diff.file));
     if (!files.length && !owned.length) continue;
@@ -276,12 +297,14 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters = registeredAd
     !!node.isTest || node.kind === "test" || !!active.find(item => item.adapter.id === node.language)
       ?.selector?.isTestFile(node.file);
   const ranked = rankAffected({ store: rankedStore, changed, reached: traversal.reached, isTestNode });
-  const languages = chosen.filter(adapter => discovery.byAdapter.get(adapter.id)?.length).map(adapter => adapter.id)
-    .sort(compareStrings);
+  const represented = new Set(owners.values());
+  const languages = chosen.filter(adapter => enabledSet.has(adapter)
+    ? discovery.byAdapter.get(adapter.id)?.length : represented.has(adapter)).map(adapter => adapter.id).sort(compareStrings);
 
   const runners = await loadRunners();
   const selected = runners ? await runners.selectTests({
-    root, candidates: ranked.graphTests, changedFiles, languages, ctx,
+    root, candidates: ranked.graphTests, changedFiles, languages: languages.filter(language =>
+      active.some(item => item.adapter.id === language)), ctx,
   }) : { tests: [], testsTotal: active.reduce((total, item) =>
     total + item.files.filter(file => item.selector?.isTestFile(file.path)).length, 0),
     testsTotalSource: "glob" as const, warnings: [] };

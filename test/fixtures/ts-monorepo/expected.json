@@ -1,0 +1,37 @@
+{
+  "fixture": "ts-monorepo",
+  "language": "typescript",
+  "covers": [
+    "Project references and a different alias root in each project",
+    "Workspace exports map missing build output back to source",
+    "Changing a shared function reaches a route in another package"
+  ],
+  "nodes": [
+    {"id":"packages/core/src/calculate.ts#addFee","kind":"function","file":"packages/core/src/calculate.ts","line":3,"exported":true},
+    {"id":"packages/core/src/local.ts#fee","kind":"function","file":"packages/core/src/local.ts","line":1,"exported":true},
+    {"id":"packages/app/src/local.ts#format","kind":"function","file":"packages/app/src/local.ts","line":1,"exported":true},
+    {"id":"packages/app/src/orders.ts#placeOrder","kind":"function","file":"packages/app/src/orders.ts","line":4,"exported":true},
+    {"id":"packages/app/src/app/api/order/route.ts#POST","kind":"route","file":"packages/app/src/app/api/order/route.ts","line":3,"exported":true}
+  ],
+  "edges": [
+    {"from":"packages/core/src/calculate.ts#addFee","to":"packages/core/src/local.ts#fee","kind":"calls","confidence":"resolved","file":"packages/core/src/calculate.ts","line":4},
+    {"from":"packages/app/src/orders.ts#placeOrder","to":"packages/core/src/calculate.ts#addFee","kind":"calls","confidence":"resolved","file":"packages/app/src/orders.ts","line":5},
+    {"from":"packages/app/src/orders.ts#placeOrder","to":"packages/app/src/local.ts#format","kind":"calls","confidence":"resolved","file":"packages/app/src/orders.ts","line":5},
+    {"from":"packages/app/src/app/api/order/route.ts#POST","to":"packages/app/src/orders.ts#placeOrder","kind":"calls","confidence":"resolved","file":"packages/app/src/app/api/order/route.ts","line":4}
+  ],
+  "entries": [
+    {"id":"packages/app/src/app/api/order/route.ts#POST","kind":"route","label":"POST /api/order","file":"packages/app/src/app/api/order/route.ts","line":3}
+  ],
+  "unverified": [],
+  "scenarios": [
+    {
+      "name":"change addFee body",
+      "change":{"file":"packages/core/src/calculate.ts","line":3,"symbol":"addFee","changeType":"body"},
+      "affected":[
+        {"id":"packages/app/src/orders.ts#placeOrder","distance":1,"risk":"high"},
+        {"id":"packages/app/src/app/api/order/route.ts#POST","distance":2,"risk":"high"}
+      ],
+      "tests":[]
+    }
+  ]
+}

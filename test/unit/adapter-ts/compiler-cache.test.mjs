@@ -30,22 +30,22 @@ test("unchanged TypeScript analysis skips import resolution and Program creation
   };
 
   const original = run();
-  const program = original.symbols.program;
+  const program = original.symbols.programs.values().next().value?.program;
   assert.ok(program);
   assert.deepEqual(program.getRootFileNames().map(file => path.basename(file)).sort(), ["consumer.ts", "subject.ts"]);
   original.symbols.resolve([target[1]], candidates);
-  assert.equal(original.symbols.program, program);
+  assert.equal(original.symbols.programs.values().next().value?.program, program);
   const cached = run(true);
   assert.deepEqual(cached.modules, original.modules);
   assert.deepEqual(cached.graph, original.graph);
-  assert.equal(cached.symbols.program, undefined);
+  assert.equal(cached.symbols.programs.size, 0);
   assert.ok(cached.graph.edges.some(edge => edge.from === "consumer.ts#useItem" && edge.to === target[0]));
 
   // The compiler follows this ignored declaration through the import. The
   // claimed file inventory stays unchanged, but its symbol result must change.
   write("bridge.d.ts", 'export { second as selected } from "./subject.js";\n');
   const edited = run();
-  assert.ok(edited.symbols.program);
+  assert.ok(edited.symbols.programs.size);
   assert.ok(edited.graph.edges.some(edge => edge.from === "consumer.ts#useItem" && edge.to === target[1]));
   assert.ok(!edited.graph.edges.some(edge => edge.from === "consumer.ts#useItem" && edge.to === target[0]));
 

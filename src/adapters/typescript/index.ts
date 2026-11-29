@@ -4,7 +4,7 @@ import { FileStamps } from "../../core/file-stamps.js";
 import type { ChangedSymbol, Graph } from "../../core/model.js";
 import {
   changedNamespace, compilerVersion, digest, factsNamespace, inventoryKey, isGraph,
-  matchesInputs, moduleNamespace, nestedWarning, requestKey, symbolNamespace, useKey,
+  matchesInputs, moduleNamespace, requestKey, symbolNamespace, useKey,
   type CachedModules, type CachedSymbols, type Inputs,
 } from "./cached-state.js";
 import { claims, isTestFile, language } from "./files.js";
@@ -65,8 +65,7 @@ export const typescriptAdapter: Adapter = {
     if (saved && isGraph(saved.graph) && Array.isArray(saved.publicFiles) &&
       candidates.every(file => run.cache.get(factsNamespace, file.path, file.hash)) &&
       await validate(run, saved.inputs)) {
-      if (saved.configWarning) run.ctx.warn(saved.configWarning);
-      if (saved.nested) run.ctx.warn(nestedWarning);
+      for (const warning of saved.warnings ?? []) run.ctx.warn(warning);
       const key = useKey(workspace, saved.graph, saved.publicFiles);
       const symbols = run.cache.get(symbolNamespace, "workspace", key) as CachedSymbols | undefined;
       if (symbols?.results && await validate(run, symbols.inputs)) run.savedSymbols = symbols;

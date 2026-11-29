@@ -1,0 +1,6 @@
+{
+  "name": "@example/app",
+  "private": true,
+  "type": "module",
+  "dependencies": { "@example/core": "workspace:*", "next": "*" }
+}

@@ -6,9 +6,9 @@ import type { FileStamps } from "../../core/file-stamps.js";
 import type { Graph } from "../../core/model.js";
 
 export const compilerVersion = (createRequire(import.meta.url)("typescript/package.json") as { version: string }).version;
-export const factsNamespace = "typescript@2";
-export const moduleNamespace = `typescript-modules@3:${compilerVersion}`;
-export const symbolNamespace = `typescript-symbols@3:${compilerVersion}`;
+export const factsNamespace = "typescript@3";
+export const moduleNamespace = `typescript-modules@4:${compilerVersion}`;
+export const symbolNamespace = `typescript-symbols@4:${compilerVersion}`;
 export const changedNamespace = `typescript-changed@1:${compilerVersion}`;
 
 export type Inputs = Array<[path: string, stamp: string | null, missingNames?: string[]]>;
@@ -17,8 +17,7 @@ export interface CachedModules {
   inputs: Inputs;
   graph: Graph;
   publicFiles: string[];
-  nested: boolean;
-  configWarning?: string;
+  warnings: string[];
 }
 
 export interface CachedSymbols {
@@ -26,7 +25,6 @@ export interface CachedSymbols {
   results: Record<string, Graph>;
 }
 
-export const nestedWarning = "Nested TypeScript configs are ignored; analysis uses the root config.";
 
 export function digest(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");

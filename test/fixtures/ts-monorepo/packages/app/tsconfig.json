@@ -1,0 +1,12 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "baseUrl": "./src",
+    "paths": { "@/*": ["*"] },
+    "jsx": "preserve"
+  },
+  "references": [{ "path": "../core" }],
+  "include": ["src"]
+}

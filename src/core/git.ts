@@ -12,16 +12,16 @@ export const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
  * All git calls pin the settings that would otherwise change the output format:
  * no path quoting of non-ASCII, explicit a/ b/ prefixes, no external diff tool, no color.
  */
-export type GitRunner = (cwd: string, args: string[]) => RunResult;
+export type GitRunner = (cwd: string, args: string[], input?: string) => RunResult;
 
 const gitArgs = (args: string[]): string[] =>
-  ["-c", "core.quotepath=off", "-c", "color.ui=false", ...args];
+  ["--no-optional-locks", "-c", "core.quotepath=off", "-c", "color.ui=false", "-c", "core.fsmonitor=false", ...args];
 
-const git: GitRunner = (cwd, args) => runCommand("git", gitArgs(args), { cwd });
+const git: GitRunner = (cwd, args, input) => runCommand("git", gitArgs(args), { cwd, input });
 
 export function createGitRunner(): GitRunner {
   const exe = which("git");
-  return (cwd, args) => exe ? run(exe, gitArgs(args), { cwd }) :
+  return (cwd, args, input) => exe ? run(exe, gitArgs(args), { cwd, input }) :
     { ok: false, status: null, stdout: "", stderr: "", error: "git: not found on PATH" };
 }
 
@@ -33,6 +33,12 @@ export function gitAvailable(): boolean {
 export function repoRoot(dir: string, execute = git): string | null {
   const r = execute(dir, ["rev-parse", "--show-toplevel"]);
   return r.ok ? path.resolve(r.stdout.trim()) : null;
+}
+
+export function repository(dir: string, execute = git): { root: string; index: string } | undefined {
+  const r = execute(dir, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-path", "index"]);
+  const [root, index] = r.stdout.trimEnd().split(/\r?\n/);
+  if (r.ok && root && index) return { root: path.resolve(root), index: path.resolve(index) };
 }
 
 export function headSha(root: string, execute = git): string | null {
@@ -69,7 +75,7 @@ export function untrackedFiles(root: string, execute = git): string[] {
 export function diffAgainst(root: string, ref = "HEAD", state?: WorkingTree, execute = git): FileDiff[] {
   const base = ref === "HEAD" ? (state ? state.sha : headSha(root, execute)) ?? EMPTY_TREE : ref;
   const r = execute(root, [
-    "diff", "-U0", "--no-ext-diff", "--no-color", "--ignore-cr-at-eol", "-M",
+    "diff", "-U0", "--no-ext-diff", "--no-textconv", "--no-color", "--ignore-cr-at-eol", "-M",
     "--src-prefix=a/", "--dst-prefix=b/", "--relative", base, "--", ".",
   ]);
   if (!r.ok) throw new Error(`git diff against ${base} failed: ${r.stderr.trim() || r.error || "unknown error"}`);
@@ -106,7 +112,7 @@ interface WorkingTree {
 
 /** One status query supplies the revision, dirty flag and untracked inventory. */
 export function workingTree(root: string, execute = git): WorkingTree | undefined {
-  const result = execute(root, ["status", "--porcelain=v2", "--branch", "--untracked-files=all", "-z", "--", "."]);
+  const result = execute(root, ["status", "--porcelain=v2", "--branch", "--no-ahead-behind", "--untracked-files=all", "-z", "--", "."]);
   if (!result.ok) return undefined;
   let sha: string | null = null;
   let dirty = false;
@@ -128,4 +134,42 @@ export function workingTree(root: string, execute = git): WorkingTree | undefine
     }
   }
   return { sha, dirty, untracked };
+}
+
+/** Retrieve base blobs together, including paths with whitespace. */
+export function showFiles(root: string, ref: string, files: string[], execute = git): Map<string, string> {
+  if (!files.length) return new Map();
+  const expressions = files.map(file => `${ref}:./${file}`);
+  const result = execute(root, ["cat-file", "--batch", "-Z"], expressions.join("\0") + "\0");
+  if (result.ok) {
+    const bytes = Buffer.from(result.stdout);
+    const blobs = new Map<string, string>();
+    let offset = 0;
+    let consumed = 0;
+    for (const file of files) {
+      const end = bytes.indexOf(0, offset);
+      if (end < 0) break;
+      const header = bytes.toString("utf8", offset, end);
+      offset = end + 1;
+      if (header.endsWith(" missing") || header.endsWith(" ambiguous")) {
+        consumed++;
+        continue;
+      }
+      const length = /^\S+ \w+ (\d+)$/.exec(header)?.[1];
+      const size = length === undefined ? NaN : Number(length);
+      if (!Number.isSafeInteger(size) || bytes[offset + size] !== 0) break;
+      blobs.set(file, bytes.toString("utf8", offset, offset + size));
+      offset += size + 1;
+      consumed++;
+    }
+    if (offset === bytes.length && consumed === files.length) return blobs;
+  }
+  // Older Git lacks -Z, and the process wrapper decodes stdout as UTF-8.
+  // Fall back when byte counts could not be recovered from that transport.
+  const blobs = new Map<string, string>();
+  for (const file of files) {
+    const blob = showFile(root, ref, file, execute);
+    if (blob !== null) blobs.set(file, blob);
+  }
+  return blobs;
 }

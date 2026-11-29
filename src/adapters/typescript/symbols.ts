@@ -3,6 +3,7 @@ import ts from "typescript";
 import type { FileRef } from "../../core/adapter.js";
 import type { EdgeKind, EntryInfo, Graph, GraphEdge, GraphNode } from "../../core/model.js";
 import { isGraph, requestKey, symbolNamespace, type CachedSymbols, type Inputs } from "./cached-state.js";
+import type { Project } from "./projects.js";
 import { Analysis, entry, extractFacts, sortGraph } from "./modules.js";
 import { Declarations, claims, fileNode, language, lineOf, relativeFile, unwrap, walk } from "./syntax.js";
 
@@ -17,29 +18,33 @@ interface FileUses {
 }
 
 export class Symbols {
-  private program?: ts.Program;
+  private readonly programs = new Map<Project, { roots: Set<string>; host: ts.CompilerHost; program?: ts.Program }>();
   private cachedResults?: Record<string, Graph>;
   private cachedInputs: Inputs = [];
   private publicPoints?: Map<string, EntryInfo>;
   private readonly guessFiles = new Map<string, string[]>();
   private reverseImports?: Map<string, string[]>;
-  private readonly compilerHost: ts.CompilerHost;
-  private readonly roots = new Set<string>();
   private readonly importerCache = new Map<string, Set<string>>();
   private readonly valueNodes = new Map<ts.Symbol, GraphNode | undefined>();
   private readonly declarations = new Map<ts.SourceFile, Declarations>();
   private readonly uses = new Map<ts.SourceFile, FileUses>();
 
-  constructor(private readonly analysis: Analysis) {
-    const host = ts.createCompilerHost(analysis.options, true);
-    this.compilerHost = Object.assign(host, {
+  constructor(private readonly analysis: Analysis) {}
+
+  private compilerHost(project: Project): ts.CompilerHost {
+    const { analysis } = this;
+    return Object.assign(ts.createCompilerHost(project.options, true), {
       fileExists: analysis.host.fileExists,
       directoryExists: analysis.host.directoryExists,
       readFile: analysis.host.readFile,
       realpath: analysis.host.realpath,
       getDirectories: analysis.host.getDirectories,
-      getCurrentDirectory: () => analysis.ctx.root,
-    });
+      getCurrentDirectory: () => project.dir,
+      resolveModuleNameLiterals: (literals: readonly ts.StringLiteralLike[], file: string,
+        _redirected: ts.ResolvedProjectReference | undefined, _options: ts.CompilerOptions, source: ts.SourceFile) =>
+        literals.map(literal => analysis.projects.resolve(literal.text, file,
+          ts.getModeForUsageLocation(source, literal, analysis.projects.forFile(file).options))),
+    } satisfies Partial<ts.CompilerHost>);
   }
 
   resolve(targets: string[], candidates: FileRef[]): Graph {
@@ -109,21 +114,28 @@ export class Symbols {
     }
     const root = analysis.ctx.root;
     for (const file of [...files.keys(), ...targetFiles]) {
+      if (!claims(file)) continue;
       const absolute = path.join(root, file);
-      if (claims(file) && !this.program?.getSourceFile(absolute)) this.roots.add(absolute);
+      const project = analysis.projects.forFile(absolute);
+      let state = this.programs.get(project);
+      if (!state) {
+        state = { roots: new Set(), host: this.compilerHost(project) };
+        this.programs.set(project, state);
+      }
+      if (!state.program?.getSourceFile(absolute)) state.roots.add(absolute);
     }
-    if (!this.program || this.program.getRootFileNames().length !== this.roots.size) {
-      this.program = ts.createProgram({ rootNames: [...this.roots], options: analysis.options,
-        host: this.compilerHost, oldProgram: this.program });
+    for (const [project, state] of this.programs) {
+      if (state.program?.getRootFileNames().length === state.roots.size) continue;
+      state.program = ts.createProgram({ rootNames: [...state.roots], options: project.options,
+        host: state.host, oldProgram: state.program });
       this.declarations.clear();
       this.uses.clear();
       this.valueNodes.clear();
       this.publicPoints = undefined;
     }
-    const program = this.program;
-    const checker = program.getTypeChecker();
     const nodes = new Map<string, GraphNode>();
-    const entries = new Map(this.publicPoints ??= this.publicEntries(program, checker));
+    this.publicPoints ??= this.collectPublicEntries();
+    const entries = new Map(this.publicPoints);
     const edges = new Map<string, GraphEdge>();
     const add = (edge: GraphEdge, indexed: FileUses): void => {
       const key = JSON.stringify([edge.from, edge.to, edge.kind, edge.confidence]);
@@ -135,9 +147,11 @@ export class Symbols {
     };
 
     for (const file of [...files.keys()].sort()) {
-      const source = program.getSourceFile(path.join(root, file));
-      if (!source) continue;
-      const indexed = this.index(source, file, checker);
+      const absolute = path.join(root, file);
+      const program = this.programs.get(analysis.projects.forFile(absolute))?.program;
+      const source = program?.getSourceFile(absolute);
+      if (!program || !source) continue;
+      const indexed = this.index(source, file, program.getTypeChecker());
       if (provided.has(file)) {
         for (const [id, point] of indexed.entries) entries.set(id, point);
         for (const edge of indexed.edges) if (targetSet.has(edge.to)) add(edge, indexed);
@@ -155,9 +169,11 @@ export class Symbols {
       }
     }
     for (const file of targetFiles) {
-      const source = program.getSourceFile(path.join(root, file));
-      if (!source) continue;
-      const indexed = this.index(source, file, checker);
+      const absolute = path.join(root, file);
+      const program = this.programs.get(analysis.projects.forFile(absolute))?.program;
+      const source = program?.getSourceFile(absolute);
+      if (!program || !source) continue;
+      const indexed = this.index(source, file, program.getTypeChecker());
       for (const [id, node] of indexed.nodes) {
         if (targetSet.has(id) && !nodes.has(id)) nodes.set(id, node);
       }
@@ -339,6 +355,15 @@ export class Symbols {
         if (app[2] === "page" && /x$/.test(app[3] ?? "") && name === "default") entries.set(node.id, entry("page", route, file, line));
       }
     }
+  }
+
+  private collectPublicEntries(): Map<string, EntryInfo> {
+    const points = new Map<string, EntryInfo>();
+    for (const { program } of this.programs.values()) {
+      if (!program) continue;
+      for (const [id, point] of this.publicEntries(program, program.getTypeChecker())) points.set(id, point);
+    }
+    return points;
   }
 
   private publicEntries(program: ts.Program, checker: ts.TypeChecker): Map<string, EntryInfo> {

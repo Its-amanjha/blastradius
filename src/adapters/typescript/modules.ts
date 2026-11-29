@@ -6,103 +6,55 @@ import type { EntryInfo, Graph, GraphEdge, GraphNode, Unverified } from "../../c
 import { Cache } from "../../core/cache.js";
 import { FileStamps } from "../../core/file-stamps.js";
 import { CompilerInputs } from "./compiler-inputs.js";
-import { factsNamespace as namespace, inventoryKey, isGraph, moduleNamespace, nestedWarning, useKey,
+import { factsNamespace as namespace, inventoryKey, isGraph, moduleNamespace, useKey,
   type CachedModules } from "./cached-state.js";
+import { Projects, type Manifest } from "./projects.js";
 import { claims, fileNode, language, lineOf, parse, relativeFile, unwrap, walk } from "./syntax.js";
 
 interface Facts {
-  imports: Array<{ specifier: string; line: number }>;
+  imports: Array<{ specifier: string; line: number; requireMode?: boolean }>;
   called: string[];
   guessCalls: string[];
   unverified: Unverified[];
-  workers: Array<{ specifier: string; line: number }>;
+  workers: Array<{ specifier: string; line: number; requireMode?: boolean }>;
   shebang: boolean;
 }
 
-export interface Manifest {
-  private?: boolean;
-  dependencies?: Record<string, unknown>;
-  devDependencies?: Record<string, unknown>;
-  peerDependencies?: Record<string, unknown>;
-  optionalDependencies?: Record<string, unknown>;
-  main?: string;
-  exports?: unknown;
-  bin?: string | Record<string, string>;
-}
-
 export class Analysis {
-  readonly options: ts.CompilerOptions;
-  readonly resolution: ts.ModuleResolutionCache;
+  readonly projects: Projects;
   readonly cache: Cache;
   readonly inputs: CompilerInputs;
   readonly host: CompilerInputs["host"];
   workspaceKey = "";
   symbolKey = "";
-  private configWarning?: string;
+  private readonly warnings = new Set<string>();
   readonly facts = new Map<string, Facts>();
   readonly files = new Map<string, FileRef>();
   readonly dependencies = new Map<string, string[]>();
   readonly fileNodes = new Map<string, GraphNode>();
   readonly publicFiles = new Set<string>();
-  private readonly manifests = new Map<string, Manifest | undefined>();
-  private readonly nearest = new Map<string, { dir: string; manifest: Manifest } | undefined>();
-
   constructor(readonly ctx: AdapterContext) {
     this.cache = ctx.cache ?? Cache.load(ctx.cacheDir);
     this.inputs = new CompilerInputs(ctx.fileStamps ?? new FileStamps());
     this.host = this.inputs.host;
     try { mkdirSync(ctx.cacheDir, { recursive: true }); } catch { /* caching is best effort */ }
-    const config = ["tsconfig.json", "jsconfig.json"].map(name => path.join(ctx.root, name)).find(this.host.fileExists);
-    const options: ts.CompilerOptions = {
-      module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, jsx: ts.JsxEmit.Preserve,
-    };
-    if (config) {
-      const read = ts.readConfigFile(config, this.host.readFile);
-      if (read.error) {
-        this.configWarning = ts.flattenDiagnosticMessageText(read.error.messageText, "\n");
-        ctx.warn(this.configWarning);
-      }
-      else Object.assign(options, ts.parseJsonConfigFileContent(read.config, { ...this.host, readDirectory: () => [] },
-        ctx.root, undefined, config).options);
-      if (options.moduleResolution === ts.ModuleResolutionKind.NodeNext) options.module = ts.ModuleKind.NodeNext;
-      if (options.moduleResolution === ts.ModuleResolutionKind.Node16) options.module = ts.ModuleKind.Node16;
-    }
-    this.options = { ...options, allowJs: true, noEmit: true, skipLibCheck: true };
-    this.resolution = ts.createModuleResolutionCache(ctx.root,
-      file => ts.sys.useCaseSensitiveFileNames ? file : file.toLowerCase(), this.options);
+    this.projects = new Projects(ctx.root, this.host, warning => {
+      if (this.warnings.has(warning)) return;
+      this.warnings.add(warning);
+      ctx.warn(warning);
+    });
   }
 
-  packageFor(file: string): { dir: string; manifest: Manifest } | undefined {
-    const dirname = path.posix.dirname(file);
-    if (this.nearest.has(dirname)) return this.nearest.get(dirname);
-    let current = dirname;
-    let result: { dir: string; manifest: Manifest } | undefined;
-    for (;;) {
-      if (!this.manifests.has(current)) {
-        const text = this.host.readFile(path.join(this.ctx.root, current, "package.json"));
-        let pkg: Manifest | undefined;
-        if (text) {
-          try {
-            const parsed: unknown = JSON.parse(text);
-            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) pkg = parsed as Manifest;
-          } catch { /* malformed metadata */ }
-        }
-        this.manifests.set(current, pkg);
-      }
-      const manifest = this.manifests.get(current);
-      if (manifest) {
-        result = { dir: current, manifest };
-        break;
-      }
-      if (current === ".") break;
-      current = path.posix.dirname(current);
-    }
-    this.nearest.set(dirname, result);
-    return result;
+  packageFor(file: string) {
+    return this.projects.packageFor(file);
   }
 
-  resolve(specifier: string, containingFile: string): string | undefined {
-    const hit = ts.resolveModuleName(specifier, containingFile, this.options, this.host, this.resolution).resolvedModule;
+  resolve(specifier: string, containingFile: string, requireMode = false): string | undefined {
+    const project = this.projects.forFile(containingFile);
+    const mode = requireMode ? ts.ModuleKind.CommonJS :
+      ts.getImpliedNodeFormatForFile(containingFile, project.resolution.getPackageJsonInfoCache(),
+        this.host, project.options);
+    const hit = this.projects.resolve(specifier, containingFile, mode).resolvedModule;
     return hit && relativeFile(this.ctx.root, hit.resolvedFileName);
   }
 
@@ -126,6 +78,7 @@ export class Analysis {
       }
     }
     cache.prune(namespace, this.files.keys());
+    this.projects.initialize(candidates);
 
     if (saved && isGraph(saved.graph) && Array.isArray(saved.publicFiles) && this.inputs.matches(saved.inputs)) {
       for (const node of saved.graph.nodes) this.fileNodes.set(node.id, node);
@@ -136,24 +89,16 @@ export class Analysis {
         this.dependencies.set(edge.from, deps);
       }
       this.setSymbolKey(saved.graph);
-      if (saved.nested) this.warnNested();
+
       if (!this.ctx.cache) cache.save();
       return saved.graph;
     }
 
-    const checkedDirs = new Set<string>();
-    let nested = false;
     for (const file of candidates) {
       const node = fileNode(file.path);
       this.fileNodes.set(file.path, node);
       if (this.facts.get(file.path)?.shebang) node.entry = { kind: "cli", label: node.name, file: file.path, line: 1 };
-      for (let dir = path.posix.dirname(file.path); dir !== "." && !checkedDirs.has(dir); dir = path.posix.dirname(dir)) {
-        checkedDirs.add(dir);
-        nested ||= this.host.fileExists(path.join(this.ctx.root, dir, "tsconfig.json")) ||
-          this.host.fileExists(path.join(this.ctx.root, dir, "jsconfig.json"));
-      }
     }
-    if (nested) this.warnNested();
 
     const packages = new Map<string, Manifest>();
     for (const file of candidates) {
@@ -162,8 +107,8 @@ export class Analysis {
       const facts = this.facts.get(file.path)!;
       unverified.push(...facts.unverified);
       const imported = new Set<string>();
-      for (const { specifier, line } of facts.imports) {
-        const target = this.resolve(specifier, file.abs);
+      for (const { specifier, line, requireMode } of facts.imports) {
+        const target = this.resolve(specifier, file.abs, requireMode);
         if (target && this.files.has(target) && !imported.has(target)) {
           imported.add(target);
           edges.push({ from: file.path, to: target, file: file.path, line, kind: "imports", confidence: "resolved" });
@@ -182,7 +127,7 @@ export class Analysis {
     const graph = sortGraph({ nodes: [...this.fileNodes.values()], edges, unverified });
     this.setSymbolKey(graph);
     cache.set(moduleNamespace, "workspace", this.workspaceKey, {
-      graph, publicFiles: [...this.publicFiles], nested, inputs: this.inputs.snapshot(), configWarning: this.configWarning,
+      graph, publicFiles: [...this.publicFiles], warnings: [...this.warnings], inputs: this.inputs.snapshot(),
     } satisfies CachedModules);
     if (!this.ctx.cache) cache.save();
     return graph;
@@ -190,10 +135,6 @@ export class Analysis {
 
   private setSymbolKey(graph: Graph): void {
     this.symbolKey = useKey(this.workspaceKey, graph, [...this.publicFiles]);
-  }
-
-  private warnNested(): void {
-    this.ctx.warn(nestedWarning);
   }
 
   private packageEntries(dir: string, pkg: Manifest): void {
@@ -219,8 +160,10 @@ export class Analysis {
           }
         } else {
 
-          const target = this.files.has(file) ? file :
-            this.resolve("./" + entry.replace(/^\.\//, ""), path.join(this.ctx.root, packageFile));
+          const manifest = path.join(this.ctx.root, packageFile);
+          const hit = this.files.has(file) ? undefined :
+            this.projects.packageTarget(dir, entry, this.projects.forFile(manifest));
+          const target = this.files.has(file) ? file : hit && relativeFile(this.ctx.root, hit.resolvedFileName);
           if (target && this.files.has(target)) this.publicFiles.add(target);
         }
       } else if (entry && typeof entry === "object") {
@@ -243,13 +186,13 @@ export function sortGraph(graph: Graph): Graph {
 
 export function extractFacts(file: string, text: string): Facts {
   const source = parse(file, text);
-  const imports = new Map<string, { specifier: string; line: number }>();
+  const imports = new Map<string, { specifier: string; line: number; requireMode?: boolean }>();
   const called = new Set<string>();
   const unverified: Unverified[] = [];
   const workers: Facts["workers"] = [];
-  const addImport = (specifier: string, position: number): void => {
+  const addImport = (specifier: string, position: number, requireMode?: boolean): void => {
     const line = lineOf(source, position);
-    imports.set(specifier + ":" + line, { specifier, line });
+    imports.set(specifier + ":" + line, { specifier, line, requireMode });
   };
   for (const entry of ts.preProcessFile(text, true, true).importedFiles) addImport(entry.fileName, entry.pos);
   walk(source, node => {
@@ -262,7 +205,7 @@ export function extractFacts(file: string, text: string): Facts {
         reason = "call via string key (obj[key]())";
       } else if (callee.kind === ts.SyntaxKind.ImportKeyword || ts.isIdentifier(callee) && callee.text === "require") {
         const arg = node.arguments[0];
-        if (arg && ts.isStringLiteralLike(arg)) addImport(arg.text, arg.getStart(source));
+        if (arg && ts.isStringLiteralLike(arg)) addImport(arg.text, arg.getStart(source), ts.isIdentifier(callee));
         else reason = callee.kind === ts.SyntaxKind.ImportKeyword ? "dynamic import(expr)" : "dynamic require(expr)";
       }
       if (reason) unverified.push({ file, line: lineOf(source, node.getStart(source)), reason, language });
