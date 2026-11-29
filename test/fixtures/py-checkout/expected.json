@@ -6,7 +6,8 @@
     "M6: Django-style path() view registration makes checkout_view an entry point (high)",
     "M6: @shared_task send_receipt is a task entry point (high)",
     "M6: monthly_report has a proven edge but no entry point within 2 hops -> med",
-    "M6: same-named calculate_total in shop/legacy/totals.py -> name-match edge, low",
+    "M6: unresolved call name in shop/legacy/report.py -> name-match edge, low",
+    "M6: a duplicate definition (shop/legacy/totals.py) is NOT affected and has no edge",
     "M7: unittest suite that runs with the stdlib only (no pytest installed)",
     "M7: celery `.delay()` resolved by string name -> unverified",
     "M1: deliberate syntax error in shop/broken.py",
@@ -23,6 +24,7 @@
     { "id": "shop/tasks.py#enqueue_receipt", "kind": "function", "exported": true, "line": 15 },
     { "id": "shop/reports.py#monthly_report", "kind": "function", "exported": true, "line": 6 },
     { "id": "shop/legacy/totals.py#calculate_total", "kind": "function", "exported": true, "line": 4 },
+    { "id": "shop/legacy/report.py#legacy_report", "kind": "function", "exported": true, "line": 4 },
     { "id": "shop/odd dir/labels.py#label", "kind": "function", "exported": true, "line": 4 },
     { "id": "tests/test_cart.py#CalculateTotalTest", "kind": "class", "exported": false, "line": 8 },
     { "id": "tests/test_cart.py#CalculateTotalTest.test_sum_of_prices", "kind": "test", "exported": false, "line": 11 },
@@ -39,8 +41,8 @@
       "kind": "calls", "confidence": "resolved", "file": "shop/tasks.py", "line": 11 },
     { "from": "shop/reports.py#monthly_report", "to": "shop/cart.py#calculate_total",
       "kind": "calls", "confidence": "resolved", "file": "shop/reports.py", "line": 7 },
-    { "from": "shop/legacy/totals.py#calculate_total", "to": "shop/cart.py#calculate_total",
-      "kind": "calls", "confidence": "name-match", "file": "shop/legacy/totals.py", "line": 4 },
+    { "from": "shop/legacy/report.py#legacy_report", "to": "shop/cart.py#calculate_total",
+      "kind": "calls", "confidence": "name-match", "file": "shop/legacy/report.py", "line": 5 },
     { "from": "tests/test_cart.py#CalculateTotalTest.test_sum_of_prices", "to": "shop/cart.py#calculate_total",
       "kind": "calls", "confidence": "resolved", "file": "tests/test_cart.py", "line": 13 },
     { "from": "tests/test_cart.py#CalculateTotalTest.test_foreign_currency", "to": "shop/cart.py#calculate_total",
@@ -68,7 +70,7 @@
         { "id": "shop/views.py#checkout_view", "distance": 1, "risk": "high", "confidence": "resolved" },
         { "id": "shop/tasks.py#send_receipt", "distance": 1, "risk": "high", "confidence": "resolved" },
         { "id": "shop/reports.py#monthly_report", "distance": 1, "risk": "med", "confidence": "resolved" },
-        { "id": "shop/legacy/totals.py#calculate_total", "distance": 1, "risk": "low", "confidence": "name-match" }
+        { "id": "shop/legacy/report.py#legacy_report", "distance": 1, "risk": "low", "confidence": "name-match" }
       ],
       "tests": [
         { "file": "tests/test_cart.py", "confidence": "resolved" },
