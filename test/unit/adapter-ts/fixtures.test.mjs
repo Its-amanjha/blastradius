@@ -27,14 +27,7 @@ for (const fixture of ["ts-basic", "ts-checkout"]) {
     const graph = await adapter.resolveUses(targets, files, ctx);
     const actualEdges = graph.edges.map(edgeKey).sort();
     const expectedEdges = expected.edges.map(edgeKey).sort();
-    if (fixture === "ts-checkout") {
-      const extra = "e2e/checkout.spec.ts e2e/checkout.spec.ts#toBe calls resolved";
-      assert.deepEqual(actualEdges, [...expectedEdges, extra].sort());
-      await t.test("exact edge key omits the local toBe matcher call",
-        { todo: "The fixture declares and calls its own toBe method." });
-    } else {
-      assert.deepEqual(actualEdges, expectedEdges);
-    }
+    assert.deepEqual(actualEdges, expectedEdges);
     const entries = graph.nodes.filter(node => node.entry).map(({ id, entry }) => ({ id, ...entry }));
     assert.deepEqual(canon(entries), canon(expected.entries));
     const verified = new Map([...modules.unverified, ...graph.unverified].map(reason =>

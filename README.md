@@ -115,7 +115,7 @@ Data formats: [`docs/CONTRACTS.md`](docs/CONTRACTS.md).
 | M2 TypeScript adapter | ✅ done: compiler-API graph, entries, change detection. Cold start on 1,795 files is 5.6 s, above target; speed-up pending |
 | M3 Python adapter | 🔨 AST helper + fixtures done; adapter next |
 | M4 Go adapter | ✅ done: package and symbol graph, offline (cold module cache works), degraded mode without Go |
-| M5 `br changed` | 🔨 works end to end (TypeScript verified); test selection, Python wiring and speed pending |
+| M5 `br changed` | 🔨 works end to end (TypeScript verified). Warm runs reuse cached analysis: date-fns warm 5.2 s (was 47 s). 2 s target and Python wiring pending |
 | M6 Risk ranking | ✅ ranking, why phrases and package roll-up done, verified on all six answer keys (end to end with M5) |
 | M7 Test selection and runners | 🔨 runner detection, exact commands, gated validation and merging done (`br test` runs them); real-run verification pending |
 | M8 Report + JSON | ✅ text, JSON (schema-valid) and HTML output wired into the CLI |
