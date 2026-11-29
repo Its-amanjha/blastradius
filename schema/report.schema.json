@@ -27,38 +27,55 @@
       "minLength": 1,
       "description": "Package version that produced the report."
     },
-    "source": { "$ref": "#/$defs/source" },
+    "source": {
+      "$ref": "#/$defs/source"
+    },
     "changedFiles": {
       "type": "array",
-      "items": { "$ref": "#/$defs/relativePath" },
+      "items": {
+        "$ref": "#/$defs/relativePath"
+      },
       "description": "posix paths of every changed file (staged, unstaged and untracked). Sorted by the renderer."
     },
     "changed": {
       "type": "array",
-      "items": { "$ref": "#/$defs/changedSymbol" },
+      "items": {
+        "$ref": "#/$defs/changedSymbol"
+      },
       "description": "Innermost declaration per changed hunk. Sorted by the renderer: file, line, symbol, id."
     },
     "affected": {
       "type": "array",
-      "items": { "$ref": "#/$defs/affectedEntry" },
+      "items": {
+        "$ref": "#/$defs/affectedEntry"
+      },
       "description": "What depends on the change, ranked by risk. Sorted by the renderer: risk tier (high, med, low), distance, file, line, symbol, id."
     },
     "tests": {
       "type": "array",
-      "items": { "$ref": "#/$defs/testEntry" },
+      "items": {
+        "$ref": "#/$defs/testEntry"
+      },
       "description": "Tests to run. Sorted by the renderer: file, command, reason."
     },
     "unverified": {
       "type": "array",
-      "items": { "$ref": "#/$defs/unverifiedEntry" },
+      "items": {
+        "$ref": "#/$defs/unverifiedEntry"
+      },
       "description": "The 'Can't prove' bucket. Sorted by the renderer: file, line, reason, language."
     },
     "warnings": {
       "type": "array",
-      "items": { "type": "string", "minLength": 1 },
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
       "description": "Degradation notices (missing toolchain, parse errors, …). Sorted by the renderer."
     },
-    "stats": { "$ref": "#/$defs/stats" }
+    "stats": {
+      "$ref": "#/$defs/stats"
+    }
   },
   "$defs": {
     "relativePath": {
@@ -74,12 +91,21 @@
     },
     "confidence": {
       "type": "string",
-      "enum": ["resolved", "inferred", "name-match", "unknown"],
+      "enum": [
+        "resolved",
+        "inferred",
+        "name-match",
+        "unknown"
+      ],
       "description": "PRD §5.3: resolved = compiler proved it; inferred = unambiguous by construction; name-match = same identifier, no proof; unknown = dynamic only (also listed in unverified)."
     },
     "risk": {
       "type": "string",
-      "enum": ["high", "med", "low"],
+      "enum": [
+        "high",
+        "med",
+        "low"
+      ],
       "description": "PRD §5.3 (2026-11-30, hop-distance cap): high = proven edges and an entry point within 2 proven hops; med = proven edges only; low = at least one name-match/unknown hop."
     },
     "nodeKind": {
@@ -96,17 +122,28 @@
         "hook",
         "route",
         "task",
-        "test"
+        "test",
+        "interface",
+        "type"
       ]
     },
     "changeType": {
       "type": "string",
-      "enum": ["signature", "body", "added", "deleted"],
+      "enum": [
+        "signature",
+        "body",
+        "added",
+        "deleted"
+      ],
       "description": "Orders items within a risk tier; never changes the tier."
     },
     "granularity": {
       "type": "string",
-      "enum": ["symbol", "file", "package"],
+      "enum": [
+        "symbol",
+        "file",
+        "package"
+      ],
       "description": "Go reports package granularity; the renderer may branch on this (C5)."
     },
     "line": {
@@ -117,7 +154,13 @@
     "source": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["root", "sha", "dirty", "ref", "languages"],
+      "required": [
+        "root",
+        "sha",
+        "dirty",
+        "ref",
+        "languages"
+      ],
       "properties": {
         "root": {
           "type": "string",
@@ -125,7 +168,10 @@
           "description": "The analysed root. The ONLY absolute path allowed anywhere in the report (native or posix form)."
         },
         "sha": {
-          "type": ["string", "null"],
+          "type": [
+            "string",
+            "null"
+          ],
           "description": "Commit the diff is against; null in a repository with no commits."
         },
         "dirty": {
@@ -139,7 +185,9 @@
         },
         "languages": {
           "type": "array",
-          "items": { "$ref": "#/$defs/language" },
+          "items": {
+            "$ref": "#/$defs/language"
+          },
           "description": "Languages found in the run. Sorted by the renderer."
         }
       }
@@ -147,28 +195,57 @@
     "changedSymbol": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "file", "line", "symbol", "kind", "language", "exported", "changeType", "hunks"],
+      "required": [
+        "id",
+        "file",
+        "line",
+        "symbol",
+        "kind",
+        "language",
+        "exported",
+        "changeType",
+        "hunks"
+      ],
       "properties": {
         "id": {
           "type": "string",
           "minLength": 1,
           "description": "Node id (C1): \"src/lib/cart.ts#calculateTotal\", \"shop/cart.py#Cart.total\", \"internal/cart/cart.go#Total\"."
         },
-        "file": { "$ref": "#/$defs/relativePath" },
-        "line": { "$ref": "#/$defs/line" },
-        "symbol": { "type": "string", "minLength": 1 },
-        "kind": { "$ref": "#/$defs/nodeKind" },
-        "language": { "$ref": "#/$defs/language" },
-        "exported": { "type": "boolean" },
-        "changeType": { "$ref": "#/$defs/changeType" },
+        "file": {
+          "$ref": "#/$defs/relativePath"
+        },
+        "line": {
+          "$ref": "#/$defs/line"
+        },
+        "symbol": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "$ref": "#/$defs/nodeKind"
+        },
+        "language": {
+          "$ref": "#/$defs/language"
+        },
+        "exported": {
+          "type": "boolean"
+        },
+        "changeType": {
+          "$ref": "#/$defs/changeType"
+        },
         "hunks": {
           "type": "array",
           "items": {
             "type": "array",
             "items": false,
             "prefixItems": [
-              { "$ref": "#/$defs/line" },
-              { "$ref": "#/$defs/line" }
+              {
+                "$ref": "#/$defs/line"
+              },
+              {
+                "$ref": "#/$defs/line"
+              }
             ],
             "minItems": 2,
             "maxItems": 2
@@ -206,35 +283,64 @@
           "minLength": 1,
           "description": "Id of the node one hop closer to the change (a changed symbol id at distance 1)."
         },
-        "symbol": { "type": "string", "minLength": 1 },
-        "file": { "$ref": "#/$defs/relativePath" },
-        "line": { "$ref": "#/$defs/line" },
-        "kind": { "$ref": "#/$defs/nodeKind" },
-        "language": { "$ref": "#/$defs/language" },
-        "granularity": { "$ref": "#/$defs/granularity" },
+        "symbol": {
+          "type": "string",
+          "minLength": 1
+        },
+        "file": {
+          "$ref": "#/$defs/relativePath"
+        },
+        "line": {
+          "$ref": "#/$defs/line"
+        },
+        "kind": {
+          "$ref": "#/$defs/nodeKind"
+        },
+        "language": {
+          "$ref": "#/$defs/language"
+        },
+        "granularity": {
+          "$ref": "#/$defs/granularity"
+        },
         "distance": {
           "type": "integer",
           "minimum": 0,
           "description": "Hops from the change; 0 would be the changed node itself."
         },
-        "risk": { "$ref": "#/$defs/risk" },
+        "risk": {
+          "$ref": "#/$defs/risk"
+        },
         "confidence": {
           "$ref": "#/$defs/confidence",
           "description": "Weakest confidence on the path from the change to this node."
         },
-        "why": { "type": "string", "minLength": 1, "description": "Phrase shown next to the item, e.g. \"calls calculateTotal\"." },
+        "why": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Phrase shown next to the item, e.g. \"calls calculateTotal\"."
+        },
         "via": {
           "type": "array",
-          "items": { "type": "string", "minLength": 1 },
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
           "description": "Entry-point labels that make this node risky, e.g. [\"POST /api/checkout\"]. Empty when the risk comes from the path alone. Sorted by the renderer."
         },
         "viaAt": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["file", "line"],
+          "required": [
+            "file",
+            "line"
+          ],
           "properties": {
-            "file": { "$ref": "#/$defs/relativePath" },
-            "line": { "$ref": "#/$defs/line" }
+            "file": {
+              "$ref": "#/$defs/relativePath"
+            },
+            "line": {
+              "$ref": "#/$defs/line"
+            }
           },
           "description": "Location of the first via entry, for \"reached by … route.ts:9\"."
         }
@@ -243,19 +349,43 @@
     "testEntry": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["file", "reason", "confidence", "language", "command", "validated", "sources"],
+      "required": [
+        "file",
+        "reason",
+        "confidence",
+        "language",
+        "command",
+        "validated",
+        "sources"
+      ],
       "properties": {
         "file": {
           "$ref": "#/$defs/relativePath",
           "description": "Test file, or the package selector a Go runner takes (\"./internal/cart\")."
         },
-        "reason": { "type": "string", "minLength": 1 },
-        "confidence": { "$ref": "#/$defs/confidence" },
-        "language": { "$ref": "#/$defs/language" },
-        "command": { "type": "string", "minLength": 1, "description": "Copy-paste command. Emitted only; never executed by the renderer." },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "confidence": {
+          "$ref": "#/$defs/confidence"
+        },
+        "language": {
+          "$ref": "#/$defs/language"
+        },
+        "command": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Copy-paste command. Emitted only; never executed by the renderer."
+        },
         "validated": {
           "type": "string",
-          "enum": ["list", "collected", "paths", "none"],
+          "enum": [
+            "list",
+            "collected",
+            "paths",
+            "none"
+          ],
           "description": "How the command was checked (PRD §4.3): list = runner --list; collected = collection step; paths = file existence only (shown as unvalidated); none = not checked or the check failed."
         },
         "validatedReason": {
@@ -270,20 +400,40 @@
         },
         "sources": {
           "type": "array",
-          "items": { "type": "string", "enum": ["graph", "runner", "convention", "setup"] },
+          "items": {
+            "type": "string",
+            "enum": [
+              "graph",
+              "runner",
+              "convention",
+              "setup"
+            ]
+          },
           "description": "Where the selection came from; a union, keyed per normalised path (PRD §7.1). Sorted by the renderer."
         }
       },
       "allOf": [
         {
           "if": {
-            "required": ["validated"],
-            "properties": { "validated": { "not": { "const": "none" } } }
+            "required": [
+              "validated"
+            ],
+            "properties": {
+              "validated": {
+                "not": {
+                  "const": "none"
+                }
+              }
+            }
           },
           "then": {
             "not": {
-              "properties": { "validatedReason": {} },
-              "required": ["validatedReason"]
+              "properties": {
+                "validatedReason": {}
+              },
+              "required": [
+                "validatedReason"
+              ]
             }
           },
           "description": "Decided 2026-11-30: validatedReason is allowed only with validated \"none\"; any other validated value must not carry one."
@@ -293,26 +443,57 @@
     "unverifiedEntry": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["file", "reason", "language"],
+      "required": [
+        "file",
+        "reason",
+        "language"
+      ],
       "properties": {
-        "file": { "$ref": "#/$defs/relativePath" },
+        "file": {
+          "$ref": "#/$defs/relativePath"
+        },
         "line": {
           "$ref": "#/$defs/line",
           "description": "Omitted when the whole file could not be proven."
         },
-        "reason": { "type": "string", "minLength": 1 },
-        "language": { "$ref": "#/$defs/language" }
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "language": {
+          "$ref": "#/$defs/language"
+        }
       }
     },
     "stats": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["files", "symbols", "links", "ms", "testsTotal", "testsTotalSource"],
+      "required": [
+        "files",
+        "symbols",
+        "links",
+        "ms",
+        "testsTotal",
+        "testsTotalSource"
+      ],
       "properties": {
-        "files": { "type": "integer", "minimum": 0 },
-        "symbols": { "type": "integer", "minimum": 0 },
-        "links": { "type": "integer", "minimum": 0 },
-        "ms": { "type": "integer", "minimum": 0, "description": "Wall-clock duration of the analysis." },
+        "files": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "symbols": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "links": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Wall-clock duration of the analysis."
+        },
         "testsTotal": {
           "type": "integer",
           "minimum": 0,
@@ -320,7 +501,11 @@
         },
         "testsTotalSource": {
           "type": "string",
-          "enum": ["list", "collected", "glob"],
+          "enum": [
+            "list",
+            "collected",
+            "glob"
+          ],
           "description": "Where Y came from: runner list output, runner collection output, or our file-pattern count."
         }
       }
