@@ -63,10 +63,6 @@ for (const name of ["py-basic", "py-checkout"]) {
   test(`${name}: edges match expected.json`, { skip }, async () => {
     const { graph, expected } = await analyseFixture(name);
     const wanted = expected.edges
-      // PENDING KEY FIX: the answer key lists a name-match edge between the two definitions of
-      // `calculate_total` in py-checkout. C6.3 only links unresolved bare *calls*, and a
-      // duplicate definition is not a use, so the adapter does not emit it (see the todo below).
-      .filter((e) => e.confidence !== "name-match")
       .map((e) => pick(e, ["from", "to", "kind", "confidence", "line"]))
       .sort((a, b) =>
         a.from < b.from ? -1 : a.from > b.from ? 1 : a.to < b.to ? -1 : a.to > b.to ? 1 : a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : a.line - b.line,
@@ -121,8 +117,8 @@ test("py-checkout: entries carry the registration site (C6.2)", { skip }, async 
   );
 });
 
-test("py-checkout: the name-match edge to the legacy copy is not produced by C6.3", { skip, todo: "key fix pending" }, async () => {
+test("py-checkout: an unresolved bare call is a name-match guess; a duplicate definition is not", { skip }, async () => {
   const { graph } = await analyseFixture("py-checkout");
-  const edge = edgeRows(graph).find((e) => e.to === "shop/cart.py#calculate_total" && e.confidence === "name-match");
-  assert.ok(edge, "no name-match edge into shop/cart.py#calculate_total");
+  const guesses = edgeRows(graph).filter((e) => e.to === "shop/cart.py#calculate_total" && e.confidence === "name-match");
+  assert.deepEqual(guesses.map((e) => e.from), ["shop/legacy/report.py#legacy_report"]);
 });

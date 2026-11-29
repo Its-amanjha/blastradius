@@ -1,5 +1,5 @@
 /**
- * Symbol-level resolution for Python (PRD §7.3): same-module calls, from/import calls,
+ * Symbol-level resolution for Python: same-module calls, from/import calls,
  * `self`/`super()` within the hierarchy, class inheritance, name-match and pytest fixtures.
  *
  * Confidence rules:
@@ -51,6 +51,36 @@ export interface ResolveOptions {
   targets: Targets;
   /** Load conftest.py files for fixture matching (needs the project file list). */
   fixtures: boolean;
+}
+
+/**
+ * Name-match guesses from files outside the candidate set. A guess comes, by definition, from a
+ * file that does not import the target's module, so the import-based candidate set never
+ * contains it. Only unresolved bare calls whose name matches a target produce an edge.
+ */
+export function guessFromOtherFiles(project: Project, others: FileRef[], targets: Targets): void {
+  for (const ref of others) {
+    const facts = project.factsOf(ref.path);
+    if (!facts || facts.error !== null) continue;
+    for (const call of facts.calls) {
+      const callee = call.callee;
+      if (callee === null || call.scope === "<module>" || callee.includes(".")) continue;
+      const ids = targets.byName.get(callee);
+      if (!ids || resolveCallee(project, ref.path, call.scope, callee)) continue;
+      for (const id of ids) {
+        const targetFile = id.slice(0, id.lastIndexOf("#"));
+        if (targetFile === ref.path || project.importsFile(ref.path, targetFile)) continue;
+        project.addEdge({
+          from: nodeIdOf(project, ref.path, call.scope),
+          to: id,
+          kind: "calls",
+          confidence: "name-match",
+          file: ref.path,
+          line: call.line,
+        });
+      }
+    }
+  }
 }
 
 /** Declarations, inheritance, calls, references, fixtures and unverified sites. */
@@ -254,7 +284,7 @@ function findInHierarchy(
   return null;
 }
 
-/** `.delay()` / `.apply_async()` / `send_task("name")`: a task called by name (PRD §7.3). */
+/** `.delay()` / `.apply_async()` / `send_task("name")`: a task called by name. */
 function taskDispatchReason(project: Project, file: string, callee: string): string | null {
   const segments = callee.split(".");
   const tail = segments[segments.length - 1]!;
@@ -271,7 +301,7 @@ function taskDispatchReason(project: Project, file: string, callee: string): str
 }
 
 // ---------------------------------------------------------------------------
-// pytest fixtures (CONTRACTS C6 / PRD §7.3)
+// pytest fixtures (CONTRACTS C6)
 // ---------------------------------------------------------------------------
 
 function fixtureLevels(project: Project, file: string): string[] {

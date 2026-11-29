@@ -1,5 +1,5 @@
 /**
- * Acceptance 3: degraded mode (PRD §5.2, brief §7). With BLASTRADIUS_PYTHON pointing at a
+ * Acceptance 3: degraded mode. With BLASTRADIUS_PYTHON pointing at a
  * non-existent file and PATH emptied, the adapter still returns graphs, warns once, and never
  * throws. Imports are `inferred`, calls are `name-match` only.
  */

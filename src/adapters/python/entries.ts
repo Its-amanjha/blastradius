@@ -1,5 +1,5 @@
 /**
- * Entry points for Python (brief §5): Flask/FastAPI routes, Django URL wiring, Celery tasks,
+ * Entry points for Python: Flask/FastAPI routes, Django URL wiring, Celery tasks,
  * CLI commands and `__all__` public API.
  *
  * The fixture answer keys (CONTRACTS C2/C6) list the registration site in `EntryInfo.file` /
@@ -117,7 +117,7 @@ export function collectEntries(project: Project, candidates: FileRef[], meta: Pr
     collectPublicApi(project, ref.path, meta, isTest);
 
     // `if __name__ == "__main__":` -- every function it calls is a CLI entry point, filed
-    // under the module that wraps it (brief §5; the py-basic key expects `run`).
+    // under the module that wraps it (the py-basic key expects `run`).
     if (facts.mainBlock && facts.mainBlockLine !== null) {
       const module = project.index.get(ref.path);
       const fallback = ref.path.replace(/\.py$/, "").split("/").join(".");
@@ -150,7 +150,7 @@ function isFrameworkTarget(project: Project, file: string, decorator: string): b
   if (head === "") return false;
   const facts = project.factsOf(file);
   const assigned = facts?.assigns.find((a) => a.name === head.split(".")[0]);
-  if (!assigned) return true; // name-only matching (brief §5)
+  if (!assigned) return true; // name-only matching
   const factory = assigned.value.slice(assigned.value.lastIndexOf(".") + 1);
   return FRAMEWORK_FACTORIES.has(factory);
 }

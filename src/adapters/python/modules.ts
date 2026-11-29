@@ -1,5 +1,5 @@
 /**
- * Module identity for Python files (PRD §7.3): src/ layout, packages with `__init__.py`,
+ * Module identity for Python files: src/ layout, packages with `__init__.py`,
  * namespace packages and conftest boundaries.
  *
  * A file's dotted module name is derived from the chain of directories that have an
@@ -116,7 +116,7 @@ function compare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-/** conftest.py and test-file conventions (PRD §7.3, brief §8). */
+/** conftest.py and test-file conventions. */
 export function isConftest(file: string): boolean {
   return file.endsWith("/conftest.py") || file === "conftest.py";
 }

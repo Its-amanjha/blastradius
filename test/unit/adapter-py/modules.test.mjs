@@ -1,5 +1,5 @@
 /**
- * Module graph (brief §2/§3): module identity for src layouts, packages, namespace packages
+ * Module graph: module identity for src layouts, packages, namespace packages
  * and conftest boundaries; `imports` edges for imports that resolve to project files.
  */
 

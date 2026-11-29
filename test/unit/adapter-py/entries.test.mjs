@@ -1,5 +1,5 @@
 /**
- * Entry points (brief §5) beyond the two fixture projects: traced and name-only routes, Django
+ * Entry points beyond the two fixture projects: traced and name-only routes, Django
  * `.as_view()`, Celery/Dramatiq tasks, Click/Typer, management commands, `[project.scripts]`,
  * `if __name__ == "__main__"` and the library-only `__all__` rule.
  */

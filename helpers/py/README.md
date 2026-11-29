@@ -74,7 +74,7 @@ Exit codes: `0` on success (including files that fail to parse or cannot be read
 | `exec-eval` | `exec(...)`, `eval(...)` (and the `builtins.` forms). |
 | `dynamic-call` | **Not in C3's list.** A call whose target is neither dotted nor a subscript, e.g. `(a or b)()` or `make()()`. C3 requires every call with `callee: null` to appear in `dynamic`, and none of the listed reasons fits, so this one was added. Reported as a deviation. |
 
-## Additive extensions (used by the Python adapter, WP-13)
+## Additive extensions (used by the Python adapter)
 
 These fields are **additions** to C3, not replacements; every C3 field keeps its meaning.
 

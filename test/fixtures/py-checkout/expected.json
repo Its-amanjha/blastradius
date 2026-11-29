@@ -43,6 +43,8 @@
       "kind": "calls", "confidence": "resolved", "file": "shop/reports.py", "line": 7 },
     { "from": "shop/legacy/report.py#legacy_report", "to": "shop/cart.py#calculate_total",
       "kind": "calls", "confidence": "name-match", "file": "shop/legacy/report.py", "line": 5 },
+    { "from": "shop/legacy/report.py#legacy_report", "to": "shop/legacy/totals.py#calculate_total",
+      "kind": "calls", "confidence": "name-match", "file": "shop/legacy/report.py", "line": 5 },
     { "from": "tests/test_cart.py#CalculateTotalTest.test_sum_of_prices", "to": "shop/cart.py#calculate_total",
       "kind": "calls", "confidence": "resolved", "file": "tests/test_cart.py", "line": 13 },
     { "from": "tests/test_cart.py#CalculateTotalTest.test_foreign_currency", "to": "shop/cart.py#calculate_total",

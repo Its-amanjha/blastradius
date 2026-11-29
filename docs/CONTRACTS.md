@@ -106,6 +106,9 @@ so results stay cacheable per file hash:
 - Output sorted: files by path; lists by line, then column.
 - `signature`: canonical text of the def line (name, params with defaults/annotations,
   return annotation). The body is excluded. Used to tell signature changes from body changes.
+- Additive fields (all optional): stdin `"sources": {"<path>": "<text>"}` parses that text instead of
+  the file on disk; `calls[].args`/`keywords`, `calls[].inMainBlock`, `decoratorKeywords`,
+  `decoratorLines`, `dunderAllLine`, `mainBlockLine`.
 
 ---
 

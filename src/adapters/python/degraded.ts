@@ -1,5 +1,5 @@
 /**
- * Degraded mode (PRD §5.2, brief §7): no usable Python interpreter.
+ * Degraded mode: no usable Python interpreter.
  *
  * A line scanner reads top-level `import` / `from ... import ...` statements and def/class
  * lines. Import edges are `inferred`, calls are `name-match` only, and nothing throws.

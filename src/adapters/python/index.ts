@@ -7,11 +7,11 @@ import { collectEntries, readProjectMeta } from "./entries.js";
 import { loadFacts, type PyImport } from "./facts.js";
 import { isTestFile, ModuleIndex, type ModuleInfo } from "./modules.js";
 import { Project } from "./project.js";
-import { makeTargets, resolveSymbols } from "./resolve.js";
+import { guessFromOtherFiles, makeTargets, resolveSymbols } from "./resolve.js";
 import { resolvePython } from "./toolchain.js";
 
 /**
- * Python adapter (PRD §7.3). All syntax comes from the stdlib helper `helpers/py/br_ast.py`,
+ * Python adapter. All syntax comes from the stdlib helper `helpers/py/br_ast.py`,
  * one process per batch, cached per file hash. The analysed project is never imported or run.
  */
 
@@ -165,7 +165,24 @@ export const pythonAdapter: Adapter = {
     const project = new Project(index, refs, toolchain, ctx);
     project.prepare(candidates);
 
+    // No targets means "everything" (e.g. `br map`). The edge filter stays off (empty ids), but
+    // name-match guessing still needs names to look for: use every declared symbol.
+    if (targets.length === 0) {
+      const declared = candidates.flatMap((f) => [...project.declsOf(f.path).keys()].map((q) => `${f.path}#${q}`));
+      targetSet.byName = makeTargets(declared).byName;
+    }
+
     resolveSymbols(project, candidates, { targets: targetSet, fixtures: true });
+
+    // Guesses come from files that do not import the target, i.e. outside the candidates.
+    if (targets.length > 0) {
+      const inCandidates = new Set(candidates.map((f) => f.path));
+      const others = [...refs.values()].filter((f) => !inCandidates.has(f.path));
+      if (others.length > 0) {
+        project.prepare(others);
+        guessFromOtherFiles(project, others, targetSet);
+      }
+    }
     collectEntries(project, candidates, readProjectMeta(ctx.root));
     return project.graph();
   },
