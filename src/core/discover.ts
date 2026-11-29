@@ -2,7 +2,9 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { Adapter, FileRef } from "./adapter.js";
-import { listFiles, repoRoot } from "./git.js";
+import type { Cache } from "./cache.js";
+import type { FileStamps } from "./file-stamps.js";
+import { listFiles, repoRoot, type GitRunner } from "./git.js";
 import { compareStrings, toPosix } from "./paths.js";
 
 /** Directories skipped by the filesystem walk (used only when git is unavailable). */
@@ -21,9 +23,14 @@ export interface Discovery {
 }
 
 /** All project files, posix, relative to root. Prefers git (respects .gitignore). */
-export function listProjectFiles(root: string): { paths: string[]; usedGit: boolean } {
-  if (repoRoot(root) !== null) {
-    const files = listFiles(root);
+interface ProjectFiles {
+  paths: string[];
+  usedGit: boolean;
+}
+
+export function listProjectFiles(root: string, knownGit?: boolean, untracked?: string[], git?: GitRunner): ProjectFiles {
+  if (knownGit ?? repoRoot(root, git) !== null) {
+    const files = listFiles(root, untracked, git);
     if (files !== null) return { paths: files, usedGit: true };
   }
   return { paths: walk(root), usedGit: false };
@@ -61,9 +68,14 @@ export function hashFile(abs: string): string | null {
 }
 
 /** Route every file to the first adapter (registry order) that claims it. */
-export function discover(root: string, adapters: readonly Adapter[]): Discovery {
+export function discover(root: string, adapters: readonly Adapter[], options: {
+  cache?: Cache; stamps?: FileStamps; inventory?: ProjectFiles;
+} = {}): Discovery {
   const absRoot = path.resolve(root);
-  const { paths, usedGit } = listProjectFiles(absRoot);
+  const { paths, usedGit } = options.inventory ?? listProjectFiles(absRoot);
+  const { cache, stamps } = options;
+  const namespace = "file-hashes@1";
+  const live: string[] = [];
   const byAdapter = new Map<string, FileRef[]>(adapters.map((a) => [a.id, []]));
   let unclaimed = 0;
   let total = 0;
@@ -72,14 +84,21 @@ export function discover(root: string, adapters: readonly Adapter[]): Discovery 
     const abs = path.join(absRoot, rel);
     const owner = adapters.find((a) => a.claims(rel));
     if (!owner) {
+      live.push(rel);
       unclaimed++;
       total++;
       continue;
     }
-    const hash = hashFile(abs);
+    const stamp = stamps?.stamp(abs);
+    if (stamp === null) continue;
+    const entry = stamp ? cache?.get(namespace, rel, stamp) : undefined;
+    const hash = typeof entry === "string" ? entry : hashFile(abs);
+    if (hash && stamp && entry !== hash) cache?.set(namespace, rel, stamp, hash);
+    if (hash) live.push(rel);
     if (hash === null) continue; // listed by git but deleted from disk
     total++;
     byAdapter.get(owner.id)!.push({ path: rel, abs, hash });
   }
+  cache?.prune(namespace, live);
   return { root: absRoot, usedGit, totalFiles: total, byAdapter, unclaimed };
 }

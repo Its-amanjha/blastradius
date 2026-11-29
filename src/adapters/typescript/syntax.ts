@@ -2,11 +2,9 @@ import ts from "typescript";
 import path from "node:path";
 import type { GraphNode } from "../../core/model.js";
 
-export const language = "typescript";
-export const claims = (file: string): boolean =>
-  /\.[cm]?[jt]s$|\.[jt]sx$/i.test(file) && !/\.d\.[cm]?ts$/i.test(file);
-export const isTestFile = (file: string): boolean =>
-  /(?:^|\/)(?:__tests__|e2e)\/|\.(?:test|spec)\.[cm]?[jt]sx?$/i.test(file);
+import { isTestFile, language } from "./files.js";
+export { claims, isTestFile, language } from "./files.js";
+
 export const parse = (file: string, text: string): ts.SourceFile =>
   ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
 export const lineOf = (source: ts.SourceFile, position: number): number =>

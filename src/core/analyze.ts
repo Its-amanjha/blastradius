@@ -1,11 +1,12 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { adapters as registeredAdapters } from "../registry.js";
 import type { Adapter, AdapterContext, FileDiff, FileRef, TestSelector } from "./adapter.js";
 import { Cache } from "./cache.js";
-import { discover } from "./discover.js";
-import { diffAgainst, headSha, isDirty, repoRoot, showFile } from "./git.js";
+import { discover, listProjectFiles } from "./discover.js";
+import { FileStamps } from "./file-stamps.js";
+import { createGitRunner, diffAgainst, headSha, isDirty, repoRoot, showFile, workingTree } from "./git.js";
 import { GraphStore } from "./graph.js";
 import type { ChangedSymbol, Graph, GraphEdge, GraphNode, Report, TestCandidate, TestEntry } from "./model.js";
 import { compareStrings, toPosix } from "./paths.js";
@@ -61,13 +62,19 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters = registeredAd
   Promise<{ report: Report; graph: Graph }> {
   const start = performance.now();
   const requested = path.resolve(opts.root);
-  const repo = repoRoot(requested);
+  const git = createGitRunner();
+  const repo = repoRoot(requested, git);
   if (!repo && opts.mode.kind === "changed") throw new Error("No Git repository found in the current directory.");
   const root = repo ?? requested;
   const warnings = new Set<string>();
   const warn = (text: string): void => { warnings.add(clean(text, root)); };
   const issues = new Map<string, Set<string>>();
-  const ctx: AdapterContext = { root, cacheDir: path.join(root, ".blastradius"),
+  const state = repo ? workingTree(root, git) : undefined;
+  const dirty = !!repo && (state?.dirty ?? isDirty(root, git));
+  const cacheDir = path.join(root, ".blastradius");
+  const cache = Cache.load(cacheDir);
+  const fileStamps = new FileStamps();
+  const ctx: AdapterContext = { root, cacheDir, cache, fileStamps,
     runnerGateOpen: opts.runnerGateOpen, warn };
   const issue = (adapter: Adapter, text: string): void => {
     const messages = issues.get(adapter.id) ?? new Set<string>();
@@ -93,9 +100,16 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters = registeredAd
   for (const language of opts.languages ?? []) {
     if (!chosen.some(adapter => adapter.id === language)) warn(`${language}: adapter is unavailable`);
   }
+  const projectFiles = listProjectFiles(root, !!repo, state?.untracked, git);
+  const owners = new Map(projectFiles.paths.map(file =>
+    [file, chosen.find(adapter => canClaim(adapter, file))]));
+  await fileStamps.prefetch(projectFiles.paths.filter(file => owners.get(file)).map(file => path.join(root, file)));
   const discovery = discover(root, chosen.map(adapter => ({
-    ...adapter, claims: file => canClaim(adapter, file),
-  })));
+    ...adapter, claims: file => owners.get(file) === adapter,
+  })), { cache, stamps: fileStamps, inventory: projectFiles });
+  if (chosen.some(adapter => discovery.byAdapter.get(adapter.id)?.length)) {
+    try { mkdirSync(cacheDir, { recursive: true }); } catch { /* caching is best effort */ }
+  }
   const active: ActiveAdapter[] = [];
   const graph: Graph = { nodes: [], edges: [], unverified: [] };
   const nodes = new Map<string, GraphNode>();
@@ -115,20 +129,25 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters = registeredAd
       if (validFile(site.file)) store.addUnverified(site);
     }
   };
-  const dirty = !!repo && isDirty(root);
   if (opts.mode.kind === "changed" && opts.mode.ref.startsWith("-")) {
     throw new Error("The comparison ref must be a Git revision.");
   }
-  const diffs = opts.mode.kind === "changed" ? diffAgainst(root, opts.mode.ref)
+  const diffs = opts.mode.kind === "changed" ? diffAgainst(root, opts.mode.ref, state, git)
     .filter(diff => !diff.file.startsWith(".blastradius/")) : [];
   if (opts.mode.kind === "changed") {
     for (const diff of diffs) {
       if (diff.status === "modified" || diff.status === "deleted" || diff.status === "renamed") {
-        diff.oldText = showFile(root, opts.mode.ref, diff.oldFile ?? diff.file) ?? undefined;
+        const file = diff.oldFile ?? diff.file;
+        const revision = opts.mode.ref === "HEAD" ? state?.sha : undefined;
+        const saved = revision ? cache.get("git-old-text@1", file, revision) : undefined;
+        const text = typeof saved === "string" ? saved : showFile(root, revision ?? opts.mode.ref, file, git);
+        if (revision && text !== null && text !== saved) cache.set("git-old-text@1", file, revision, text);
+        diff.oldText = text ?? undefined;
       }
     }
   }
 
+  cache.prune("git-old-text@1", diffs.map(diff => diff.oldFile ?? diff.file));
   const changed: ChangedSymbol[] = [];
   for (const adapter of chosen) {
     const files = discovery.byAdapter.get(adapter.id) ?? [];
@@ -159,7 +178,6 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters = registeredAd
     }
   }
 
-  const cache = Cache.load(ctx.cacheDir);
   if (opts.mode.kind === "uses") {
     const needle = opts.mode.target;
     const at = /^(.+):(\d+)$/.exec(needle);
@@ -193,7 +211,6 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters = registeredAd
   const changedFiles = [...new Set(opts.mode.kind === "changed" ? diffs.map(diff => diff.file) :
     changed.map(node => node.file))].filter(validFile).sort(compareStrings);
   const inventory = full ? await declarations(active, ctx, cache, safely) : [];
-  cache.save();
   const seeds = full ? inventory : changed;
   for (const symbol of seeds) {
     if (nodes.has(symbol.id) || !validFile(symbol.file)) continue;
@@ -248,6 +265,7 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters = registeredAd
     frontier = traversal.reached.filter(item => !queried.has(item.id)).map(item => item.id);
   }
 
+  cache.save();
   for (const [language, messages] of issues) warn(`${language}: ${[...messages].join("; ")}`);
   graph.nodes = [...nodes.values()].sort((a, b) => compareStrings(a.id, b.id));
   graph.edges = graph.nodes.flatMap(node => store.incoming(node.id)).filter(edge => nodes.has(edge.from));
@@ -271,7 +289,7 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters = registeredAd
   if (!runners && (ranked.graphTests.length || opts.runnerGateOpen)) warn("Test selection and execution are unavailable.");
 
   const report: Report = {
-    tool: "blastradius", version, source: { root, sha: repo ? headSha(root) : null,
+    tool: "blastradius", version, source: { root, sha: state ? state.sha : repo ? headSha(root, git) : null,
       dirty, ref: opts.mode.kind === "changed" ? opts.mode.ref : "HEAD", languages },
     changedFiles, changed: changed.filter(node => validFile(node.file)),
     affected: ranked.affected.filter(node => nodes.has(node.id) && validFile(node.file)),

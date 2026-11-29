@@ -1,3 +1,5 @@
+import type { Cache } from "./cache.js";
+import type { FileStamps } from "./file-stamps.js";
 import type { ChangedSymbol, Graph, Language, NodeId } from "./model.js";
 
 /** A file the core discovered (git ls-files -co --exclude-standard) and an adapter claimed. */
@@ -16,6 +18,9 @@ export interface AdapterContext {
   cacheDir: string;
   /** true only in `br test` or with --runner-assist (runner gate rule) */
   runnerGateOpen: boolean;
+  /** Shared by the analysis stages for this run. */
+  cache?: Cache;
+  fileStamps?: FileStamps;
   warn(message: string): void;
 }
 

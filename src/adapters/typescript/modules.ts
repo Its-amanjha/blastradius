@@ -1,12 +1,14 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 import type { AdapterContext, FileRef } from "../../core/adapter.js";
 import type { EntryInfo, Graph, GraphEdge, GraphNode, Unverified } from "../../core/model.js";
 import { Cache } from "../../core/cache.js";
+import { FileStamps } from "../../core/file-stamps.js";
+import { CompilerInputs } from "./compiler-inputs.js";
+import { factsNamespace as namespace, inventoryKey, isGraph, moduleNamespace, nestedWarning, useKey,
+  type CachedModules } from "./cached-state.js";
 import { claims, fileNode, language, lineOf, parse, relativeFile, unwrap, walk } from "./syntax.js";
-
-const namespace = "typescript@2";
 
 interface Facts {
   imports: Array<{ specifier: string; line: number }>;
@@ -31,13 +33,12 @@ export interface Manifest {
 export class Analysis {
   readonly options: ts.CompilerOptions;
   readonly resolution: ts.ModuleResolutionCache;
-  readonly host = {
-    ...ts.sys,
-    directoryExists: memoize(ts.sys.directoryExists),
-    fileExists: memoize(ts.sys.fileExists),
-    readFile: memoize(ts.sys.readFile),
-    realpath: ts.sys.realpath ? memoize(ts.sys.realpath) : undefined,
-  };
+  readonly cache: Cache;
+  readonly inputs: CompilerInputs;
+  readonly host: CompilerInputs["host"];
+  workspaceKey = "";
+  symbolKey = "";
+  private configWarning?: string;
   readonly facts = new Map<string, Facts>();
   readonly files = new Map<string, FileRef>();
   readonly dependencies = new Map<string, string[]>();
@@ -47,14 +48,21 @@ export class Analysis {
   private readonly nearest = new Map<string, { dir: string; manifest: Manifest } | undefined>();
 
   constructor(readonly ctx: AdapterContext) {
-    const config = ["tsconfig.json", "jsconfig.json"].map(name => path.join(ctx.root, name)).find(ts.sys.fileExists);
+    this.cache = ctx.cache ?? Cache.load(ctx.cacheDir);
+    this.inputs = new CompilerInputs(ctx.fileStamps ?? new FileStamps());
+    this.host = this.inputs.host;
+    try { mkdirSync(ctx.cacheDir, { recursive: true }); } catch { /* caching is best effort */ }
+    const config = ["tsconfig.json", "jsconfig.json"].map(name => path.join(ctx.root, name)).find(this.host.fileExists);
     const options: ts.CompilerOptions = {
       module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, jsx: ts.JsxEmit.Preserve,
     };
     if (config) {
-      const read = ts.readConfigFile(config, ts.sys.readFile);
-      if (read.error) ctx.warn(ts.flattenDiagnosticMessageText(read.error.messageText, "\n"));
-      else Object.assign(options, ts.parseJsonConfigFileContent(read.config, { ...ts.sys, readDirectory: () => [] },
+      const read = ts.readConfigFile(config, this.host.readFile);
+      if (read.error) {
+        this.configWarning = ts.flattenDiagnosticMessageText(read.error.messageText, "\n");
+        ctx.warn(this.configWarning);
+      }
+      else Object.assign(options, ts.parseJsonConfigFileContent(read.config, { ...this.host, readDirectory: () => [] },
         ctx.root, undefined, config).options);
       if (options.moduleResolution === ts.ModuleResolutionKind.NodeNext) options.module = ts.ModuleKind.NodeNext;
       if (options.moduleResolution === ts.ModuleResolutionKind.Node16) options.module = ts.ModuleKind.Node16;
@@ -99,28 +107,53 @@ export class Analysis {
   }
 
   moduleGraph(files: FileRef[]): Graph {
-    const cache = Cache.load(this.ctx.cacheDir);
+    const { cache } = this;
     const candidates = [...files].filter(file => claims(file.path)).sort((a, b) => a.path.localeCompare(b.path));
     const edges: GraphEdge[] = [];
     const unverified: Unverified[] = [];
-    const checkedDirs = new Set<string>();
-    let nested = false;
+    this.workspaceKey = inventoryKey(this.ctx.root, candidates);
+    const saved = cache.get(moduleNamespace, "workspace", this.workspaceKey) as CachedModules | undefined;
     for (const file of candidates) {
       this.files.set(file.path, file);
       const cached = cache.get(namespace, file.path, file.hash) as Facts | undefined;
-      const facts = cached ?? extractFacts(file.path, readFileSync(file.abs, "utf8"));
-      if (!cached) cache.set(namespace, file.path, file.hash, facts);
-      this.facts.set(file.path, facts);
+      if (cached) this.facts.set(file.path, cached);
+      else {
+        const text = this.host.readFile(file.abs);
+        if (text === undefined) throw new Error(`Cannot read ${file.path}`);
+        const facts = extractFacts(file.path, text);
+        cache.set(namespace, file.path, file.hash, facts);
+        this.facts.set(file.path, facts);
+      }
+    }
+    cache.prune(namespace, this.files.keys());
+
+    if (saved && isGraph(saved.graph) && Array.isArray(saved.publicFiles) && this.inputs.matches(saved.inputs)) {
+      for (const node of saved.graph.nodes) this.fileNodes.set(node.id, node);
+      for (const file of saved.publicFiles) this.publicFiles.add(file);
+      for (const edge of saved.graph.edges) {
+        const deps = this.dependencies.get(edge.from) ?? [];
+        deps.push(edge.to);
+        this.dependencies.set(edge.from, deps);
+      }
+      this.setSymbolKey(saved.graph);
+      if (saved.nested) this.warnNested();
+      if (!this.ctx.cache) cache.save();
+      return saved.graph;
+    }
+
+    const checkedDirs = new Set<string>();
+    let nested = false;
+    for (const file of candidates) {
       const node = fileNode(file.path);
       this.fileNodes.set(file.path, node);
-      if (facts.shebang) node.entry = { kind: "cli", label: node.name, file: file.path, line: 1 };
+      if (this.facts.get(file.path)?.shebang) node.entry = { kind: "cli", label: node.name, file: file.path, line: 1 };
       for (let dir = path.posix.dirname(file.path); dir !== "." && !checkedDirs.has(dir); dir = path.posix.dirname(dir)) {
         checkedDirs.add(dir);
         nested ||= this.host.fileExists(path.join(this.ctx.root, dir, "tsconfig.json")) ||
           this.host.fileExists(path.join(this.ctx.root, dir, "jsconfig.json"));
       }
     }
-    if (nested) this.ctx.warn("Nested TypeScript configs are ignored; analysis uses the root config.");
+    if (nested) this.warnNested();
 
     const packages = new Map<string, Manifest>();
     for (const file of candidates) {
@@ -146,9 +179,21 @@ export class Analysis {
       }
     }
     for (const [dir, manifest] of packages) this.packageEntries(dir, manifest);
-    cache.prune(namespace, this.files.keys());
-    cache.save();
-    return sortGraph({ nodes: [...this.fileNodes.values()], edges, unverified });
+    const graph = sortGraph({ nodes: [...this.fileNodes.values()], edges, unverified });
+    this.setSymbolKey(graph);
+    cache.set(moduleNamespace, "workspace", this.workspaceKey, {
+      graph, publicFiles: [...this.publicFiles], nested, inputs: this.inputs.snapshot(), configWarning: this.configWarning,
+    } satisfies CachedModules);
+    if (!this.ctx.cache) cache.save();
+    return graph;
+  }
+
+  private setSymbolKey(graph: Graph): void {
+    this.symbolKey = useKey(this.workspaceKey, graph, [...this.publicFiles]);
+  }
+
+  private warnNested(): void {
+    this.ctx.warn(nestedWarning);
   }
 
   private packageEntries(dir: string, pkg: Manifest): void {
@@ -254,13 +299,4 @@ export function extractFacts(file: string, text: string): Facts {
 
 export function entry(kind: EntryInfo["kind"], label: string, file: string, line: number): EntryInfo {
   return { kind, label, file, line };
-}
-
-
-function memoize<T>(read: (file: string) => T): (file: string) => T {
-  const cache = new Map<string, T>();
-  return file => {
-    if (!cache.has(file)) cache.set(file, read(file));
-    return cache.get(file)!;
-  };
 }

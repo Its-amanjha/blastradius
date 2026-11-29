@@ -2,6 +2,7 @@ import path from "node:path";
 import ts from "typescript";
 import type { FileRef } from "../../core/adapter.js";
 import type { EdgeKind, EntryInfo, Graph, GraphEdge, GraphNode } from "../../core/model.js";
+import { isGraph, requestKey, symbolNamespace, type CachedSymbols, type Inputs } from "./cached-state.js";
 import { Analysis, entry, extractFacts, sortGraph } from "./modules.js";
 import { Declarations, claims, fileNode, language, lineOf, relativeFile, unwrap, walk } from "./syntax.js";
 
@@ -17,6 +18,11 @@ interface FileUses {
 
 export class Symbols {
   private program?: ts.Program;
+  private cachedResults?: Record<string, Graph>;
+  private cachedInputs: Inputs = [];
+  private publicPoints?: Map<string, EntryInfo>;
+  private readonly guessFiles = new Map<string, string[]>();
+  private reverseImports?: Map<string, string[]>;
   private readonly compilerHost: ts.CompilerHost;
   private readonly roots = new Set<string>();
   private readonly importerCache = new Map<string, Set<string>>();
@@ -31,11 +37,50 @@ export class Symbols {
       directoryExists: analysis.host.directoryExists,
       readFile: analysis.host.readFile,
       realpath: analysis.host.realpath,
+      getDirectories: analysis.host.getDirectories,
+      getCurrentDirectory: () => analysis.ctx.root,
     });
   }
 
   resolve(targets: string[], candidates: FileRef[]): Graph {
+    const { cache, symbolKey, inputs, ctx } = this.analysis;
+    const key = requestKey(targets, candidates);
+    if (!this.cachedResults) {
+      const saved = cache.get(symbolNamespace, "workspace", symbolKey) as CachedSymbols | undefined;
+      if (saved?.results && inputs.matches(saved.inputs)) {
+        this.cachedResults = saved.results;
+        this.cachedInputs = saved.inputs;
+      } else {
+        this.cachedResults = {};
+      }
+    }
+    const hit = this.cachedResults[key];
+    if (isGraph(hit)) return hit;
+
+    const graph = this.build(targets, candidates);
+    // Keep recent frontier results bounded when one workspace is queried many ways.
+    const keys = Object.keys(this.cachedResults);
+    if (keys.length >= 8) delete this.cachedResults[keys[0]!];
+    this.cachedResults[key] = graph;
+    this.cachedInputs = inputs.snapshot(this.cachedInputs);
+    cache.set(symbolNamespace, "workspace", symbolKey, {
+      inputs: this.cachedInputs, results: this.cachedResults,
+    } satisfies CachedSymbols);
+    if (!ctx.cache) cache.save();
+    return graph;
+  }
+
+  private build(targets: string[], candidates: FileRef[]): Graph {
     const { analysis } = this;
+    if (!this.guessFiles.size) {
+      for (const [file, facts] of analysis.facts) {
+        for (const name of facts.guessCalls) {
+          const matching = this.guessFiles.get(name) ?? [];
+          matching.push(file);
+          this.guessFiles.set(name, matching);
+        }
+      }
+    }
     const targetSet = new Set(targets);
     const targetFiles = new Set(targets.map(id => id.split("#", 1)[0] ?? id));
     const provided = new Map(candidates.map(file => [file.path, file]));
@@ -44,11 +89,8 @@ export class Symbols {
       const hash = id.indexOf("#");
       if (hash < 0) continue;
       const name = id.slice(hash + 1).split(".").at(-1)!;
-      const matchingFiles = new Set<string>();
-      for (const [file, facts] of analysis.facts) {
-        if (facts.guessCalls.includes(name)) matchingFiles.add(file);
-      }
-      if (!matchingFiles.size) continue;
+      const matchingFiles = this.guessFiles.get(name);
+      if (!matchingFiles) continue;
       const source = id.slice(0, hash);
       // A call in an importing file has import context and cannot be a name-only guess.
       const reached = this.importers(source);
@@ -76,11 +118,12 @@ export class Symbols {
       this.declarations.clear();
       this.uses.clear();
       this.valueNodes.clear();
+      this.publicPoints = undefined;
     }
     const program = this.program;
     const checker = program.getTypeChecker();
     const nodes = new Map<string, GraphNode>();
-    const entries = new Map<string, EntryInfo>();
+    const entries = new Map(this.publicPoints ??= this.publicEntries(program, checker));
     const edges = new Map<string, GraphEdge>();
     const add = (edge: GraphEdge, indexed: FileUses): void => {
       const key = JSON.stringify([edge.from, edge.to, edge.kind, edge.confidence]);
@@ -91,7 +134,6 @@ export class Symbols {
       }
     };
 
-    this.publicEntries(program, checker, entries);
     for (const file of [...files.keys()].sort()) {
       const source = program.getSourceFile(path.join(root, file));
       if (!source) continue;
@@ -99,10 +141,7 @@ export class Symbols {
       if (provided.has(file)) {
         for (const [id, point] of indexed.entries) entries.set(id, point);
         for (const edge of indexed.edges) if (targetSet.has(edge.to)) add(edge, indexed);
-        for (const id of targetSet) {
-          const node = indexed.nodes.get(id);
-          if (node) nodes.set(id, node);
-        }
+
       }
       for (const id of guessed.get(file) ?? []) {
         const name = id.slice(id.indexOf("#") + 1).split(".").at(-1);
@@ -118,10 +157,9 @@ export class Symbols {
     for (const file of targetFiles) {
       const source = program.getSourceFile(path.join(root, file));
       if (!source) continue;
-      const decls = this.decls(source, file);
-      for (const { node } of decls.all()) {
-        if (!targetSet.has(node.id) || nodes.has(node.id)) continue;
-        nodes.set(node.id, node);
+      const indexed = this.index(source, file, checker);
+      for (const [id, node] of indexed.nodes) {
+        if (targetSet.has(id) && !nodes.has(id)) nodes.set(id, node);
       }
     }
     for (const [id, point] of entries) {
@@ -137,6 +175,15 @@ export class Symbols {
     const cached = this.importerCache.get(file);
     if (cached) return cached;
     const reached = new Set([file]);
+    const reverse = this.reverseImports ??= this.buildReverseImports();
+    for (const id of reached) {
+      for (const importer of reverse.get(id) ?? []) reached.add(importer);
+    }
+    this.importerCache.set(file, reached);
+    return reached;
+  }
+
+  private buildReverseImports(): Map<string, string[]> {
     const reverse = new Map<string, string[]>();
     for (const [source, deps] of this.analysis.dependencies) {
       for (const dep of deps) {
@@ -145,11 +192,7 @@ export class Symbols {
         reverse.set(dep, users);
       }
     }
-    for (const id of reached) {
-      for (const importer of reverse.get(id) ?? []) reached.add(importer);
-    }
-    this.importerCache.set(file, reached);
-    return reached;
+    return reverse;
   }
 
   private decls(source: ts.SourceFile, file: string): Declarations {
@@ -298,7 +341,8 @@ export class Symbols {
     }
   }
 
-  private publicEntries(program: ts.Program, checker: ts.TypeChecker, entries: Map<string, EntryInfo>): void {
+  private publicEntries(program: ts.Program, checker: ts.TypeChecker): Map<string, EntryInfo> {
+    const entries = new Map<string, EntryInfo>();
     for (const file of this.analysis.publicFiles) {
       const source = program.getSourceFile(path.join(this.analysis.ctx.root, file));
       const moduleSymbol = source && checker.getSymbolAtLocation(source);
@@ -308,6 +352,7 @@ export class Symbols {
         if (node) entries.set(node.id, entry("public-api", symbol.name, file, 1));
       }
     }
+    return entries;
   }
 }
 
