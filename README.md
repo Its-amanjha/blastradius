@@ -116,7 +116,7 @@ Data formats: [`docs/CONTRACTS.md`](docs/CONTRACTS.md).
 | M3 Python adapter | 🔨 AST helper + fixtures done; adapter next |
 | M4 Go adapter | 🔨 `go/types` helper + fixtures done; adapter next |
 | M5 `br changed` | ⏳ planned |
-| M6 Risk ranking | ⏳ planned |
+| M6 Risk ranking | 🔨 ranking and why phrases done; package roll-up next |
 | M7 Test selection and runners | ⏳ planned |
 | M8 Report + JSON | 🔨 terminal, JSON and HTML renderers + schema done; CLI wiring next |
 | M9 Measured accuracy on real repositories | 🔨 target repositories selected and verified; harness next |
