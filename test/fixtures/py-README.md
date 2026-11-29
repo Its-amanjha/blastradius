@@ -1,6 +1,6 @@
 # Python fixtures (`py-*`) — what proves what
 
-Answer key for the Python adapter (WP-04). Nothing here is generated: each file and each
+Answer key for the Python adapter. Nothing here is generated: each file and each
 `expected.json` was written by hand, then the line numbers were re-checked against the files.
 
 Two fixtures:

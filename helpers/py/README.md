@@ -4,8 +4,8 @@ One stdlib-only Python script that reads a list of files and prints per-file syn
 JSON. The Node adapter does all cross-file resolution (imports → modules → symbols); this helper
 only reports what one file literally contains.
 
-Contract: [`docs/agents/CONTRACTS.md`](../../docs/agents/CONTRACTS.md) **C3**.
-Owner: WP-06. Tests: [`tests/`](tests/).
+Contract: [`docs/CONTRACTS.md`](../../docs/CONTRACTS.md) **C3**.
+Tests: [`tests/`](tests/).
 
 ## Invocation
 

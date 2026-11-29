@@ -1,6 +1,6 @@
 /**
  * Shared data model. Language-neutral: `language` is an opaque adapter id string and the
- * core never branches on it. See docs/agents/CONTRACTS.md for conventions.
+ * core never branches on it. See docs/CONTRACTS.md for conventions.
  *
  * Paths: always posix, relative to the analysed root ("src/lib/cart.ts"). Lines: 1-based.
  */

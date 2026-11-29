@@ -1,4 +1,4 @@
-# Go fixtures — acceptance map (WP-05)
+# Go fixtures — acceptance map
 
 Two hand-written fixtures with hand-written answer keys. They are the **expected output** of the
 Go adapter, not input to it. Nothing here is generated: every id and line number was read off the
@@ -9,7 +9,7 @@ files below.
 | `go-basic/` | `example.com/basic` (`go 1.21`) | M4 (package graph, both dynamic blind spots, syntax-error survival) and the no-entry-points risk case |
 | `go-checkout/` | `example.com/checkout` (`go 1.22`) | M5/M6/M7 (the `cart.Total ← checkoutHandler ← mux.HandleFunc` chain, high risk, `go test` selection) |
 
-Every expected value is in the fixture's `expected.json` (format: `docs/agents/CONTRACTS.md` C2).
+Every expected value is in the fixture's `expected.json` (format: `docs/CONTRACTS.md` C2).
 
 ---
 
@@ -71,7 +71,7 @@ is the build-tag blind spot (PRD §7.4) plus the space-path case in one file, an
 ### 3.2 Node kinds
 
 `NodeKind` in `src/core/model.ts` has no `type` or `interface` member. Go `type` declarations
-(including the `Pricer` interface) are recorded as `kind: "struct"`. If the orchestrator prefers a
+(including the `Pricer` interface) are recorded as `kind: "struct"`. If the maintainers prefers a
 new `interface`/`type` kind, this is a mechanical change in both `expected.json` files.
 
 ### 3.3 Ids
@@ -85,7 +85,7 @@ interface` is **not** a node (it has no body); the concrete `FixedPrice.Price` i
 
 - `calls`: `resolved` — `go/types` identified the target `*types.Func`.
 - `imports` (package → package): `inferred` — the import is explicit and unambiguous, which is
-  the PRD §5.3 definition of `inferred`. If the orchestrator wants toolchain facts labelled
+  the PRD §5.3 definition of `inferred`. If the maintainers wants toolchain facts labelled
   `resolved` instead, change these edges only.
 - `tests` (test file → source file): `resolved` where the package under test is obvious from the
   package clause and a proven call.
@@ -123,9 +123,9 @@ exactly 2 hops away. In `go-basic` there is no entry point at all (no `package m
 no root package), so `internal/api/api.go#Checkout` is `med` — that is the contrast the two
 scenarios are there to pin down.
 
-### 3.7 Deliberate difference from the brief's snippet
+### 3.7 Deliberate difference from the spec's snippet
 
-The brief writes the interface case as `var p Pricer; p.Price()`. Go rejects a declared-and-never
+The spec writes the interface case as `var p Pricer; p.Price()`. Go rejects a declared-and-never
 used variable, so `internal/api/api.go:18-19` uses a parameter of interface type and a second
 interface variable (`var priced cart.Pricer = p`); the static situation is identical: the call
 dispatches on an interface value and cannot be proven. There is exactly **one** interface call
@@ -149,5 +149,5 @@ go test ./...                # ok, ok, [no test files]
 node -e 'JSON.parse(require("fs").readFileSync("expected.json","utf8"))'
 ```
 
-I could not write a test that asserts these expectations — no analyser exists yet (WP-05 is the
+I could not write a test that asserts these expectations — no analyser exists yet (this is the
 answer key). The later harness should read `expected.json` and compare.

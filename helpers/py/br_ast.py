@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """br_ast -- stdlib-only Python syntactic-facts helper for blastradius.
 
-Contract: docs/agents/CONTRACTS.md C3 (per-file syntactic facts, JSON in, JSON out).
+Contract: docs/CONTRACTS.md C3 (per-file syntactic facts, JSON in, JSON out).
 Called as `<python> -I -S helpers/py/br_ast.py`.
 
 HARD RULE: the analysed project is never imported, executed or evaluated. Source files are
