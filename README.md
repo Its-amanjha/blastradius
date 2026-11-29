@@ -66,8 +66,8 @@ node dist/cli.js doctor        # shows which toolchains were found
 npm link                       # optional: installs the `blastradius` and `br` commands
 ```
 
-`br doctor` works today. `br --help` lists every planned command; the others exit with
-"not implemented" (code 3) until their milestone lands.
+`br changed`, `br uses`, `br map`, `br report` and `br doctor` work today; test selection
+(`br test`, "Tests to run") arrives with the test-runner milestone (M7).
 
 ## Commands
 
@@ -115,10 +115,10 @@ Data formats: [`docs/CONTRACTS.md`](docs/CONTRACTS.md).
 | M2 TypeScript adapter | ✅ done: compiler-API graph, entries, change detection. Cold start on 1,795 files is 5.6 s, above target; speed-up pending |
 | M3 Python adapter | 🔨 AST helper + fixtures done; adapter next |
 | M4 Go adapter | ✅ done: package and symbol graph, offline (cold module cache works), degraded mode without Go |
-| M5 `br changed` | ⏳ planned |
+| M5 `br changed` | 🔨 works end to end (TypeScript verified); test selection, Python wiring and speed pending |
 | M6 Risk ranking | ✅ ranking, why phrases and package roll-up done, verified on all six answer keys (end to end with M5) |
 | M7 Test selection and runners | ⏳ planned |
-| M8 Report + JSON | 🔨 terminal, JSON and HTML renderers + schema done; CLI wiring next |
+| M8 Report + JSON | ✅ text, JSON (schema-valid) and HTML output wired into the CLI |
 | M9 Measured accuracy on real repositories | 🔨 target repositories selected and verified; harness next |
 
 No accuracy claims are made until M9 publishes measured precision and recall per language.
