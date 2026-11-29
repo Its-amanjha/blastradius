@@ -1,4 +1,4 @@
-"""A report job: proven edge, but no entry point within 2 hops, so `med` (PRD §5.3)."""
+"""A report job: proven edge, but no entry point within 2 hops, so `med`."""
 
 from .cart import calculate_total
 

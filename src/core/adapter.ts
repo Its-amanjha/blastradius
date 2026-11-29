@@ -14,7 +14,7 @@ export interface AdapterContext {
   root: string;
   /** .blastradius/ under root */
   cacheDir: string;
-  /** true only in `br test` or with --runner-assist (PRD §4.3 runner gate rule) */
+  /** true only in `br test` or with --runner-assist (runner gate rule) */
   runnerGateOpen: boolean;
   warn(message: string): void;
 }
@@ -51,7 +51,7 @@ export interface TestSelector {
 }
 
 /**
- * PRD §5.1 (two-tier, decided 2026-11-30). Discovery is done once by the core; adapters
+ * Two-tier analysis (decided 2026-11-30). Discovery is done once by the core; adapters
  * claim files with `claims()` instead of each implementing discover().
  */
 export interface Adapter {

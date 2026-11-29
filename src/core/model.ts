@@ -95,7 +95,7 @@ export interface ChangedSymbol {
 }
 
 // ---------------------------------------------------------------------------
-// Report = the JSON output contract (PRD §4.3). Renderers consume only this.
+// Report = the JSON output contract. Renderers consume only this.
 // ---------------------------------------------------------------------------
 
 export type Validated = "list" | "collected" | "paths" | "none";

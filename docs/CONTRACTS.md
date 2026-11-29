@@ -52,8 +52,8 @@ Rules:
   the exact graph. Do not list stdlib or third-party nodes.
 - `unverified` lists every expected `Can't prove` item. `reasonContains` is a case-insensitive
   substring.
-- `scenarios` drive M5–M7 later. Risk follows PRD §5.3 (≤ 2 proven hops to an entry point gives
-  high).
+- `scenarios` drive M5–M7 later. Risk: an entry point within ≤ 2 proven hops gives
+  high.
 - Every fixture set includes one file with a **syntax error** (M1: the run must survive it) and
   one directory whose name contains a **space**.
 - Expected values are written by hand from reading the fixture, never by running a tool.
@@ -115,7 +115,7 @@ Stdlib only (`go/parser`, `go/ast`, `go/types`, `go/token`, `encoding/json`). Ow
 (module `blastradius/brgo`, `go 1.21`). Built once by the Node side into a user cache dir.
 JSON on stdin, JSON on stdout.
 
-stdin (the Node side gets this from `go list -e -json=...`; see PRD §7.4):
+stdin (the Node side gets this from `go list -e -json=...`):
 ```json
 { "root": "C:/abs/svc", "modulePath": "example.com/svc",
   "packages": [ { "importPath": "example.com/svc/internal/cart", "dir": "C:/abs/svc/internal/cart",
@@ -172,7 +172,7 @@ analysis, and contain no language-specific code (the language is an opaque strin
 | `src/render/json.ts` | `renderJson(report: Report): string` (deterministic key order + sorting, trailing newline) |
 | `src/render/html.ts` | `renderHtml(report: Report): string` (one self-contained document) |
 
-Text-output rules (PRD §4.1):
+Text-output rules:
 - Confidence labels in the tests list: `resolved` → `proven`, `inferred` → `inferred`,
   `name-match` / `unknown` → `unproven`. If `validated === "paths"`, append `unvalidated`.
 - Language tag: one language in `source.languages` gives `[that]`; more than one gives `[mixed]`.
@@ -181,7 +181,7 @@ Text-output rules (PRD §4.1):
 - `--top N` caps the affected list (and prints "… and K more"). JSON is never capped.
 - Color only when `shouldUseColor` says so. `NO_COLOR` (any value) or non-TTY means no ANSI.
 
-Sample inputs: `test/samples/report-{ts,py,go}.json`. They mirror the three PRD §4.1 examples.
+Sample inputs: `test/samples/report-{ts,py,go}.json`. They are the reference inputs for the renderer tests.
 
 ---
 

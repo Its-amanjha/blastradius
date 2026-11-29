@@ -64,7 +64,7 @@ test("headline, affected symbols, test commands and unverified items are present
   }
 });
 
-test("the TS sample matches the PRD headline exactly", () => {
+test("the TS sample matches the expected headline exactly", () => {
   const html = renderHtml(readReport("ts"));
   assert.ok(
     html.includes(

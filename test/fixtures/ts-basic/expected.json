@@ -10,7 +10,7 @@
     "M2: obj[key]() is unverified and produces no edge (src/registry.ts)",
     "M2: allowJs - a .js file imports and calls a TS function (src/legacy/legacy.js)",
     "M5: a body-only change maps to the innermost declaration (src/lib/cart.ts:6)",
-    "PRD 5.3: no entry point exists in this fixture, so every proven dependent is med"
+    "Risk rule: no entry point exists in this fixture, so every proven dependent is med"
   ],
   "nodes": [
     {

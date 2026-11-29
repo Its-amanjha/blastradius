@@ -1,5 +1,5 @@
 /**
- * Deterministic JSON renderer (PRD §4.3, contract C5).
+ * Deterministic JSON renderer (contract C5).
  *
  * `renderJson(report)` is a pure function: no I/O, no analysis, no language-specific code
  * (`language` is an opaque string), and it never mutates its input. It returns the report

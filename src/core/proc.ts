@@ -3,7 +3,7 @@ import { lstatSync } from "node:fs";
 import path from "node:path";
 
 /**
- * The only place that spawns processes. Rules (PRD §11):
+ * The only place that spawns processes. Rules:
  * argument arrays only, never a shell, never a .cmd/.bat shim on Windows.
  */
 

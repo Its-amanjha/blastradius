@@ -1,5 +1,5 @@
 /**
- * TTY colour decision (PRD §4.1, CONTRACTS §C5).
+ * TTY colour decision (contract C5).
  *
  * Pure: reads only the options it is given, never `process` or the filesystem.
  */

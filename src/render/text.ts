@@ -1,5 +1,5 @@
 /**
- * Terminal text renderer for the Report data model (PRD §4.1, CONTRACTS §C5).
+ * Terminal text renderer for the Report data model (contract C5).
  *
  * Pure: no I/O, no analysis, no language-specific branches. The only branching
  * on node shape is by `granularity`, which the contract explicitly allows.

@@ -13,7 +13,7 @@ export function buildInvoice(
 
 /**
  * 3 hops from the route (POST -> placeOrder -> buildInvoice -> renderInvoiceLines) and no entry
- * point within 2 proven hops, so it ranks `med` (PRD §5.3 hop-distance cap).
+ * point within 2 proven hops, so it ranks `med` (hop-distance cap).
  */
 export function renderInvoiceLines(lines: string[]): string {
   return lines.join("\n");

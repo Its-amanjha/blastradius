@@ -3,7 +3,7 @@ import path from "node:path";
 import { run, which } from "../../core/proc.js";
 
 /**
- * Python interpreter resolution (PRD §7.3):
+ * Python interpreter resolution:
  *   BLASTRADIUS_PYTHON, then on Windows `py -3` then `python`; elsewhere `python3` then `python`.
  * The Microsoft Store *stub* is never executed. A real Store install is allowed.
  */
@@ -66,7 +66,7 @@ export function resolvePython(env: NodeJS.ProcessEnv = process.env): PythonResol
       notes.push(`${c.label}: Microsoft Store stub at ${c.exe} (not executed)`);
       continue;
     }
-    // -I -S: isolated mode, no site (PRD §7.3). Probe only; no project code.
+    // -I -S: isolated mode, no site. Probe only; no project code.
     const r = run(c.exe, [...c.prefix, "-I", "-S", "-c", PROBE], { timeoutMs: 10_000 });
     if (!r.ok) {
       notes.push(`${c.label}: failed (${(r.error ?? r.stderr.trim()) || "non-zero exit"})`);

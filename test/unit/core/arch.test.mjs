@@ -4,7 +4,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-// PRD §5.1: traversal, ranking, rendering and the core contain zero language-specific code.
+// traversal, ranking, rendering and the core contain zero language-specific code.
 const src = fileURLToPath(new URL("../../../src", import.meta.url));
 const GUARDED = ["core", "render"];
 const LANGUAGE_LITERAL = /["'`](typescript|javascript|python|go|golang)["'`]/i;

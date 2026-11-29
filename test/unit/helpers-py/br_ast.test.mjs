@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 const helper = fileURLToPath(new URL("../../../helpers/py/br_ast.py", import.meta.url));
 
 /**
- * PRD §7.3: BLASTRADIUS_PYTHON first, on Windows `py -3` then `python`, elsewhere
+ * BLASTRADIUS_PYTHON first, on Windows `py -3` then `python`, elsewhere
  * `python3` then `python`. A candidate that exits non-zero (e.g. the Microsoft Store
  * stub) is skipped, never executed for real work.
  */

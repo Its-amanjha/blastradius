@@ -8,8 +8,8 @@
     "M6: Next.js app route entry, label 'POST /api/checkout' derived from the directory",
     "M6: express-style app.post('/api/legacy', handler) entry registered from plain JS",
     "M7: vitest test file importing the changed module; playwright spec reaching the route by URL string only",
-    "PRD 5.3: hop-distance cap - a function 3 proven hops from the route is med, not high",
-    "PRD 5.3: a same-name call in plain JS is low (name-match)",
+    "Risk rule: hop-distance cap - a function 3 proven hops from the route is med, not high",
+    "Risk rule: a same-name call in plain JS is low (name-match)",
     "package.json lists next and vitest; nothing is installed, the file is only read"
   ],
   "nodes": [

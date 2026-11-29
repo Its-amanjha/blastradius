@@ -3,7 +3,7 @@ import path from "node:path";
 import { run, which } from "../../core/proc.js";
 
 /**
- * Go toolchain resolution. Every go invocation uses GO_ENV (PRD §7.4): never fetch modules,
+ * Go toolchain resolution. Every go invocation uses GO_ENV: never fetch modules,
  * never rewrite go.mod, never download a toolchain.
  */
 

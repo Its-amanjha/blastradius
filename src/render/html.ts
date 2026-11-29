@@ -14,7 +14,7 @@ import {
 import { STYLES } from "./html/styles.js";
 
 /**
- * Renders a `Report` as one self-contained HTML document (PRD §4.2, M8).
+ * Renders a `Report` as one self-contained HTML document.
  *
  * Pure function: no I/O, no clock, no randomness, no network. Every string
  * originating in the report is escaped before interpolation; the only script

@@ -12,7 +12,7 @@ export function weaker(a: Confidence, b: Confidence): Confidence {
   return RANK[a] <= RANK[b] ? a : b;
 }
 
-/** Proven = resolved or inferred (PRD §5.3). */
+/** Proven = resolved or inferred. */
 export function isProven(c: Confidence): boolean {
   return RANK[c] >= RANK.inferred;
 }

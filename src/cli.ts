@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { runDoctor } from "./commands/doctor.js";
 
-/** Exit codes from PRD §6. Only TOOL_ERROR and OK are used in M0. */
+/** Exit codes (see README). Only TOOL_ERROR and OK are used in M0. */
 const EXIT_OK = 0;
 const EXIT_TOOL_ERROR = 3;
 
