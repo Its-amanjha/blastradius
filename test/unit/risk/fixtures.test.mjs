@@ -130,6 +130,9 @@ for (const name of names) {
           isTestNode: (node) => node.kind === "test" || node.isTest === true,
         });
 
+        // A test whose confidence is "unknown" is produced by test selection,
+        // not ranking, so it is not part of the graph-test comparison.
+        const graphExpectedTests = scenario.tests.filter((item) => item.confidence !== "unknown");
         const affectedByKey = new Map(affected.map((item) => [actualAffectedKey(item), item]));
         const testsByKey = new Map(graphTests.map((item) => [actualTestKey(item), item]));
 
@@ -153,7 +156,7 @@ for (const name of names) {
           }
         }
 
-        for (const expected of scenario.tests) {
+        for (const expected of graphExpectedTests) {
           const wanted = expectedTestKey(expected);
           if (!testsByKey.has(wanted)) {
             const sameFile = graphTests.filter((item) => item.file === expected.file).map(actualTestKey);
@@ -162,7 +165,7 @@ for (const name of names) {
             assert.ok(true, `${expected.file} ${expected.confidence}`);
           }
         }
-        const wantedTests = new Set(scenario.tests.map(expectedTestKey));
+        const wantedTests = new Set(graphExpectedTests.map(expectedTestKey));
         for (const item of graphTests) {
           const actual = actualTestKey(item);
           if (!wantedTests.has(actual)) {

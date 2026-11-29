@@ -184,3 +184,63 @@ test("missing parent node and edge without a node never throw", () => {
   assert.equal(affected[1].risk, "low");
   assert.equal(affected[1].symbol, "ghost");
 });
+
+function packageNode(dir) {
+  return node(`pkg:${dir}`, { name: dir, file: dir, kind: "package", granularity: "package" });
+}
+
+test("package entry takes the smallest symbol distance and highest symbol risk", () => {
+  const changed = {
+    id: "dir/a.ts#changed",
+    file: "dir/a.ts",
+    line: 1,
+    symbol: "changed",
+    kind: "function",
+    language: "x",
+    exported: true,
+    changeType: "body",
+    hunks: [],
+  };
+  const store = storeOf(
+    [
+      node("dir/a.ts#changed", { name: "changed" }),
+      node("dir/a.ts#near", { name: "near", entry: "near" }),
+      node("dir/a.ts#far", { name: "far" }),
+      packageNode("dir"),
+      packageNode("other"),
+    ],
+    [],
+  );
+  const reached = [
+    { id: "dir/a.ts#near", parent: "dir/a.ts#changed", distance: 1, confidence: "resolved", edge: edge("dir/a.ts#near", "dir/a.ts#changed") },
+    { id: "dir/a.ts#far", parent: "dir/a.ts#near", distance: 2, confidence: "resolved", edge: edge("dir/a.ts#far", "dir/a.ts#near") },
+    { id: "pkg:dir", parent: "pkg:other", distance: 4, confidence: "resolved", edge: edge("pkg:dir", "pkg:other", "imports") },
+  ];
+  const { affected } = rank(store, reached, [changed]);
+  const byId = new Map(affected.map((item) => [item.id, item]));
+  assert.equal(byId.get("pkg:dir").distance, 1, "nearest affected symbol, not the package hop");
+  assert.equal(byId.get("pkg:dir").risk, "high", "highest affected-symbol risk");
+  assert.equal(byId.get("pkg:dir").why, "package of the affected symbol near");
+  assert.deepEqual(byId.get("pkg:dir").via, ["near"]);
+  assert.equal(byId.has("pkg:other"), false);
+});
+
+test("the changed symbol's own package is omitted when no other symbol in it is affected", () => {
+  const store = storeOf([node("only/a.ts#changed", { name: "changed" }), packageNode("only")], []);
+  const changed = {
+    id: "only/a.ts#changed",
+    file: "only/a.ts",
+    line: 1,
+    symbol: "changed",
+    kind: "function",
+    language: "x",
+    exported: true,
+    changeType: "body",
+    hunks: [],
+  };
+  const reached = [
+    { id: "pkg:only", parent: "only/a.ts#changed", distance: 1, confidence: "resolved", edge: edge("pkg:only", "only/a.ts#changed") },
+  ];
+  const { affected } = rank(store, reached, [changed]);
+  assert.deepEqual(affected, []);
+});

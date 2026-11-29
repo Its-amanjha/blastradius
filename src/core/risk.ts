@@ -124,6 +124,16 @@ function fanIn(store: GraphStore, id: string): number {
   return files.size;
 }
 
+function isPackage(node: GraphNode): boolean {
+  return node.kind === "package" || node.granularity === "package";
+}
+
+/** Directory of a posix file path; the empty string for a root-level file. */
+function directoryOf(file: string): string {
+  const slash = file.lastIndexOf("/");
+  return slash < 0 ? "" : file.slice(0, slash);
+}
+
 interface Ranked {
   entry: AffectedEntry;
   dependents: number;
@@ -139,9 +149,14 @@ export function rankAffected(input: RankInput): {
   const byFileSymbol = new Map(changed.map((item) => [`${item.file}#${item.symbol}`, item.changeType]));
   const candidates: TestCandidate[] = [];
   const ranked: Ranked[] = [];
+  const packages = new Map<string, GraphNode>();
 
   for (const item of reached) {
     const node = store.node(item.id);
+    if (node !== undefined && isPackage(node)) {
+      packages.set(node.id, node);
+      continue;
+    }
     if (node !== undefined && input.isTestNode(node)) {
       const parent = store.node(item.parent);
       candidates.push({
@@ -189,6 +204,63 @@ export function rankAffected(input: RankInput): {
     });
   }
 
+  // A package is listed when a symbol inside it is affected. Its distance is
+  // the smallest affected-symbol distance; its risk is the highest one.
+  const packagesByDirectory = new Map<string, GraphNode>();
+  for (const node of packages.values()) packagesByDirectory.set(node.file, node);
+  const changedSymbol = changed[0];
+  const changedDirectory = directoryOf(changedSymbol?.file ?? "");
+  const grouped = new Map<string, { node: GraphNode; symbols: Ranked[] }>();
+  for (const symbol of ranked) {
+    const dir = directoryOf(symbol.entry.file);
+    let packageNode = packagesByDirectory.get(dir);
+    if (!packageNode) {
+      const candidate = store.node(`pkg:${dir}`);
+      if (candidate !== undefined && isPackage(candidate)) {
+        packageNode = candidate;
+        packagesByDirectory.set(dir, candidate);
+      }
+    }
+    if (packageNode === undefined) continue;
+    const isChangedSymbol =
+      symbol.entry.id === changedSymbol?.id ||
+      (symbol.entry.file === changedSymbol?.file && symbol.entry.symbol === changedSymbol?.symbol);
+    if (dir === changedDirectory && isChangedSymbol) continue;
+    let group = grouped.get(packageNode.id);
+    if (!group) grouped.set(packageNode.id, (group = { node: packageNode, symbols: [] }));
+    group.symbols.push(symbol);
+  }
+
+  for (const group of grouped.values()) {
+    const symbols = [...group.symbols].sort(compareNearest);
+    const nearest = symbols[0];
+    if (!nearest) continue;
+    let risk = nearest.entry.risk;
+    for (const symbol of symbols) {
+      if (RISK_RANK[symbol.entry.risk] < RISK_RANK[risk]) risk = symbol.entry.risk;
+    }
+    ranked.push({
+      entry: {
+        id: group.node.id,
+        parent: nearest.entry.parent,
+        symbol: nameOf(group.node, group.node.id),
+        file: group.node.file,
+        line: group.node.line,
+        kind: group.node.kind,
+        language: group.node.language,
+        granularity: group.node.granularity,
+        distance: Math.min(...symbols.map((symbol) => symbol.entry.distance)),
+        risk,
+        confidence: nearest.entry.confidence,
+        why: `package of the affected symbol ${nearest.entry.symbol}`,
+        via: [...nearest.entry.via],
+        ...(nearest.entry.viaAt ? { viaAt: { ...nearest.entry.viaAt } } : {}),
+      },
+      dependents: fanIn(store, group.node.id),
+      changeRank: nearest.changeRank,
+    });
+  }
+
   ranked.sort((a, b) => {
     const x = a.entry;
     const y = b.entry;
@@ -218,6 +290,16 @@ export function rankAffected(input: RankInput): {
       (a.file < b.file ? -1 : a.file > b.file ? 1 : 0) || (a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0),
     ),
   };
+}
+
+function compareNearest(a: Ranked, b: Ranked): number {
+  return (
+    a.entry.distance - b.entry.distance ||
+    RISK_RANK[a.entry.risk] - RISK_RANK[b.entry.risk] ||
+    (a.entry.file < b.entry.file ? -1 : a.entry.file > b.entry.file ? 1 : 0) ||
+    a.entry.line - b.entry.line ||
+    (a.entry.id < b.entry.id ? -1 : a.entry.id > b.entry.id ? 1 : 0)
+  );
 }
 
 function confidenceOrder(confidence: Confidence): number {
