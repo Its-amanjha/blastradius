@@ -431,17 +431,22 @@ export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: G
     const helper = helperHash(ctx);
     const module = listed?.module;
     if (!helper || !run.inventoryCacheable || !listed || !module || !fileHashes) return;
-    const packages = listed.packages.filter(pkg => (pkg.GoFiles ?? []).some(name =>
+    let packages = listed.packages.filter(pkg => (pkg.GoFiles ?? []).some(name =>
       texts.has(relPosix(ctx.root, path.join(pkg.Dir, name)))));
     const covered = new Set(packages.flatMap(pkg => (pkg.GoFiles ?? []).map(name =>
       relPosix(ctx.root, path.join(pkg.Dir, name)))));
     if ([...texts].some(([file, text]) => !covered.has(file) ||
       fileHashes.get(file) !== createHash("sha1").update(text).digest("hex"))) return;
-    const internal = new Set(listed.packages.map(pkg => pkg.ImportPath));
-    if (packages.some(pkg => [...(pkg.Imports ?? []), ...(pkg.TestImports ?? []), ...(pkg.XTestImports ?? [])]
-      .some(name => name !== pkg.ImportPath && internal.has(name)))) return;
-    // These packages have no in-module dependency whose presence could change
-    // the scan. Its declarations also supply the subsequent symbol query.
+    const scope = run.inventory && run.cache.get("go-scan-scope@1", "worktree", run.inventory);
+    if (Array.isArray(scope) && packages.every(pkg => scope.includes(pkg.ImportPath))) {
+      packages = listed.packages.filter(pkg => scope.includes(pkg.ImportPath));
+    } else {
+      const internal = new Set(listed.packages.map(pkg => pkg.ImportPath));
+      if (packages.some(pkg => [...(pkg.Imports ?? []), ...(pkg.TestImports ?? []), ...(pkg.XTestImports ?? [])]
+        .some(name => name !== pkg.ImportPath && internal.has(name)))) return;
+    }
+    // Declarations are available now. A later symbol query can reuse the
+    // reference facts if its package and dependency closure match this scan.
     try {
       const result = scanPackages(exe, {
         root: ctx.root, modulePath: module.path, packages: packages.map(pkg => brgoInput(pkg, module.path)),
@@ -469,7 +474,7 @@ export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: G
     const cacheKey = hash && run.inventoryCacheable && digest([run.sourceKey, hash]);
     const candidatePaths = [...new Set(candidates.map((candidate) => candidate.path))].sort(cmp);
     const requestKey = digest([...packages.map((pkg) => pkg.ImportPath), signatureTypes ? "types" : "body", candidatePaths]);
-    const saved = cacheKey ? run.cache.get("go-symbols@1", "workspace", cacheKey) as Record<string, Graph> | undefined : undefined;
+    const saved = cacheKey ? run.cache.get("go-symbols@2", "workspace", cacheKey) as Record<string, Graph> | undefined : undefined;
     const hit = saved?.[requestKey];
     if (hit && Array.isArray(hit.nodes) && Array.isArray(hit.edges) && Array.isArray(hit.unverified)) return hit;
     let exe: string;
@@ -496,9 +501,15 @@ export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: G
         ? scanned
         : { ...scanned, unverified: scanned.unverified.filter((site) => candidatePaths.includes(site.file)) };
       if (cacheKey) {
+        if (run.inventory) {
+          const scope = run.cache.get("go-scan-scope@1", "worktree", run.inventory);
+          if (!Array.isArray(scope) || scope.length < packages.length) {
+            run.cache.set("go-scan-scope@1", "worktree", run.inventory, packages.map(pkg => pkg.ImportPath));
+          }
+        }
         const results = { ...saved, [requestKey]: graph };
         for (const key of Object.keys(results).slice(0, -8)) delete results[key];
-        run.cache.set("go-symbols@1", "workspace", cacheKey, results);
+        run.cache.set("go-symbols@2", "workspace", cacheKey, results);
         if (!ctx.cache) run.cache.save();
       }
       return graph;

@@ -1,4 +1,5 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 
 /**
@@ -17,10 +18,15 @@ interface Entry {
 interface CacheFile {
   format: number;
   namespaces: Record<string, Record<string, Entry>>;
+  generation?: string;
 }
 
+type Update = [namespace: string, file: string, entry: Entry | null];
+const journalLimit = 256 * 1024;
+
 export class Cache {
-  private dirty = false;
+  private readonly updates = new Map<string, Update>();
+  private journalBytes = 0;
 
   private constructor(
     private readonly file: string,
@@ -29,16 +35,54 @@ export class Cache {
 
   static load(cacheDir: string): Cache {
     const file = path.join(cacheDir, "cache.json");
-    let content: CacheFile = { format: FORMAT, namespaces: {} };
+    const content: CacheFile = { format: FORMAT, namespaces: {} };
     try {
       const parsed = JSON.parse(readFileSync(file, "utf8")) as Partial<CacheFile>;
       if (parsed.format === FORMAT && parsed.namespaces && typeof parsed.namespaces === "object") {
-        content = { format: FORMAT, namespaces: parsed.namespaces };
+        content.namespaces = parsed.namespaces;
+        if (typeof parsed.generation === "string" && /^[0-9a-f-]{36}$/.test(parsed.generation)) {
+          content.generation = parsed.generation;
+        }
       }
     } catch {
       // missing or corrupt: start empty
     }
-    return new Cache(file, content);
+    const cache = new Cache(file, content);
+    const journal = cache.journal();
+    if (journal) {
+      try {
+        const bytes = readFileSync(journal, "utf8");
+        cache.journalBytes = Buffer.byteLength(bytes);
+        for (const line of bytes.split("\n")) {
+          if (!line) continue;
+          try {
+            const updates: unknown = JSON.parse(line);
+            if (Array.isArray(updates)) for (const update of updates) {
+              if (Array.isArray(update) && typeof update[0] === "string" && typeof update[1] === "string") {
+                cache.apply(update as Update);
+              }
+            }
+          } catch { /* A partial cache record is disposable. */ }
+        }
+      } catch { /* No updates since the snapshot. */ }
+    }
+    return cache;
+  }
+
+  private journal(): string | undefined {
+    return this.content.generation && `${this.file}.${this.content.generation}.updates`;
+  }
+
+  private apply([namespace, file, entry]: Update): void {
+    if (namespace === "__proto__" || namespace === "constructor" || namespace === "prototype" || file === "__proto__") return;
+    const entries = this.content.namespaces[namespace] ??= {};
+    if (entry === null) delete entries[file];
+    else if (entry && typeof entry.hash === "string") entries[file] = entry;
+  }
+
+  private change(update: Update): void {
+    this.apply(update);
+    this.updates.set(JSON.stringify(update.slice(0, 2)), update);
   }
 
   /** Cached data for this file, only if its content hash still matches. */
@@ -48,8 +92,7 @@ export class Cache {
   }
 
   set(namespace: string, relPath: string, hash: string, data: unknown): void {
-    (this.content.namespaces[namespace] ??= {})[relPath] = { hash, data };
-    this.dirty = true;
+    this.change([namespace, relPath, { hash, data }]);
   }
 
   /** Drop entries for files that no longer exist. */
@@ -59,21 +102,35 @@ export class Cache {
     const live = new Set(livePaths);
     for (const p of Object.keys(ns)) {
       if (!live.has(p)) {
-        delete ns[p];
-        this.dirty = true;
+        this.change([namespace, p, null]);
       }
     }
   }
 
   /** Atomic write (temp file + rename). Failures are swallowed: caching is best effort. */
   save(): boolean {
-    if (!this.dirty) return true;
+    if (!this.updates.size) return true;
     try {
+      const journal = this.journal();
+      const delta = "\n" + JSON.stringify([...this.updates.values()]) + "\n";
+      const bytes = Buffer.byteLength(delta);
+      if (journal && this.journalBytes + bytes <= journalLimit) {
+        appendFileSync(journal, delta);
+        this.journalBytes += bytes;
+        this.updates.clear();
+        return true;
+      }
       mkdirSync(path.dirname(this.file), { recursive: true });
       const tmp = `${this.file}.${process.pid}.tmp`;
-      writeFileSync(tmp, JSON.stringify(this.content));
+      const generation = randomUUID();
+      writeFileSync(tmp, JSON.stringify({ ...this.content, generation }));
       renameSync(tmp, this.file);
-      this.dirty = false;
+      this.content.generation = generation;
+      this.journalBytes = 0;
+      this.updates.clear();
+      if (journal) {
+        try { rmSync(journal, { force: true }); } catch { /* It belongs to the previous snapshot. */ }
+      }
       return true;
     } catch {
       return false;

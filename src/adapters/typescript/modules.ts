@@ -6,7 +6,8 @@ import type { EntryInfo, Graph, GraphEdge, GraphNode, Unverified } from "../../c
 import { Cache } from "../../core/cache.js";
 import { FileStamps } from "../../core/file-stamps.js";
 import { CompilerInputs } from "./compiler-inputs.js";
-import { digest, factsNamespace as namespace, inventoryKey, isGraph, matchesInputs, moduleNamespace, semanticRefs,
+import { digest, factsNamespace as namespace, inventoryKey, isGraph, matchesInputs, moduleNamespace, rememberFacts, semanticRefs,
+  sourceShape, type SourceShape,
   structuralSources, useKey,
   type CachedModules } from "./cached-state.js";
 import { Projects, type Manifest } from "./projects.js";
@@ -20,6 +21,7 @@ interface ClassShape {
 
 interface Facts {
   semanticHash: string;
+  shape?: SourceShape;
   moduleHash: string;
   imports: Array<{ specifier: string; line: number; requireMode?: boolean }>;
   called: string[];
@@ -88,7 +90,7 @@ export class Analysis {
         const text = this.inputs.readSource(file.abs);
         if (text === undefined) throw new Error(`Cannot read ${file.path}`);
         const facts = extractFacts(file.path, text);
-        cache.set(namespace, file.path, file.hash, facts);
+        rememberFacts(cache, file, facts);
         this.facts.set(file.path, facts);
       }
     }
@@ -212,6 +214,7 @@ export function sortGraph(graph: Graph): Graph {
 export function extractFacts(file: string, text: string): Facts {
   const source = parse(file, text);
   const equivalent: Array<[number, number, string]> = [];
+  const operands: SourceShape["operands"] = [];
   const imports = new Map<string, { specifier: string; line: number; requireMode?: boolean }>();
   const called = new Set<string>();
   const unverified: Unverified[] = [];
@@ -264,6 +267,15 @@ export function extractFacts(file: string, text: string): Facts {
       // The decimal operand cannot change that type or any symbol reference.
       // Leave standalone literals and constant/property expressions exact.
       equivalent.push([node.getStart(source), node.end, "0"]);
+      const statement = node.parent.parent.parent;
+      if (ts.isExpressionStatement(statement) || ts.isReturnStatement(statement)) {
+        let insideSignature = false;
+        for (let owner = statement.parent; owner; owner = owner.parent) {
+          if (ts.isParameter(owner) || ts.isPropertyDeclaration(owner) || ts.isDecorator(owner) ||
+            ts.isComputedPropertyName(owner)) insideSignature = true;
+        }
+        if (!insideSignature) operands.push([node.getStart(source), node.end]);
+      }
     }
     if (ts.isModuleDeclaration(node) &&
       (ts.isStringLiteral(node.name) || !!(node.flags & ts.NodeFlags.GlobalAugmentation))) augmentation = true;
@@ -320,7 +332,9 @@ export function extractFacts(file: string, text: string): Facts {
   }
   const importsFound = [...imports.values()];
   const shebang = text.startsWith("#!");
-  return { semanticHash: digest(normalized), moduleHash: digest([importsFound, workers, unverified, shebang]),
+  const checksum = operands.length && !diagnostics?.length && sourceShape(text, operands);
+  return { semanticHash: digest(normalized), ...(checksum ? { shape: { checksum, operands } } : {}),
+    moduleHash: digest([importsFound, workers, unverified, shebang]),
     imports: importsFound, called: [...called].sort(),
     guessCalls: [...called].filter(name => !bound.has(name)).sort(),
     unverified, classes, workers, shebang, script: !ts.isExternalModule(source), augmentation };

@@ -3,6 +3,8 @@ import type { Cache } from "../../core/cache.js";
 import { callBrgo, type BrgoPackageResult, type BrgoRequest, type BrgoResponse } from "./brgo.js";
 import { relPosix, type GoListPackage } from "./list.js";
 
+const namespace = "go-package-scan@2";
+
 /** Reuse scans only when the package and its in-request dependency closure match. */
 export function scanPackages(exe: string, request: BrgoRequest, listed: GoListPackage[],
   hashes: ReadonlyMap<string, string>, cache: Cache, version: string, env: NodeJS.ProcessEnv,
@@ -31,9 +33,12 @@ export function scanPackages(exe: string, request: BrgoRequest, listed: GoListPa
       const key = digest([version, request.root, request.modulePath, request.signatureTypes ? "types" : "body",
         deps.map(id => inputs.get(id)), files]);
       keys.set(pkg.importPath, key);
-      const hit = cache.get("go-package-scan@1", pkg.importPath, key) as BrgoPackageResult | undefined;
-      if (hit?.importPath === pkg.importPath && Array.isArray(hit.decls) && Array.isArray(hit.refs)) {
-        hits.set(pkg.importPath, hit);
+      const hit = cache.get(namespace, pkg.importPath, key) as BrgoPackageResult[] | undefined;
+      const expected = pkg.xTestGoFiles.length ? [pkg.importPath, pkg.importPath + "_test"] : [pkg.importPath];
+      const matching = Array.isArray(hit) ? expected.map(id => hit.find(item => item?.importPath === id &&
+        Array.isArray(item.decls) && Array.isArray(item.refs))) : [];
+      if (matching.length === expected.length && matching.every(item => item !== undefined)) {
+        for (const item of matching) hits.set(item!.importPath, item!);
         continue;
       }
     }
@@ -42,11 +47,14 @@ export function scanPackages(exe: string, request: BrgoRequest, listed: GoListPa
   const result = scan.size ? callBrgo(exe, {
     ...request, packages: request.packages.filter(pkg => scan.has(pkg.importPath)),
   }, env) : { helper: "brgo", version: 1, go: "", packages: [] };
-  for (const pkg of result.packages) {
-    const key = keys.get(pkg.importPath);
-    if (key) cache.set("go-package-scan@1", pkg.importPath, key, pkg);
-    hits.set(pkg.importPath, pkg);
+  const results = new Map(result.packages.map(pkg => [pkg.importPath, pkg]));
+  for (const [id, key] of keys) {
+    const pkg = results.get(id);
+    if (!pkg) continue;
+    const external = results.get(id + "_test");
+    cache.set(namespace, id, key, external ? [pkg, external] : [pkg]);
   }
+  for (const pkg of result.packages) hits.set(pkg.importPath, pkg);
   return { ...result, packages: [...hits.values()].sort((a, b) => a.importPath < b.importPath ? -1 :
     a.importPath > b.importPath ? 1 : 0) };
 }

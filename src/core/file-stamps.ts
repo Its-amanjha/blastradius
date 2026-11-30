@@ -13,6 +13,10 @@ export class FileStamps {
     const paths = new Set([...files].map(file => path.resolve(file)));
     if (remember) for (const file of paths) this.requested.add(file);
     const pending = [...paths].filter(file => !this.stats.has(file));
+    if (pending.length <= 16) {
+      for (const file of pending) this.get(file);
+      return;
+    }
     for (let i = 0; i < pending.length; i += 128) {
       await Promise.all(pending.slice(i, i + 128).map(async file => {
         const value = await stat(file).catch(() => undefined);

@@ -156,10 +156,17 @@ function parseWorkingTree(result: RunResult): WorkingTree | undefined {
 
 /** Pin the default diff before overlapping the status and diff processes. */
 export async function workingChanges(root: string, sha: string | null, ref: string | undefined,
-  execute: ReturnType<typeof createGitRunner>): Promise<{ state?: WorkingTree; diffs: FileDiff[] }> {
+  execute: ReturnType<typeof createGitRunner>, preferStatus = false): Promise<{ state?: WorkingTree; diffs: FileDiff[] }> {
   const status = execute.asynchronous(root, statusArgs);
   if (ref === undefined) return { state: parseWorkingTree(await status), diffs: [] };
   const base = ref === "HEAD" ? sha ?? EMPTY_TREE : ref;
+  if (preferStatus && ref === "HEAD") {
+    const state = parseWorkingTree(await status);
+    if (state && !state.dirty) return { state, diffs: [] };
+    const observed = state ? state.sha ?? EMPTY_TREE : base;
+    return { state, diffs: collectDiff(root, observed, await execute.asynchronous(root, diffArgs(observed)),
+      state?.untracked ?? untrackedFiles(root, execute)) };
+  }
   const [rawStatus, rawDiff] = await Promise.all([status, execute.asynchronous(root, diffArgs(base))]);
   const state = parseWorkingTree(rawStatus);
   if (ref === "HEAD" && state && state.sha !== sha) {

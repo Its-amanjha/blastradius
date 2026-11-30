@@ -1,11 +1,12 @@
 import type { Adapter, AdapterContext, FileRef } from "../../core/adapter.js";
 import path from "node:path";
+import { readFileSync } from "node:fs";
 import { Cache } from "../../core/cache.js";
 import { FileStamps } from "../../core/file-stamps.js";
 import type { ChangedSymbol, Graph } from "../../core/model.js";
 import {
   changedNamespace, compilerVersion, digest, factsNamespace, inventoryKey, isGraph,
-  matchesInputs, moduleNamespace, requestKey, semanticRefs, structuralSources, symbolNamespace, useKey,
+  matchesInputs, moduleNamespace, rememberFacts, requestKey, reuseFacts, semanticRefs, structuralSources, symbolNamespace, useKey,
   type CachedModules, type CachedSymbols, type Inputs,
 } from "./cached-state.js";
 import { claims, isTestFile, language } from "./files.js";
@@ -18,6 +19,7 @@ interface Run {
   files: FileRef[];
   hashes: Map<string, string>;
   sourcePaths: Set<string>;
+  previousHashes: Map<string, string>;
   runtime?: Promise<{ engine: ReturnType<typeof createRuntime>; graph: Graph }>;
   savedSymbols?: CachedSymbols;
 }
@@ -36,7 +38,7 @@ function start(ctx: AdapterContext, files: FileRef[]): Run {
   };
   const run = { ctx: { ...ctx, cache, fileStamps: stamps, warn }, cache, stamps, files,
     hashes: new Map(files.map(file => [file.path, file.hash])),
-    sourcePaths: new Set(files.map(file => path.resolve(file.abs))) };
+    sourcePaths: new Set(files.map(file => path.resolve(file.abs))), previousHashes: new Map<string, string>() };
   runs.set(ctx, run);
   return run;
 }
@@ -64,13 +66,29 @@ export const typescriptAdapter: Adapter = {
   async moduleGraph(files, ctx) {
     const candidates = files.filter(file => claims(file.path));
     const run = start(ctx, candidates);
-    const missing = candidates.filter(file => !run.cache.get(factsNamespace, file.path, file.hash));
+    let missing = candidates.filter(file => !run.cache.get(factsNamespace, file.path, file.hash));
+    if (missing.length && missing.length < candidates.length && missing.length <= 8) {
+      missing = missing.filter(file => {
+        let bytes: Buffer;
+        try { bytes = run.stamps.takeContent(file.abs) ?? readFileSync(file.abs); }
+        catch { return true; }
+        if (bytes[0] === 0xfe || bytes[0] === 0xff) return true;
+        const text = bytes.toString("utf8").replace(/^\uFEFF/, "");
+        const previous = reuseFacts(run.cache, file, text);
+        if (!previous) {
+          run.stamps.rememberContent(file.abs, bytes);
+          return true;
+        }
+        run.previousHashes.set(file.path, previous);
+        return false;
+      });
+    }
     if (missing.length && missing.length < candidates.length && missing.length <= 8) {
       const [{ extractFacts }, { CompilerInputs }] = await Promise.all([import("./modules.js"), import("./compiler-inputs.js")]);
       const inputs = new CompilerInputs(run.stamps);
       for (const file of missing) {
         const text = inputs.readSource(file.abs);
-        if (text !== undefined) run.cache.set(factsNamespace, file.path, file.hash, extractFacts(file.path, text));
+        if (text !== undefined) rememberFacts(run.cache, file, extractFacts(file.path, text));
       }
     }
     const workspace = inventoryKey(ctx.root, semanticRefs(run.cache, candidates));
@@ -96,6 +114,15 @@ export const typescriptAdapter: Adapter = {
     const key = cacheable ? digest([ctx.root, diffs, diffs.map(diff => run.hashes.get(diff.file))]) : undefined;
     const saved = key && run?.cache.get(changedNamespace, "worktree", key);
     if (Array.isArray(saved)) return saved as ChangedSymbol[];
+    if (key && run && run.previousHashes.size) {
+      const priorKey = digest([ctx.root, diffs, diffs.map(diff => run.previousHashes.get(diff.file) ?? run.hashes.get(diff.file))]);
+      const prior = run.cache.get(changedNamespace, "worktree", priorKey);
+      if (Array.isArray(prior)) {
+        run.cache.set(changedNamespace, "worktree", key, prior);
+        if (!ctx.cache) run.cache.save();
+        return prior as ChangedSymbol[];
+      }
+    }
     const { changedSymbols } = await loadRuntime();
     const changed = changedSymbols(diffs, ctx);
     if (key && run) {

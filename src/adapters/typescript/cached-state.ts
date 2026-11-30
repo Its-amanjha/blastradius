@@ -11,6 +11,38 @@ export const factsNamespace = "typescript@6";
 export const moduleNamespace = `typescript-modules@6:${compilerVersion}`;
 export const symbolNamespace = `typescript-symbols@7:${compilerVersion}`;
 export const changedNamespace = `typescript-changed@1:${compilerVersion}`;
+const shapeNamespace = `typescript-source-shape@1:${compilerVersion}`;
+
+export interface SourceShape {
+  checksum: string;
+  operands: Array<[number, number]>;
+}
+
+export function sourceShape(text: string, operands: SourceShape["operands"]): string | undefined {
+  let offset = 0;
+  const chunks: string[] = [];
+  for (const [start, end] of operands) {
+    if (start < offset || end > text.length || !/^(?:0|[1-9][0-9]*)$/.test(text.slice(start, end))) return;
+    chunks.push(text.slice(offset, start), "0");
+    offset = end;
+  }
+  return digest(chunks.join("") + text.slice(offset));
+}
+
+export function rememberFacts(cache: Cache, file: FileRef, facts: { shape?: SourceShape }): void {
+  cache.set(factsNamespace, file.path, file.hash, facts);
+  if (facts.shape) cache.set(shapeNamespace, file.path, "latest", { hash: file.hash, shape: facts.shape });
+}
+
+export function reuseFacts(cache: Cache, file: FileRef, text: string): string | undefined {
+  const last = cache.get(shapeNamespace, file.path, "latest") as { hash: string; shape: SourceShape } | undefined;
+  if (!last?.shape || !Array.isArray(last.shape.operands) ||
+    sourceShape(text, last.shape.operands) !== last.shape.checksum) return;
+  const facts = cache.get(factsNamespace, file.path, last.hash) as { shape?: SourceShape } | undefined;
+  if (!facts) return;
+  rememberFacts(cache, file, facts);
+  return last.hash;
+}
 
 export type Inputs = Array<[path: string, stamp: string | null, missingNames?: string[]]>;
 

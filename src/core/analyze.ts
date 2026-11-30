@@ -67,16 +67,19 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters?: readonly Ada
   const head = localCache.get("git-location@1", "head", requested);
   const warmPaths = localCache.get("analysis-paths@1", "prefetch", requested);
   const localStamps = new FileStamps();
+  const previousClean = ref === "HEAD" ? localCache.get("git-clean@1", "worktree", requested) : undefined;
+  const preferStatus = Array.isArray(previousClean) && previousClean.length <= 32 && previousClean.every(item =>
+    Array.isArray(item) && typeof item[0] === "string" && validFile(item[0]) &&
+    localStamps.stamp(path.join(requested, item[0])) === item[1]);
   // A previous root lookup lets us start read-only Git work immediately. The
   // fresh lookup still verifies the root and the status query verifies HEAD.
   const localChanges = head === null || typeof head === "string" && /^[a-f0-9]{40,64}$/.test(head)
-    ? workingChanges(requested, head, ref, git).then(result => ({ result }), error => ({ error }))
+    ? workingChanges(requested, head, ref, git, preferStatus).then(result => ({ result }), error => ({ error }))
     : undefined;
   const preflight = localChanges && Array.isArray(warmPaths) && warmPaths.length <= budget * 2
     ? localStamps.prefetch(warmPaths.filter((file): file is string => typeof file === "string" && validFile(file))
       .map(file => path.join(requested, file)), false)
     : undefined;
-  const runnerModule = loadRunners().then(result => ({ result }), error => ({ error }));
   const analysisModules = Promise.all([
     import("./discover.js"), import("./graph.js"), import("./risk.js"), import("./traverse.js"),
     adapters ?? import("../registry.js").then(module => module.adapters),
@@ -159,6 +162,9 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters?: readonly Ada
   const enabled = opts.mode.kind === "changed"
     ? chosen.filter(adapter => diffs.some(diff => canClaim(adapter, diff.file)))
     : chosen;
+  const runnerModule = opts.mode.kind !== "changed" || diffs.length || opts.runnerGateOpen
+    ? loadRunners().then(result => ({ result }), error => ({ error }))
+    : undefined;
   const revision = opts.mode.kind === "changed" && opts.mode.ref === "HEAD" ? state?.sha : undefined;
   if (opts.mode.kind === "changed") {
     const needsText = diffs.filter(diff => ["modified", "deleted", "renamed"].includes(diff.status) &&
@@ -188,6 +194,10 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters?: readonly Ada
   const projectFiles = tracked && state ? {
     paths: [...new Set([...tracked, ...state.untracked])].sort(compareStrings), usedGit: true,
   } : listProjectFiles(root, !!repo, state?.untracked, git);
+  if (ref === "HEAD" && state && !state.dirty && projectFiles.paths.length <= 32) {
+    const snapshot = projectFiles.paths.filter(validFile).map(file => [file, fileStamps.stamp(path.join(root, file))]);
+    if (JSON.stringify(snapshot) !== JSON.stringify(previousClean)) cache.set("git-clean@1", "worktree", root, snapshot);
+  }
   const owners = new Map(projectFiles.paths.map(file =>
     [file, chosen.find(adapter => canClaim(adapter, file))]));
   const enabledSet = new Set(enabled);
@@ -341,8 +351,8 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters?: readonly Ada
     ? discovery.byAdapter.get(adapter.id)?.length : represented.has(adapter)).map(adapter => adapter.id).sort(compareStrings);
 
   const loaded = await runnerModule;
-  if ("error" in loaded) throw loaded.error;
-  const runners = loaded.result;
+  if (loaded && "error" in loaded) throw loaded.error;
+  const runners = loaded?.result;
   const selected = runners ? await runners.selectTests({
     root, candidates: ranked.graphTests, changedFiles, languages: languages.filter(language =>
       active.some(item => item.adapter.id === language)), ctx,
