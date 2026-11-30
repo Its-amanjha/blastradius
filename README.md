@@ -119,7 +119,7 @@ Data formats: [`docs/CONTRACTS.md`](docs/CONTRACTS.md).
 | M6 Risk ranking | ✅ ranking, why phrases and package roll-up done, verified on all six answer keys (end to end with M5) |
 | M7 Test selection and runners | 🔨 runner detection, exact commands, gated validation and merging done (`br test` runs them); real-run verification pending |
 | M8 Report + JSON | ✅ text, JSON (schema-valid) and HTML output wired into the CLI |
-| M9 Measured accuracy on real repositories | 🔨 target repositories selected and verified; harness next |
+| M9 Measured accuracy on real repositories | 🔨 harness part 1 done: 30+ mutants per repo with ground-truth failures (date-fns, werkzeug, echo); precision/recall next |
 
 No accuracy claims are made until M9 publishes measured precision and recall per language.
 
