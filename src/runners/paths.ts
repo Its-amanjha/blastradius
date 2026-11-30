@@ -120,9 +120,7 @@ const SKIP_DIRS = new Set([
   ".mypy_cache", ".pytest_cache", ".tox", ".next", "coverage",
 ]);
 
-/** Count test files of one family anywhere under root. No subprocess, no source execution. */
-export function countTestFiles(root: string, family: Exclude<Family, null>): number {
-  let count = 0;
+function walkTestFiles(root: string, family: Exclude<Family, null>, onTest: (abs: string) => void): void {
   const walk = (dir: string): void => {
     let entries;
     try {
@@ -138,12 +136,24 @@ export function countTestFiles(root: string, family: Exclude<Family, null>): num
         continue;
       }
       if (!entry.isFile()) continue;
-      const rel = relFrom(root, abs);
-      if (isTestFileForFamily(rel, family)) count += 1;
+      if (isTestFileForFamily(relFrom(root, abs), family)) onTest(abs);
     }
   };
   walk(root);
+}
+
+/** Count test files of one family anywhere under root. No subprocess, no source execution. */
+export function countTestFiles(root: string, family: Exclude<Family, null>): number {
+  let count = 0;
+  walkTestFiles(root, family, () => { count += 1; });
   return count;
+}
+
+/** Go's denominator is the number of packages containing at least one `_test.go` file. */
+export function countGoTestPackages(root: string): number {
+  const dirs = new Set<string>();
+  walkTestFiles(root, "go", (abs) => dirs.add(path.dirname(abs)));
+  return dirs.size;
 }
 
 export function readJson<T>(file: string): T | null {

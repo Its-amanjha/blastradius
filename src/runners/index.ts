@@ -14,6 +14,7 @@ import {
 } from "./plan.js";
 import {
   conventionPaths,
+  countGoTestPackages,
   countTestFiles,
   familyOf,
   isGoTestFile,
@@ -250,7 +251,7 @@ function computeTotals(
       }
       total += sum;
     } else {
-      total += countTestFiles(root, family);
+      total += family === "go" ? countGoTestPackages(root) : countTestFiles(root, family);
       usedGlob = true;
     }
   }

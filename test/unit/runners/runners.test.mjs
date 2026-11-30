@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { selectTests, runTests } from "../../../dist/runners/index.js";
 import { displayFor } from "../../../dist/runners/plan.js";
+import { countGoTestPackages } from "../../../dist/runners/paths.js";
 import { parseGoTestList, parsePlaywrightList, parsePytestCollected } from "../../../dist/runners/validate.js";
 import { resolveGo } from "../../../dist/adapters/go/toolchain.js";
 import { loadAjv } from "../render-json/ajv.mjs";
@@ -453,4 +454,10 @@ test("parsers: playwright, pytest and go list output shapes", () => {
   assert.equal(parsePytestCollected("tests/test_a.py::test_one\n"), 1);
   assert.equal(parsePytestCollected("no tests collected in 0.01s\n"), 0);
   assert.equal(parseGoTestList("TestLineTotal\nTestTotal\nTestCartSum\nok  \texample.com/x/internal/cart\t0.002s\n"), 3);
+});
+
+test("Go denominator counts test packages, not test files", () => {
+  // Three packages contain _test.go files; dep and extra each contain two of them.
+  assert.equal(countGoTestPackages(path.join(repoFixtures, "go-regress-tests-total")), 3);
+  assert.equal(countGoTestPackages(path.join(repoFixtures, "go-regress-deleted-func")), 1);
 });
