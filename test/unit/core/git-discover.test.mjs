@@ -35,7 +35,7 @@ test("0-commit repo: untracked files diff against the empty tree", { skip: !hasG
     assert.deepEqual(d.map((f) => [f.file, f.status]), [["a.py", "untracked"]]);
     assert.deepEqual(d[0].hunks, [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: 2 }]);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });
 
@@ -66,7 +66,7 @@ test("staged, unstaged and untracked edits all appear; paths with spaces survive
     assert.deepEqual(d[1].hunks, [{ oldStart: 2, oldLines: 1, newStart: 2, newLines: 1 }]);
     assert.ok(!listFiles(dir).includes("ignored.txt"));
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });
 
@@ -90,6 +90,6 @@ test("M1: per-language counts on the polyglot fixture, with and without git", { 
     assert.equal(walked.usedGit, false);
     expectCounts(walked);
   } finally {
-    rmSync(copy, { recursive: true, force: true });
+    rmSync(copy, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });

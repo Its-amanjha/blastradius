@@ -8,7 +8,7 @@ import { discover } from "../../../dist/core/discover.js";
 
 function context(t) {
   const root = mkdtempSync(path.join(os.tmpdir(), "br adapter ts "));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
   const warnings = [];
   return { root, cacheDir: path.join(root, ".blastradius"), warnings,
     runnerGateOpen: false, warn: message => warnings.push(message) };

@@ -39,6 +39,6 @@ test("changed outside a git repository fails clearly with exit 3", () => {
     if (r.status === 3) assert.match(r.stderr, /git/i);
     else assert.fail(`expected exit 3 outside a git repository, got ${r.status}: ${r.stdout}${r.stderr}`);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });

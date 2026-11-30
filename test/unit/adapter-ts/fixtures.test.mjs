@@ -14,7 +14,7 @@ for (const fixture of ["ts-basic", "ts-checkout"]) {
   test(fixture, async t => {
     const original = path.resolve("test/fixtures", fixture);
     const root = mkdtempSync(path.join(os.tmpdir(), "br ts fixture "));
-    t.after(() => rmSync(root, { recursive: true, force: true }));
+    t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
     cpSync(original, root, { recursive: true });
     const expected = JSON.parse(readFileSync(path.join(root, "expected.json"), "utf8"));
     const warnings = [];

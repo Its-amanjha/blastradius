@@ -9,7 +9,7 @@ import { discover } from "../../../dist/core/discover.js";
 for (const scheme of ["pnpm with project references", "npm with nearest configs", "custom referenced config"]) {
   test(`monorepo uses per-project aliases and resolves workspace exports (${scheme})`, async t => {
     const root = mkdtempSync(path.join(os.tmpdir(), "br monorepo symbols "));
-    t.after(() => rmSync(root, { recursive: true, force: true }));
+    t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
     cpSync("test/fixtures/ts-monorepo", root, { recursive: true });
     if (scheme.startsWith("npm")) {
       rmSync(path.join(root, "pnpm-workspace.yaml"));

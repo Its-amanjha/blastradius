@@ -63,7 +63,7 @@ export function tempDir(prefix = "br-py-") {
 }
 
 export function removeDir(dir) {
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
 
 export function writeTree(root, files) {

@@ -20,6 +20,6 @@ test("round trip, hash mismatch, prune, corrupt file", () => {
     writeFileSync(path.join(dir, "cache.json"), "{not json");
     assert.equal(Cache.load(dir).get("ts@1", "a.ts", "h1"), undefined);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });

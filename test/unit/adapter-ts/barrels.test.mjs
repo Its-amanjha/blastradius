@@ -11,7 +11,7 @@ import { discover } from "../../../dist/core/discover.js";
 
 test("wide named re-exports are projected and a namespace consumer sees the full barrel", async t => {
   const root = mkdtempSync(path.join(os.tmpdir(), "br wide barrel "));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
   const write = (file, source) => writeFileSync(path.join(root, file), source);
   const declarations = Array.from({ length: 65 }, (_, i) => {
     const shared = i === 63 || i === 64 ? "export const shared = 1;\n" : "";

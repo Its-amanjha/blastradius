@@ -23,7 +23,7 @@ async function runCase(name, input) {
     assert.equal(out.length, 1, `${name}: expected one changed symbol, got ${JSON.stringify(out)}`);
     return out[0];
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 }
 

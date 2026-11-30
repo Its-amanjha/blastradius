@@ -8,7 +8,7 @@ import { runCommand } from "../../../dist/core/proc.js";
 
 test("analyze supplies old text, follows depth-limited import candidates, and resolves one frontier at a time", async t => {
   const root = mkdtempSync(path.join(os.tmpdir(), "br hop test "));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
   const git = (...args) => {
     const result = runCommand("git", args, { cwd: root });
     assert.ok(result.ok, result.stderr || result.error);

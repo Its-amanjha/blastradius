@@ -23,11 +23,11 @@ function temp(prefix) {
 // One shared cache for all tests that need brgo: a fresh module-level cache per test
 // would rebuild the helper several times and makes the suite slow and flaky.
 const SHARED_CACHE = temp("brgo-shared ");
-after(() => rmSync(SHARED_CACHE, { recursive: true, force: true }));
+after(() => rmSync(SHARED_CACHE, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 
 test("helper source fingerprint is reused and invalidated when a source changes", t => {
   const root = temp("brgo-source-stamp ");
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
   const cache = path.join(root, "cache");
   const source = path.join(root, "main.go");
   writeFileSync(source, "package main\n");
@@ -80,7 +80,7 @@ test("brgo is built once, named by source hash + Go version, and reused", () => 
     assert.equal(second.ms, 0);
     console.log(`brgo first build ${first.ms.toFixed(1)}ms, reuse ${second.ms.toFixed(1)}ms (${helperSourcesHash(helperDir())})`);
   } finally {
-    rmSync(cacheDir, { recursive: true, force: true });
+    rmSync(cacheDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });
 
@@ -117,7 +117,7 @@ test("cold module cache: graph is still produced, warn appears, cache stays empt
     );
     assert.deepEqual(readdirSync(moduleCache), [], "GOMODCACHE must stay empty");
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });
 

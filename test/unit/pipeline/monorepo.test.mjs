@@ -25,7 +25,7 @@ test("git batch reads base text with spaces, multibyte characters and missing ob
 
 test("br changed traverses workspace packages and preserves warm report content", t => {
   const root = mkdtempSync(path.join(os.tmpdir(), "br monorepo pipeline "));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
   cpSync("test/fixtures/ts-monorepo", root, { recursive: true });
   // An unrelated adapter must never probe its toolchain for a TS-only diff.
   writeFileSync(path.join(root, "unrelated.py"), "def unrelated(): pass\n");

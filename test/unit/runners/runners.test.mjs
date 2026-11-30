@@ -26,7 +26,7 @@ function tempCache() {
   return dir;
 }
 process.on("exit", () => {
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
 function ctx(root, gateOpen, cacheDir) {

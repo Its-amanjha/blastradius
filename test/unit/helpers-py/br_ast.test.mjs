@@ -76,7 +76,7 @@ writeFileSync(path.join(root, "bad.py"), "def broken(:\n");
 writeFileSync(path.join(root, "empty.py"), "");
 
 after(() => {
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
 test("br_ast helper emits the C3 document for tiny files", { skip }, () => {

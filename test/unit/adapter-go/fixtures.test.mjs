@@ -8,7 +8,7 @@ import { createGoAdapter } from "../../../dist/adapters/go/index.js";
 
 const FIXTURES = fileURLToPath(new URL("../../fixtures", import.meta.url));
 const CACHE = mkdtempSync(path.join(tmpdir(), "blastradius-wp14-fixtures "));
-after(() => rmSync(CACHE, { recursive: true, force: true }));
+after(() => rmSync(CACHE, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 
 function goFiles(dir, out = [], root = dir) {
   for (const name of readdirSync(dir).sort()) {

@@ -59,7 +59,7 @@ test("vitest projects: commented-out settings are ignored, includes decide, brow
     assert.deepEqual(unclear.extra, []);
     assert.match(unclear.note, /vitest projects: main, browser, temporarily/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });
 
@@ -69,7 +69,7 @@ test("no projects in the config means no flag and no note", () => {
     writeFileSync(path.join(dir, "vitest.config.ts"), "export default { test: { include: ['**/*.test.ts'] } }");
     assert.deepEqual(vitestProjectFor(dir, "a.test.ts"), { extra: [] });
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });
 
@@ -102,6 +102,6 @@ test("a lockfile's package manager is shown only if it is on PATH; otherwise npx
     assert.equal(displayFor(present.runner, present.pm, [present.arg], present.extra), "pnpm exec vitest run src/a.test.ts");
   } finally {
     process.env.PATH = savedPath;
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });

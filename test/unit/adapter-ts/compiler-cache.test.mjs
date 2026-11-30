@@ -10,7 +10,7 @@ import { discover } from "../../../dist/core/discover.js";
 
 test("unchanged TypeScript analysis skips import resolution and Program creation", async t => {
   const root = mkdtempSync(path.join(os.tmpdir(), "br compiler cache "));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
   const write = (file, text) => writeFileSync(path.join(root, file), text);
   write("subject.ts", "export function first() {}\nexport function second() {}\n");
   write("consumer.ts", 'import { selected } from "./bridge.js";\nexport function useItem() { selected(); }\n');
@@ -61,7 +61,7 @@ test("unchanged TypeScript analysis skips import resolution and Program creation
 
 test("a script declaration stays visible across compiler batches", async t => {
   const root = mkdtempSync(path.join(os.tmpdir(), "br compiler batches "));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
   writeFileSync(path.join(root, "ambient.ts"), "function declaredGlobally() { return 1; }");
   for (let i = 0; i < 164; i++) {
     writeFileSync(path.join(root, `file${i}.ts`), `export const f${i} = () => ${i};`);
