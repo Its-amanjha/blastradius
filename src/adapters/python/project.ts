@@ -263,10 +263,14 @@ export class Project {
         continue;
       }
       const pkg = this.index.packageParts(file).join(".");
+      // `from pkg import a, b`: the package's own attribute wins, otherwise the name may be a
+      // submodule (`from werkzeug import http` + `http.parse_dict_header()`).
+      const owner = imp.module ?? pkg;
       for (const name of imp.names) {
         if (name.name === "*") continue;
         const key = name.asname ?? name.name;
-        const submodule = imp.module === null ? this.index.submodule(pkg, name.name) : null;
+        const local = this.topLevel(target.file, name.name);
+        const submodule = local ? null : this.index.submodule(owner, name.name);
         if (submodule) {
           map.set(key, {
             kind: "module",

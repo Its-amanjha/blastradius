@@ -34,21 +34,21 @@ function warnDegraded(ctx: AdapterContext, why: string): void {
 }
 
 /**
- * Files an import statement points at. `from . import a, b` names submodules, so each name
- * resolves to its own file (namespace packages included); otherwise the imported module does.
+ * Files an import statement points at. `from . import a, b` and `from pkg import a, b` name
+ * submodules, so each name resolves to its own file (namespace packages included); the imported
+ * module itself is always a target as well.
  */
 function importTargets(index: ModuleIndex, file: string, imp: PyImport): ModuleInfo[] {
-  if (imp.module === null) {
-    const pkg = index.packageParts(file).join(".");
-    const subs: ModuleInfo[] = [];
-    for (const name of imp.names) {
-      const sub = index.submodule(pkg, name.name);
-      if (sub) subs.push(sub);
-    }
-    if (subs.length > 0) return subs;
+  const pkg = index.packageParts(file).join(".");
+  const owner = imp.module ?? pkg;
+  const subs: ModuleInfo[] = [];
+  for (const name of imp.names) {
+    if (name.name === "*") continue;
+    const sub = index.submodule(owner, name.name);
+    if (sub) subs.push(sub);
   }
   const target = index.resolve(file, imp.module, imp.level);
-  return target ? [target] : [];
+  return target ? [target, ...subs.filter((sub) => sub.file !== target.file)] : subs;
 }
 
 function remember(ctx: AdapterContext, index: ModuleIndex, files: FileRef[]): void {
