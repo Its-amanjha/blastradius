@@ -67,6 +67,9 @@ export const TARGETS = [
     language: "python",
     commit: "f6bd242e7d3cf8ab3097fb5be1c5b44464bb80c3",
     cloneDir: "aiohttp",
+    // Python return-constant and statement-removal sites frequently produce invalid code;
+    // these four operators give a high yield of runnable mutants for the stress batch.
+    operators: ["relational-flip", "arithmetic-swap", "boolean-literal-flip", "condition-negation"],
     sourceGlobs: ["aiohttp/**/*.py"],
     excludeGlobs: ["**/__init__.py"],
     dependencyDirs: [".venv"],
@@ -101,6 +104,7 @@ export const TARGETS = [
     language: "go",
     commit: "59aacddc4a13904b8a80a76f1ec838c495b5feca",
     cloneDir: "echo",
+    module: "github.com/labstack/echo/v5",
     sourceGlobs: ["**/*.go"],
     excludeGlobs: ["**/*_test.go"],
     dependencyDirs: [],

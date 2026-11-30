@@ -41,6 +41,18 @@ test("candidates cover several operators and only point inside function bodies",
   }
 });
 
+test("operator filters restrict generation", () => {
+  const candidates = generateCandidates({
+    root: project,
+    files: [file],
+    language: "typescript",
+    seed: 1,
+    operators: ["condition-negation"],
+  });
+  assert.ok(candidates.length > 0);
+  assert.ok(candidates.every((candidate) => candidate.operator === "condition-negation"));
+});
+
 test("applying a candidate produces a two-line diff and restores cleanly", () => {
   const candidate = generate(1)[0];
   const mutated = applyCandidate(original, candidate);

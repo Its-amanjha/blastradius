@@ -56,6 +56,7 @@ function runTarget(target, args, root) {
     files,
     language: target.language,
     seed: args.seed,
+    operators: target.operators,
   });
   writeJson(path.join(resultsDir, `${target.name}.generated.json`), {
     target: target.name,

@@ -377,7 +377,7 @@ function goCandidates(file, text) {
   return out;
 }
 
-export function generateCandidates({ root, files, language, seed = 1, limit = 0 }) {
+export function generateCandidates({ root, files, language, seed = 1, limit = 0, operators = null }) {
   const byLanguage = {
     typescript: typeScriptCandidates,
     python: pythonCandidates,
@@ -389,6 +389,10 @@ export function generateCandidates({ root, files, language, seed = 1, limit = 0 
   for (const file of files) {
     const text = fs.readFileSync(path.join(root, file), "utf8");
     candidates.push(...generate(file, text));
+  }
+  if (operators && operators.length) {
+    const allowed = new Set(operators);
+    candidates = candidates.filter((candidate) => allowed.has(candidate.operator));
   }
   candidates.sort((a, b) =>
     a.file.localeCompare(b.file) || a.start - b.start || a.operator.localeCompare(b.operator),

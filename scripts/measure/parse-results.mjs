@@ -47,7 +47,9 @@ export function parseJUnitXml(xmlText, root = process.cwd()) {
     const body = m[3] || "";
     const failed = /<failure\b/.test(body) || /<error\b/.test(body);
     const classname = (attrs.classname || "").replace(/\./g, "/");
-    const file = classname ? `${classname}.py` : "";
+    let file = attrs.file;
+    if (!file && classname) file = `${classname}.py`;
+    if (!file && /^tests[./]/.test(attrs.name || "")) file = `${attrs.name.replace(/\./g, "/")}.py`;
     if (failed) failingTests.push({ file: relative(root, file), name: attrs.name || "" });
   }
   if (!suiteAttrs) {
