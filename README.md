@@ -108,6 +108,30 @@ Your test runner is invoked only when you run `br test` or pass `--runner-assist
 
 Using it in hooks and CI: [`docs/usage.md`](docs/usage.md). Data formats: [`docs/CONTRACTS.md`](docs/CONTRACTS.md).
 
+### What "Can't prove" means, per language
+
+blastradius never silently drops a link it can't follow. These are listed under "Can't prove"
+(and in the JSON `unverified` list), so you know where to look by hand:
+
+| Language | Listed as "Can't prove" |
+|---|---|
+| TypeScript / JavaScript | calls through a string key (`obj[key]()`), `import(expr)` and `require(expr)` with a computed path, unresolved relative imports |
+| Python | `getattr(...)` calls, `globals()[...]`, `importlib.import_module(var)`, `exec`/`eval`, `request.getfixturevalue(...)`, overridden or parametrised pytest fixtures, Celery tasks called by name (`.delay()`), method calls on a receiver whose type can't be proven |
+| Go | interface method calls, `reflect` dispatch (`Call`, `MethodByName`, `Method`), `plugin.Open`, `map[string]func` dispatch |
+
+Name-only matches are never presented as facts: they appear as **low** risk with the reason
+"name match only (guess)".
+
+### Degraded mode
+
+A missing toolchain never fails a run. Without Python or Go, that language falls back to reading
+imports line by line: import links become `inferred`, calls become `name-match` guesses, and one
+warning line says so. `br doctor` shows what was found and what to install.
+
+To point blastradius at a specific interpreter or Go binary, set `BLASTRADIUS_PYTHON` or
+`BLASTRADIUS_GO`. When set, they're authoritative: a missing path means "unavailable", which is
+also how you force degraded mode on purpose.
+
 ## Status
 
 | Milestone | State |

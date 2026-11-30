@@ -82,6 +82,29 @@ function childEnv(target, scratch, extra = {}) {
 }
 
 /** Run the full suite once. Returns parsed results and the raw process result. */
+/**
+ * Some suites (werkzeug's live-server tests) leave reloader processes running after the test
+ * command exits. They poll forever, so across 30+ mutants they pile up and eat the CPU. After
+ * each run, stop any process whose executable or command line points inside this scratch copy,
+ * and only those: the scratch path is unique to the harness.
+ */
+export function stopStrays(scratch) {
+  const dir = path.resolve(scratch);
+  if (process.platform === "win32") {
+    const escaped = dir.replace(/'/g, "''");
+    const script = [
+      `$dir = '${escaped}'`,
+      "Get-CimInstance Win32_Process | Where-Object {",
+      "  $_.ProcessId -ne $PID -and (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($dir, 'OrdinalIgnoreCase')) -or",
+      "  ($_.CommandLine -and $_.CommandLine.IndexOf($dir, [StringComparison]::OrdinalIgnoreCase) -ge 0))",
+      "} | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force -ErrorAction Stop } catch {} }",
+    ].join("\n");
+    exec("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], { timeoutMs: 60_000 });
+  } else {
+    exec("pkill", ["-f", dir], { timeoutMs: 30_000 });
+  }
+}
+
 export function runSuite(target, scratch, outFile, timeoutMs = 900_000) {
   const kind = target.runner.kind;
   const cwd = path.join(scratch, target.runner.cwd);
@@ -108,6 +131,7 @@ export function runSuite(target, scratch, outFile, timeoutMs = 900_000) {
     throw new Error(`unsupported runner: ${kind}`);
   }
   const raw = exec(exe, args, { cwd, env, timeoutMs });
+  stopStrays(scratch);
   const text = kind === "go" ? raw.stdout : fs.existsSync(outFile) ? fs.readFileSync(outFile, "utf8") : "";
   let parsed;
   try {
