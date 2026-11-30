@@ -5,11 +5,12 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { run } from "../../core/proc.js";
+import { Cache } from "../../core/cache.js";
 import { goEnv, type GoToolchain } from "./toolchain.js";
 import type { GoListPackage } from "./list.js";
 
@@ -105,21 +106,23 @@ export function brgoCacheDir(): string {
 }
 
 /** sha1 over the sorted helper sources (excluding testdata) and go.mod. */
-export function helperSourcesHash(dir: string): string {
+function helperSources(dir: string): string[] {
   const files: string[] = [];
   function walk(current: string): void {
-    for (const name of readdirSync(current).sort()) {
-      const full = path.join(current, name);
-      const stat = statSync(full);
-      if (stat.isDirectory()) {
-        if (name !== "testdata") walk(full);
-      } else if (name.endsWith(".go") || name === "go.mod") {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory() || entry.isSymbolicLink() && statSync(full).isDirectory()) {
+        if (entry.name !== "testdata") walk(full);
+      } else if (entry.name.endsWith(".go") || entry.name === "go.mod") {
         files.push(full);
       }
     }
   }
   walk(dir);
-  files.sort();
+  return files.sort();
+}
+
+export function helperSourcesHash(dir: string, files = helperSources(dir)): string {
   const hash = createHash("sha1");
   for (const file of files) {
     hash.update(path.relative(dir, file).split(path.sep).join("/"));
@@ -128,6 +131,22 @@ export function helperSourcesHash(dir: string): string {
     hash.update("\0");
   }
   return hash.digest("hex");
+}
+
+/** Check metadata before reading helper contents. The cache is outside the analysed repository. */
+export function cachedHelperHash(dir: string, cacheDir: string): string {
+  const files = helperSources(dir);
+  const stamp = JSON.stringify(files.map(file => {
+    const s = statSync(file);
+    return [file, s.dev, s.ino, s.size, s.mtimeMs, s.ctimeMs];
+  }));
+  const cache = Cache.load(path.join(cacheDir, "sources"));
+  const hit = cache.get("brgo-source@1", dir, stamp);
+  if (typeof hit === "string" && /^[a-f0-9]{40}$/.test(hit)) return hit;
+  const hash = helperSourcesHash(dir, files);
+  cache.set("brgo-source@1", dir, stamp, hash);
+  cache.save();
+  return hash;
 }
 
 export interface BrgoBuild {
@@ -144,24 +163,30 @@ export function ensureBrgo(
   dir: string = helperDir(),
   cacheDir: string = brgoCacheDir(),
   env: NodeJS.ProcessEnv = process.env,
+  hash = cachedHelperHash(dir, cacheDir),
 ): BrgoBuild {
-  const hash = helperSourcesHash(dir);
   const version = (toolchain.version.trim().split(/\s+/)[0] ?? "go").replace(/[^A-Za-z0-9._-]/g, "_");
   const exeName = `brgo-${hash}-${version}${process.platform === "win32" ? ".exe" : ""}`;
   const exe = path.join(cacheDir, exeName);
   if (existsSync(exe)) return { exe, built: false, ms: 0, hash };
   mkdirSync(cacheDir, { recursive: true });
   const began = performance.now();
-  const result = run(toolchain.exe, ["build", "-o", exe, "."], {
-    cwd: dir,
-    env: { ...goEnv(env), GOWORK: "off" },
-    timeoutMs: 180_000,
-  });
-  const ms = performance.now() - began;
-  if (!result.ok || !existsSync(exe)) {
-    throw new Error(`brgo build failed: ${(result.error ?? result.stderr.trim()) || "no binary produced"}`);
+  const temporary = `${exe}.${process.pid}.tmp`;
+  try {
+    const result = run(toolchain.exe, ["build", "-o", temporary, "."], {
+      cwd: dir,
+      env: { ...goEnv(env), GOWORK: "off" },
+      timeoutMs: 180_000,
+    });
+    if (!result.ok || !existsSync(temporary)) {
+      throw new Error(`brgo build failed: ${(result.error ?? result.stderr.trim()) || "no binary produced"}`);
+    }
+    try { renameSync(temporary, exe); }
+    catch (error) { if (!existsSync(exe)) throw error; }
+    return { exe, built: true, ms: performance.now() - began, hash };
+  } finally {
+    rmSync(temporary, { force: true });
   }
-  return { exe, built: true, ms, hash };
 }
 
 /** Send one C4 request and parse the single C4 response. */

@@ -1,6 +1,7 @@
-import { readdirSync } from "node:fs";
+import { lstatSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { run, which } from "../../core/proc.js";
+import type { Cache } from "../../core/cache.js";
 
 /**
  * Python interpreter resolution:
@@ -48,7 +49,17 @@ export function isStoreStub(exePath: string): boolean {
   }
 }
 
-export function resolvePython(env: NodeJS.ProcessEnv = process.env): PythonResolution {
+function executableStamp(exe: string): string | undefined {
+  if (!path.isAbsolute(exe)) return;
+  try {
+    const s = inWindowsApps(exe) ? lstatSync(exe) : statSync(exe);
+    return JSON.stringify([s.dev, s.ino, s.size, s.mtimeMs, s.ctimeMs]);
+  } catch {
+    return undefined;
+  }
+}
+
+export function resolvePython(env: NodeJS.ProcessEnv = process.env, cache?: Cache): PythonResolution {
   const candidates: Array<{ exe: string | null; prefix: string[]; label: string }> = [];
   if (env.BLASTRADIUS_PYTHON) {
     // An explicit override is authoritative: if it does not work, python is reported as
@@ -72,6 +83,15 @@ export function resolvePython(env: NodeJS.ProcessEnv = process.env): PythonResol
       notes.push(`${c.label}: Microsoft Store stub at ${c.exe} (not executed)`);
       continue;
     }
+    const stamp = cache && executableStamp(c.exe);
+    const key = JSON.stringify([c.exe, c.prefix, env.PATH, env.PY_PYTHON, env.PY_PYTHON3, env.VIRTUAL_ENV]);
+    const cached = (stamp && cache?.get("python-toolchain@1", key, stamp)) as
+      { version: string; interpreter: string; stamp: string } | undefined;
+    if (cached && typeof cached.version === "string" && typeof cached.interpreter === "string" &&
+      cached.stamp && executableStamp(cached.interpreter) === cached.stamp) {
+      return { toolchain: { exe: c.exe, prefix: c.prefix, label: c.label, version: cached.version,
+        interpreter: cached.interpreter, store: inWindowsApps(c.exe) }, notes };
+    }
     // -I -S: isolated mode, no site. Probe only; no project code.
     const r = run(c.exe, [...c.prefix, "-I", "-S", "-c", PROBE], { timeoutMs: 10_000 });
     if (!r.ok) {
@@ -79,6 +99,10 @@ export function resolvePython(env: NodeJS.ProcessEnv = process.env): PythonResol
       continue;
     }
     const [version = "?", interpreter = c.exe] = r.stdout.trim().split(/\r?\n/);
+    const interpreterStamp = stamp && executableStamp(interpreter);
+    if (stamp && interpreterStamp) {
+      cache?.set("python-toolchain@1", key, stamp, { version, interpreter, stamp: interpreterStamp });
+    }
     return {
       toolchain: { exe: c.exe, prefix: c.prefix, label: c.label, version, interpreter, store: inWindowsApps(c.exe) },
       notes,

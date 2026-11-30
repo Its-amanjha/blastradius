@@ -459,6 +459,13 @@ class ProcessTests(unittest.TestCase):
         two = self.run_helper(payload)
         self.assertEqual(one.stdout, two.stdout)
 
+    def test_lone_surrogate_in_string_argument_survives_the_json_pipe(self):
+        write(self.root, "surrogate.py", "inspect_value('\\udcff')\n")
+        result = self.run_helper(self.request(["surrogate.py", "b.py"]))
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+        entries = json.loads(result.stdout.decode("utf-8"))["files"]
+        self.assertEqual(entries[1]["calls"][0]["args"][0]["str"], "\udcff")
+
     def test_duplicate_and_unsorted_files_are_normalised(self):
         result = self.run_helper(self.request(["b.py", "a/one.py", "b.py"]))
         document = json.loads(result.stdout.decode("utf-8"))

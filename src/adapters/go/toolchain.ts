@@ -1,6 +1,7 @@
-import { lstatSync } from "node:fs";
+import { lstatSync, statSync } from "node:fs";
 import path from "node:path";
 import { run, which } from "../../core/proc.js";
+import type { Cache } from "../../core/cache.js";
 
 /**
  * Go toolchain resolution. Every go invocation uses GO_ENV: never fetch modules,
@@ -47,7 +48,7 @@ function exists(p: string): boolean {
   }
 }
 
-export function resolveGo(env: NodeJS.ProcessEnv = process.env): GoResolution {
+export function resolveGo(env: NodeJS.ProcessEnv = process.env, cache?: Cache): GoResolution {
   const notes: string[] = [];
   const candidates: Array<{ exe: string; onPath: boolean; label: string }> = [];
   // BLASTRADIUS_GO is authoritative (like BLASTRADIUS_PYTHON): when set, it is the only
@@ -64,12 +65,24 @@ export function resolveGo(env: NodeJS.ProcessEnv = process.env): GoResolution {
   }
 
   for (const c of candidates) {
+    let stamp: string | undefined;
+    if (cache && path.isAbsolute(c.exe)) {
+      try {
+        const s = statSync(c.exe);
+        stamp = JSON.stringify([s.dev, s.ino, s.size, s.mtimeMs, s.ctimeMs]);
+      } catch { /* the probe reports inaccessible candidates */ }
+    }
+    const cachedVersion = stamp && cache?.get("go-toolchain@1", c.exe, stamp);
+    if (typeof cachedVersion === "string" && cachedVersion) {
+      return { toolchain: { exe: c.exe, version: cachedVersion, onPath: c.onPath }, notes };
+    }
     const r = run(c.exe, ["version"], { env: goEnv(env), timeoutMs: 15_000 });
     if (!r.ok) {
       notes.push(`${c.label}: 'go version' failed (${(r.error ?? r.stderr.trim()) || "non-zero exit"})`);
       continue;
     }
     const version = r.stdout.trim().replace(/^go version\s*/, "");
+    if (stamp && version) cache?.set("go-toolchain@1", c.exe, stamp, version);
     return { toolchain: { exe: c.exe, version, onPath: c.onPath }, notes };
   }
   return { toolchain: null, notes };

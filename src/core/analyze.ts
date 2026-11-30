@@ -92,7 +92,7 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters?: readonly Ada
   const cacheDir = path.join(root, ".blastradius");
   const cache = root === requested ? localCache : Cache.load(cacheDir);
   const fileStamps = root === requested ? localStamps : new FileStamps();
-  const ctx: AdapterContext = { root, cacheDir, cache, fileStamps,
+  const ctx: AdapterContext & { diffs?: readonly FileDiff[] } = { root, cacheDir, cache, fileStamps,
     runnerGateOpen: opts.runnerGateOpen, warn };
   const issue = (adapter: Adapter, text: string): void => {
     const messages = issues.get(adapter.id) ?? new Set<string>();
@@ -145,6 +145,7 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters?: readonly Ada
   }
   const dirty = !!repo && (state?.dirty ?? isDirty(root, git));
   const diffs = rawDiffs.filter(diff => !diff.file.startsWith(".blastradius/"));
+  ctx.diffs = diffs;
   if (preflight && root === requested) {
     await preflight;
     // Recheck files Git observed changing while the metadata reads were in flight.

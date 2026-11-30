@@ -7,7 +7,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { pythonAdapter } from "../../../dist/adapters/python/index.js";
-import { makeContext, pythonSkip, removeDir, tempDir, writeTree } from "./harness.mjs";
+import { makeContext, pythonFiles, pythonSkip, removeDir, tempDir, writeTree } from "./harness.mjs";
 
 const skip = await pythonSkip();
 const root = tempDir("br-py-changes-");
@@ -20,6 +20,21 @@ after(() => {
 function diff(file, hunks, status = "modified", oldText) {
   return { file, status, hunks, oldText };
 }
+
+test("module fact batches preserve historical signatures across worktree revisions", { skip }, async () => {
+  const current = "def f(value):\n    return value\n";
+  writeTree(root, { "history.py": current });
+  const files = pythonFiles(root).filter(file => file.path === "history.py");
+  const before = "def f():\n    return 1\n";
+  const hunk = [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1 }];
+  for (const [old, expected] of [[before, "signature"], [current, "body"], [before, "signature"]]) {
+    const diffs = [diff("history.py", hunk, "modified", old)];
+    const ctx = { ...makeContext(root, cacheDir), diffs };
+    await pythonAdapter.moduleGraph(files, ctx);
+    const [changed] = await pythonAdapter.changedSymbols(diffs, ctx);
+    assert.equal(changed?.changeType, expected);
+  }
+});
 
 const CASES = {
   "body.py": {

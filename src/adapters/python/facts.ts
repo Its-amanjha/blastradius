@@ -7,7 +7,9 @@
  */
 
 import { fileURLToPath } from "node:url";
-import type { AdapterContext, FileRef } from "../../core/adapter.js";
+import { createHash } from "node:crypto";
+import path from "node:path";
+import type { AdapterContext, FileDiff, FileRef } from "../../core/adapter.js";
 import { Cache } from "../../core/cache.js";
 import { run } from "../../core/proc.js";
 import type { PythonToolchain } from "./toolchain.js";
@@ -102,7 +104,17 @@ export interface HelperResult {
 }
 
 /** The in-memory fact cache for this process, keyed by absolute path + content hash. */
-const memo = new Map<string, FileFacts>();
+let memo = new WeakMap<AdapterContext, Map<string, FileFacts | null>>();
+const caches = new WeakMap<AdapterContext, Cache>();
+
+export function oldSourcePath(file: string): string {
+  return ".blastradius/history/" + file;
+}
+
+export function historicalSources(diffs: readonly FileDiff[]): Record<string, string> {
+  return Object.fromEntries(diffs.flatMap(diff => diff.oldText === undefined ? [] :
+    [[oldSourcePath(diff.file), diff.oldText]]));
+}
 
 export function memoKey(ref: FileRef): string {
   return `${ref.abs}\u0000${ref.hash}`;
@@ -185,54 +197,70 @@ export function loadFacts(
   refs: FileRef[],
   ctx: AdapterContext,
   livePaths: string[],
+  sources: Record<string, string> = {},
 ): LoadedFacts {
   const out = new Map<string, FileFacts>();
-  const cache = Cache.load(ctx.cacheDir);
+  const cache = ctx.cache ?? caches.get(ctx) ?? Cache.load(ctx.cacheDir);
+  caches.set(ctx, cache);
+  const remembered = memo.get(ctx) ?? new Map<string, FileFacts | null>();
+  memo.set(ctx, remembered);
+  const old = Object.entries(sources).map(([file, text]) => ({
+    abs: path.join(ctx.root, file), path: file, hash: createHash("sha1").update(text).digest("hex"),
+  }));
+  const namespace = (ref: FileRef) => Object.hasOwn(sources, ref.path) ? CACHE_NAMESPACE + ":history" : CACHE_NAMESPACE;
   const misses: FileRef[] = [];
+  const failed: FileRef[] = [];
 
-  for (const ref of refs) {
-    const cached = memo.get(memoKey(ref));
+  for (const ref of [...refs, ...old]) {
+    const cached = remembered.get(memoKey(ref));
+    if (cached === null) {
+      failed.push(ref);
+      continue;
+    }
     if (cached) {
       out.set(ref.path, cached);
       continue;
     }
-    const disk = cache.get(CACHE_NAMESPACE, ref.path, ref.hash);
+    const disk = cache.get(namespace(ref), ref.path, ref.hash);
     const facts = disk === undefined ? null : normaliseFacts(disk);
     if (facts && facts.file === ref.path) {
       out.set(ref.path, facts);
-      memo.set(memoKey(ref), facts);
+      remembered.set(memoKey(ref), facts);
       continue;
     }
     misses.push(ref);
   }
 
   let error: string | null = null;
-  const failed: FileRef[] = [];
   if (misses.length > 0) {
-    const result = runHelper(toolchain, ctx.root, misses.map((ref) => ref.path));
+    const result = runHelper(toolchain, ctx.root, misses.map((ref) => ref.path),
+      Object.fromEntries(misses.filter(ref => Object.hasOwn(sources, ref.path)).map(ref => [ref.path, sources[ref.path]!])));
     if (!result.ok) {
       error = result.error ?? "helper failed";
       failed.push(...misses);
+      for (const ref of misses) remembered.set(memoKey(ref), null);
     } else {
       const byPath = new Map(result.files.map((f) => [f.file, f]));
       for (const ref of misses) {
         const facts = byPath.get(ref.path);
         if (!facts) {
           failed.push(ref);
+          remembered.set(memoKey(ref), null);
           continue;
         }
         out.set(ref.path, facts);
-        memo.set(memoKey(ref), facts);
-        cache.set(CACHE_NAMESPACE, ref.path, ref.hash, facts);
+        remembered.set(memoKey(ref), facts);
+        cache.set(namespace(ref), ref.path, ref.hash, facts);
       }
     }
     if (livePaths.length > 0) cache.prune(CACHE_NAMESPACE, livePaths);
-    cache.save();
+    if (old.length) cache.prune(CACHE_NAMESPACE + ":history", old.map(ref => ref.path));
+    if (!ctx.cache) cache.save();
   }
   return { facts: out, failed, error };
 }
 
 /** Test hook: forget all memoised facts (cache.json still applies). */
 export function clearFactMemo(): void {
-  memo.clear();
+  memo = new WeakMap();
 }

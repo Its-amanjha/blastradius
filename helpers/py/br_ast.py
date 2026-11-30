@@ -697,7 +697,9 @@ def main(argv=None):
         sources = {key.replace("\\", "/"): value for key, value in sources.items()}
 
     document = analyse_request(root, files, sources)
-    sys.stdout.write(json.dumps(document, ensure_ascii=False, separators=(",", ":")) + "\n")
+    # Python literals may contain lone UTF-16 surrogates. Escape non-ASCII
+    # code points so every result can be written to the UTF-8 protocol pipe.
+    sys.stdout.write(json.dumps(document, ensure_ascii=True, separators=(",", ":")) + "\n")
     sys.stdout.flush()
     return 0
 

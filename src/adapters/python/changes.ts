@@ -6,12 +6,14 @@
  * nothing is written to disk and the analysed project is never executed.
  */
 
-import type { AdapterContext, FileDiff } from "../../core/adapter.js";
+import type { AdapterContext, FileDiff, FileRef } from "../../core/adapter.js";
+import path from "node:path";
+import { hashFile } from "../../core/discover.js";
 import type { ChangedSymbol, ChangeType, NodeKind } from "../../core/model.js";
 import { compareStrings } from "../../core/paths.js";
 import { isTestFile } from "./modules.js";
 import type { FileFacts, PyDecl } from "./facts.js";
-import { runHelper } from "./facts.js";
+import { historicalSources, loadFacts, oldSourcePath } from "./facts.js";
 import { nodeKindOf } from "./project.js";
 import type { PythonToolchain } from "./toolchain.js";
 
@@ -125,30 +127,30 @@ function mergeHunks(ranges: Range[]): Range[] {
 }
 
 /**
- * Per-diff facts for the old (from `diff.oldText`) and new (from disk) side, in two helper
- * calls at most.
+ * Per-diff facts for both revisions, reusing the module scan's prepared batch.
  */
 function readFacts(
   toolchain: PythonToolchain,
-  root: string,
+  ctx: AdapterContext,
   diffs: FileDiff[],
+  known?: ReadonlyMap<string, FileRef>,
 ): { old: Map<string, FileFacts>; current: Map<string, FileFacts> } {
   const old = new Map<string, FileFacts>();
   const current = new Map<string, FileFacts>();
-  const sources: Record<string, string> = {};
-  const newPaths: string[] = [];
-
+  const refs = diffs.flatMap(diff => {
+    if (diff.status === "deleted") return [];
+    const ref = known?.get(diff.file);
+    if (ref) return [ref];
+    const abs = path.join(ctx.root, diff.file);
+    const hash = hashFile(abs);
+    return hash ? [{ path: diff.file, abs, hash }] : [];
+  });
+  const { facts } = loadFacts(toolchain, refs, ctx, [], historicalSources(diffs));
   for (const diff of diffs) {
-    if (diff.oldText !== undefined) sources[diff.file] = diff.oldText;
-    if (diff.status !== "deleted") newPaths.push(diff.file);
-  }
-  if (Object.keys(sources).length > 0) {
-    const result = runHelper(toolchain, root, Object.keys(sources), sources);
-    if (result.ok) for (const facts of result.files) old.set(facts.file, facts);
-  }
-  if (newPaths.length > 0) {
-    const result = runHelper(toolchain, root, newPaths);
-    if (result.ok) for (const facts of result.files) current.set(facts.file, facts);
+    const before = facts.get(oldSourcePath(diff.file));
+    const after = facts.get(diff.file);
+    if (before) old.set(diff.file, before);
+    if (after) current.set(diff.file, after);
   }
   return { old, current };
 }
@@ -158,10 +160,11 @@ export function changedSymbolsFor(
   toolchain: PythonToolchain,
   diffs: FileDiff[],
   ctx: AdapterContext,
+  known?: ReadonlyMap<string, FileRef>,
 ): ChangedSymbol[] {
   const py = diffs.filter((diff) => diff.file.endsWith(".py"));
   if (py.length === 0) return [];
-  const { old, current } = readFacts(toolchain, ctx.root, py);
+  const { old, current } = readFacts(toolchain, ctx, py, known);
   const out: ChangedSymbol[] = [];
 
   for (const diff of py) {

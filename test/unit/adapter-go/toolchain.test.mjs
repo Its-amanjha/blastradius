@@ -1,11 +1,11 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { createGoAdapter } from "../../../dist/adapters/go/index.js";
-import { brgoInput, ensureBrgo, helperDir, helperSourcesHash } from "../../../dist/adapters/go/brgo.js";
+import { brgoInput, cachedHelperHash, ensureBrgo, helperDir, helperSourcesHash } from "../../../dist/adapters/go/brgo.js";
 import { goList } from "../../../dist/adapters/go/list.js";
 import { resolveGo } from "../../../dist/adapters/go/toolchain.js";
 
@@ -24,6 +24,18 @@ function temp(prefix) {
 // would rebuild the helper several times and makes the suite slow and flaky.
 const SHARED_CACHE = temp("brgo-shared ");
 after(() => rmSync(SHARED_CACHE, { recursive: true, force: true }));
+
+test("helper source fingerprint is reused and invalidated when a source changes", t => {
+  const root = temp("brgo-source-stamp ");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const cache = path.join(root, "cache");
+  const source = path.join(root, "main.go");
+  writeFileSync(source, "package main\n");
+  const original = cachedHelperHash(root, cache);
+  assert.equal(cachedHelperHash(root, cache), original);
+  writeFileSync(source, "package main\nfunc main() {}\n");
+  assert.notEqual(cachedHelperHash(root, cache), original);
+});
 
 function goFiles(dir, out = [], root = dir) {
   for (const name of readdirSync(dir).sort()) {

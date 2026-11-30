@@ -10,6 +10,7 @@
  */
 
 import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import type {
@@ -21,13 +22,14 @@ import type {
 } from "../../core/adapter.js";
 import type { ChangedSymbol, Graph, GraphNode } from "../../core/model.js";
 import { compareStrings } from "../../core/paths.js";
+import { Cache } from "../../core/cache.js";
 import {
-  brgoCacheDir, brgoInput, callBrgo, ensureBrgo, helperDir,
+  brgoCacheDir, brgoInput, cachedHelperHash, callBrgo, ensureBrgo, helperDir,
   type BrgoDeclaration, type BrgoRequest,
 } from "./brgo.js";
 import { degradedGoGraph } from "./degraded.js";
 import { brgoGraph, declarationKind } from "./graph.js";
-import { goList, importDir, packageId, readModule, relPosix, type GoListPackage, type GoModule } from "./list.js";
+import { goList, importDir, packageId, readModule, relPosix, type GoListPackage, type GoListResult, type GoModule } from "./list.js";
 import { resolveGo, type GoToolchain } from "./toolchain.js";
 
 export interface GoAdapterOptions {
@@ -37,6 +39,7 @@ export interface GoAdapterOptions {
 }
 
 const cmp = compareStrings;
+const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 function emptyGraph(): Graph {
   return { nodes: [], edges: [], unverified: [] };
@@ -138,8 +141,6 @@ function moduleGraphFromList(
   root: string,
   goFiles: FileRef[],
   listed: { packages: GoListPackage[]; module: GoModule },
-  warn: (message: string) => void,
-  env: NodeJS.ProcessEnv,
 ): Graph {
   const nodes: GraphNode[] = [];
   const edges: Graph["edges"] = [];
@@ -196,9 +197,6 @@ function moduleGraphFromList(
     }
   }
 
-  if (packages.some((pkg) => pkg.Error !== undefined) || hasMissingExternal(packages, listed.module, root, env)) {
-    warn("module cache cold; external packages not analysed");
-  }
   nodes.sort((a, b) => cmp(a.id, b.id));
   edges.sort((a, b) =>
     cmp(a.from, b.from) || cmp(a.to, b.to) || cmp(a.kind, b.kind) || cmp(a.file, b.file) || a.line - b.line,
@@ -280,9 +278,88 @@ function readText(root: string, file: string): string | undefined {
   }
 }
 
+function goConfig(root: string, env: NodeJS.ProcessEnv): { values: unknown[]; cacheable: boolean } {
+  const mod = readText(root, "go.mod");
+  const values: unknown[] = [mod, ...["go.sum", "vendor/modules.txt"].map(file => readText(root, file))];
+  const configHome = process.platform === "win32" ? env.APPDATA : env.XDG_CONFIG_HOME ?? path.join(os.homedir(), ".config");
+  const goenv = env.GOENV && env.GOENV !== "off" ? env.GOENV : configHome && path.join(configHome, "go", "env");
+  const envFile = env.GOENV !== "off" && goenv ? path.resolve(root, goenv) : undefined;
+  const config = envFile ? readText(path.dirname(envFile), path.basename(envFile)) : undefined;
+  values.push(config);
+  const setting = env.GOWORK ?? /^GOWORK=(.+)$/m.exec(config ?? "")?.[1]?.trim();
+  let work: string | undefined;
+  if (setting && setting !== "off" && setting !== "auto") work = setting;
+  else if (setting !== "off") {
+    for (let dir = root; ; dir = path.dirname(dir)) {
+      const file = path.join(dir, "go.work");
+      if (existsSync(file)) { work = file; break; }
+      if (path.dirname(dir) === dir) break;
+    }
+  }
+  // A workspace or local replacement can change package metadata through
+  // files outside this project's inventory.
+  const localReplacement = /=>\s+["`]?(?:\.\.?[/\\]|[/\\]|[a-z]:)/i.test(mod ?? "");
+  return { values, cacheable: !work && !localReplacement };
+}
+
 /** Create a Go adapter bound to a specific environment (tests pass a fresh env object). */
 export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: GoAdapterOptions = {}): Adapter {
   const cacheDir = options.cacheDir ?? brgoCacheDir();
+  const runs = new WeakMap<AdapterContext, {
+    cache: Cache;
+    resolution?: ReturnType<typeof resolveGo>;
+    listed?: GoListResult;
+    inventory?: string;
+    inventoryCacheable?: boolean;
+    exe?: string;
+    helperHash?: string;
+  }>();
+  function state(ctx: AdapterContext) {
+    let run = runs.get(ctx);
+    if (!run) {
+      run = { cache: ctx.cache ?? Cache.load(ctx.cacheDir) };
+      runs.set(ctx, run);
+    }
+    return run;
+  }
+  function toolchainFor(ctx?: AdapterContext) {
+    if (!ctx) return resolveGo(env);
+    const run = state(ctx);
+    return run.resolution ??= resolveGo(env, run.cache);
+  }
+  function listedFor(ctx: AdapterContext, toolchain: GoToolchain, files?: readonly FileRef[]) {
+    const run = state(ctx);
+    if (files) {
+      const config = goConfig(ctx.root, env);
+      const key = digest([ctx.root, toolchain, Object.entries(env).filter(([name]) =>
+        /^(?:GO|CGO|CC$|CXX$)/i.test(name)).sort(), config.values, files.map(file => [file.path, file.hash]).sort()]);
+      if (!config.cacheable || key !== run.inventory) {
+        const hit = config.cacheable ? run.cache.get("go-list@1", "workspace", key) as GoListResult | undefined : undefined;
+        const result = hit?.ok && Array.isArray(hit.packages) ? hit : goList(ctx.root, toolchain, env);
+        run.inventoryCacheable = config.cacheable && result.ok && !!result.module &&
+          result.packages.length > 0 && !result.packages.some(pkg => pkg.Error);
+        if (result !== hit && run.inventoryCacheable) {
+          run.cache.set("go-list@1", "workspace", key, result);
+          if (!ctx.cache) run.cache.save();
+        }
+        run.listed = result;
+        run.inventory = key;
+      }
+    }
+    return run.listed ?? goList(ctx.root, toolchain, env);
+  }
+  function binary(ctx: AdapterContext, toolchain: GoToolchain) {
+    const run = state(ctx);
+    return run.exe ??= ensureBrgo(toolchain, options.helperDir ?? helperDir(), cacheDir, env, helperHash(ctx)).exe;
+  }
+  function helperHash(ctx: AdapterContext): string | undefined {
+    const run = state(ctx);
+    try {
+      return run.helperHash ??= cachedHelperHash(options.helperDir ?? helperDir(), cacheDir);
+    } catch {
+      return undefined;
+    }
+  }
 
   function symbolGraph(
     targets: readonly string[],
@@ -290,14 +367,21 @@ export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: G
     ctx: AdapterContext,
     toolchain: GoToolchain,
   ): Graph {
-    const listed = goList(ctx.root, toolchain, env);
+    const listed = listedFor(ctx, toolchain);
     const module = listed.module;
     if (!listed.ok || !module || listed.packages.length === 0) return emptyGraph();
     const packages = relevantPackages(targets, candidates, listed.packages, module);
     if (packages.length === 0) return emptyGraph();
+    const run = state(ctx);
+    const hash = helperHash(ctx);
+    const cacheKey = hash && run.inventoryCacheable && digest([run.inventory, hash]);
+    const requestKey = digest(packages.map(pkg => pkg.ImportPath));
+    const saved = cacheKey ? run.cache.get("go-symbols@1", "workspace", cacheKey) as Record<string, Graph> | undefined : undefined;
+    const hit = saved?.[requestKey];
+    if (hit && Array.isArray(hit.nodes) && Array.isArray(hit.edges) && Array.isArray(hit.unverified)) return hit;
     let exe: string;
     try {
-      exe = ensureBrgo(toolchain, options.helperDir ?? helperDir(), cacheDir, env).exe;
+      exe = binary(ctx, toolchain);
     } catch (error) {
       ctx.warn(`brgo unavailable: ${error instanceof Error ? error.message : String(error)}`);
       return emptyGraph();
@@ -308,7 +392,14 @@ export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: G
       packages: packages.map((pkg) => brgoInput(pkg, module.path)),
     };
     try {
-      return brgoGraph(ctx.root, callBrgo(exe, request, env), packages, module);
+      const graph = brgoGraph(ctx.root, callBrgo(exe, request, env), packages, module);
+      if (cacheKey) {
+        const results = { ...saved, [requestKey]: graph };
+        for (const key of Object.keys(results).slice(0, -8)) delete results[key];
+        run.cache.set("go-symbols@1", "workspace", cacheKey, results);
+        if (!ctx.cache) run.cache.save();
+      }
+      return graph;
     } catch (error) {
       ctx.warn(`brgo analysis failed: ${error instanceof Error ? error.message : String(error)}`);
       return emptyGraph();
@@ -318,8 +409,8 @@ export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: G
   return {
     id: "go",
     claims: (p) => p.endsWith(".go"),
-    async capabilities() {
-      const { toolchain, notes } = resolveGo(env);
+    async capabilities(ctx) {
+      const { toolchain, notes } = toolchainFor(ctx);
       if (!toolchain) {
         return {
           fidelity: "low",
@@ -337,22 +428,35 @@ export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: G
     },
     async moduleGraph(files, ctx) {
       const goFiles = files.filter((file) => file.path.endsWith(".go"));
-      const { toolchain } = resolveGo(env);
+      const { toolchain } = toolchainFor(ctx);
       if (!toolchain) return degradedGoGraph(ctx.root, goFiles, ctx.warn);
-      const listed = goList(ctx.root, toolchain, env);
+      const listed = listedFor(ctx, toolchain, goFiles);
       if (!listed.ok || !listed.module || listed.packages.length === 0) {
         return degradedGoGraph(ctx.root, goFiles, ctx.warn);
       }
-      return moduleGraphFromList(ctx.root, goFiles, { packages: listed.packages, module: listed.module }, ctx.warn, env);
+      if (listed.packages.some(pkg => pkg.Error !== undefined) ||
+        hasMissingExternal(listed.packages, listed.module, ctx.root, env)) {
+        ctx.warn("module cache cold; external packages not analysed");
+      }
+      const run = state(ctx);
+      const key = run.inventoryCacheable ? run.inventory : undefined;
+      const prior = key ? run.cache.get("go-modules@1", "workspace", key) as Graph | undefined : undefined;
+      if (prior && Array.isArray(prior.nodes) && Array.isArray(prior.edges) && Array.isArray(prior.unverified)) return prior;
+      const graph = moduleGraphFromList(ctx.root, goFiles, { packages: listed.packages, module: listed.module });
+      if (key) {
+        run.cache.set("go-modules@1", "workspace", key, graph);
+        if (!ctx.cache) run.cache.save();
+      }
+      return graph;
     },
     async resolveUses(targets, candidates, ctx) {
-      const { toolchain } = resolveGo(env);
+      const { toolchain } = toolchainFor(ctx);
       if (!toolchain) return emptyGraph();
       return symbolGraph(targets, candidates, ctx, toolchain);
     },
     async changedSymbols(diffs, ctx) {
       if (diffs.length === 0) return [];
-      const { toolchain } = resolveGo(env);
+      const { toolchain } = toolchainFor(ctx);
       const module = readModule(ctx.root);
       if (!toolchain || !module) return [];
 
@@ -367,10 +471,14 @@ export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: G
         if (diff.oldText !== undefined) oldTexts.set(file, diff.oldText);
       }
       if (newTexts.size === 0) return [];
+      const run = state(ctx);
+      const changeKey = digest([module.path, toolchain, helperHash(ctx), diffs, [...newTexts]]);
+      const hit = run.cache.get("go-changes@1", "worktree", changeKey);
+      if (Array.isArray(hit)) return hit as ChangedSymbol[];
 
       let exe: string;
       try {
-        exe = ensureBrgo(toolchain, options.helperDir ?? helperDir(), cacheDir, env).exe;
+        exe = binary(ctx, toolchain);
       } catch {
         return [];
       }
@@ -417,7 +525,10 @@ export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: G
           });
         }
       }
-      return out.sort((a, b) => cmp(a.file, b.file) || a.line - b.line || cmp(a.id, b.id));
+      out.sort((a, b) => cmp(a.file, b.file) || a.line - b.line || cmp(a.id, b.id));
+      run.cache.set("go-changes@1", "worktree", changeKey, out);
+      if (!ctx.cache) run.cache.save();
+      return out;
     },
     async testSelector(): Promise<TestSelector> {
       return {

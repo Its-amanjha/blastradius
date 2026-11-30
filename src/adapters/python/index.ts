@@ -1,10 +1,10 @@
-import type { Adapter, AdapterContext, FileRef } from "../../core/adapter.js";
+import type { Adapter, AdapterContext, FileDiff, FileRef } from "../../core/adapter.js";
 import type { Confidence, Graph, GraphEdge, GraphNode, NodeId, Unverified } from "../../core/model.js";
 import { compareStrings } from "../../core/paths.js";
 import { changedSymbolsFor } from "./changes.js";
 import { degradedModuleGraph, degradedResolveUses, sortDegraded } from "./degraded.js";
 import { collectEntries, readProjectMeta } from "./entries.js";
-import { loadFacts, type PyImport } from "./facts.js";
+import { historicalSources, loadFacts, type PyImport } from "./facts.js";
 import { isTestFile, ModuleIndex, type ModuleInfo } from "./modules.js";
 import { Project } from "./project.js";
 import { guessFromOtherFiles, makeTargets, resolveSymbols } from "./resolve.js";
@@ -16,9 +16,16 @@ import { resolvePython } from "./toolchain.js";
  */
 
 /** Module index + file refs remembered from the last `moduleGraph`, used by `resolveUses`. */
-const projects = new Map<string, { index: ModuleIndex; refs: Map<string, FileRef> }>();
+const projects = new WeakMap<AdapterContext, { index: ModuleIndex; refs: Map<string, FileRef> }>();
+const resolutions = new WeakMap<AdapterContext, ReturnType<typeof resolvePython>>();
 const warned = new WeakSet<AdapterContext>();
 
+function interpreterFor(ctx?: AdapterContext) {
+  if (!ctx) return resolvePython();
+  const resolution = resolutions.get(ctx) ?? resolvePython(process.env, ctx.cache);
+  resolutions.set(ctx, resolution);
+  return resolution;
+}
 function warnDegraded(ctx: AdapterContext, why: string): void {
   if (warned.has(ctx)) return;
   warned.add(ctx);
@@ -44,17 +51,17 @@ function importTargets(index: ModuleIndex, file: string, imp: PyImport): ModuleI
 }
 
 function remember(ctx: AdapterContext, index: ModuleIndex, files: FileRef[]): void {
-  const refs = projects.get(ctx.root)?.refs ?? new Map<string, FileRef>();
+  const refs = projects.get(ctx)?.refs ?? new Map<string, FileRef>();
   for (const ref of files) refs.set(ref.path, ref);
-  projects.set(ctx.root, { index, refs });
+  projects.set(ctx, { index, refs });
 }
 
 export const pythonAdapter: Adapter = {
   id: "python",
   claims: (p) => p.endsWith(".py"),
 
-  async capabilities() {
-    const { toolchain, notes } = resolvePython();
+  async capabilities(ctx) {
+    const { toolchain, notes } = interpreterFor(ctx);
     if (!toolchain) {
       return {
         fidelity: "low",
@@ -74,7 +81,7 @@ export const pythonAdapter: Adapter = {
 
   /** Cheap tier: file nodes + `imports` edges. One helper process for all cache misses. */
   async moduleGraph(files: FileRef[], ctx: AdapterContext): Promise<Graph> {
-    const { toolchain } = resolvePython();
+    const { toolchain } = interpreterFor(ctx);
     if (!toolchain) {
       warnDegraded(ctx, "python unavailable");
       return sortDegraded(degradedModuleGraph(files, ctx.root));
@@ -82,8 +89,10 @@ export const pythonAdapter: Adapter = {
 
     const index = ModuleIndex.build(files.map((f) => f.path));
     remember(ctx, index, files);
-    const loaded = loadFacts(toolchain, files, ctx, files.map((f) => f.path));
-    if (files.length > 0 && loaded.failed.length === files.length) {
+    const diffs = (ctx as AdapterContext & { diffs?: readonly FileDiff[] }).diffs ?? [];
+    const loaded = loadFacts(toolchain, files, ctx, files.map((f) => f.path),
+      historicalSources(diffs.filter(diff => diff.file.endsWith(".py"))));
+    if (files.length > 0 && !files.some(file => loaded.facts.has(file.path))) {
       warnDegraded(ctx, `analysis helper failed (${loaded.error ?? "no output"})`);
       return sortDegraded(degradedModuleGraph(files, ctx.root));
     }
@@ -150,14 +159,14 @@ export const pythonAdapter: Adapter = {
 
   /** Symbol tier: declarations, calls, inheritance, fixtures, entries for the candidate files. */
   async resolveUses(targets: NodeId[], candidates: FileRef[], ctx: AdapterContext): Promise<Graph> {
-    const { toolchain } = resolvePython();
+    const { toolchain } = interpreterFor(ctx);
     const targetSet = makeTargets(targets);
     if (!toolchain) {
       warnDegraded(ctx, "python unavailable");
       return sortDegraded(degradedResolveUses(candidates, ctx.root, targetSet));
     }
 
-    const remembered = projects.get(ctx.root);
+    const remembered = projects.get(ctx);
     const index = remembered?.index ?? ModuleIndex.build(candidates.map((f) => f.path));
     const refs = remembered?.refs ?? new Map(candidates.map((f) => [f.path, f] as const));
     remember(ctx, index, candidates);
@@ -188,13 +197,13 @@ export const pythonAdapter: Adapter = {
   },
 
   async changedSymbols(diffs, ctx) {
-    const { toolchain } = resolvePython();
+    const { toolchain } = interpreterFor(ctx);
     if (!toolchain) {
       warnDegraded(ctx, "python unavailable");
       return [];
     }
     try {
-      return changedSymbolsFor(toolchain, diffs, ctx);
+      return changedSymbolsFor(toolchain, diffs, ctx, projects.get(ctx)?.refs);
     } catch (err) {
       ctx.warn(`python: changedSymbols failed (${(err as Error).message})`);
       return [];
