@@ -54,6 +54,43 @@ export interface ResolveOptions {
 }
 
 /**
+ * A name-match guess is only ever a guess about a *free* name. A name that is a parameter, bound
+ * by an import, assigned in the file or declared inside another function cannot be this symbol,
+ * so no guess is made. Keeps the guess bucket precise on real code (`app(...)` where `app` is a
+ * parameter, `patch(...)` from `unittest.mock`, `handler(...)` next to a nested `handler`).
+ */
+function nameMatchAllowed(
+  project: Project,
+  file: string,
+  facts: FileFacts,
+  scope: string,
+  name: string,
+  target: NodeId,
+): boolean {
+  const hash = target.lastIndexOf("#");
+  if (hash < 0) return false;
+  if (target.slice(hash + 1).includes(".<locals>.")) return false;
+  if (scope !== "<module>") {
+    const owner = project.declsOf(file).get(scope);
+    if (owner && owner.decl.params.includes(name)) return false;
+  }
+  if (project.bindingsOf(file).has(name)) return false;
+  if (importedHere(facts, name)) return false;
+  return !facts.assigns.some((assign) => assign.name === name);
+}
+
+/** True when `name` is bound by an import statement, resolvable or not (`from unittest.mock import patch`). */
+function importedHere(facts: FileFacts, name: string): boolean {
+  for (const imp of facts.imports) {
+    for (const imported of imp.names) {
+      const key = imported.asname ?? imported.name.split(".")[0]!;
+      if (key === name || imported.name === name) return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Name-match guesses from files outside the candidate set. A guess comes, by definition, from a
  * file that does not import the target's module, so the import-based candidate set never
  * contains it. Only unresolved bare calls whose name matches a target produce an edge.
@@ -68,6 +105,7 @@ export function guessFromOtherFiles(project: Project, others: FileRef[], targets
       const ids = targets.byName.get(callee);
       if (!ids || resolveCallee(project, ref.path, call.scope, callee)) continue;
       for (const id of ids) {
+        if (!nameMatchAllowed(project, ref.path, facts, call.scope, callee, id)) continue;
         const targetFile = id.slice(0, id.lastIndexOf("#"));
         if (targetFile === ref.path || project.importsFile(ref.path, targetFile)) continue;
         project.addEdge({
@@ -188,6 +226,7 @@ function resolveCalls(
       for (const id of targets.byName.get(callee) ?? []) {
         const hash = id.lastIndexOf("#");
         if (hash < 0) continue;
+        if (!nameMatchAllowed(project, file, facts, call.scope, callee, id)) continue;
         const targetFile = id.slice(0, hash);
         if (targetFile === file) continue;
         if (project.importsFile(file, targetFile)) continue;
