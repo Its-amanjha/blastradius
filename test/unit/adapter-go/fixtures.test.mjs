@@ -34,8 +34,11 @@ async function graphFor(name) {
   const warnings = [];
   const ctx = { root, cacheDir: CACHE, runnerGateOpen: false, warn: (message) => warnings.push(message) };
   const adapter = createGoAdapter(process.env, { cacheDir: CACHE });
+  const expected = JSON.parse(readFileSync(path.join(root, "expected.json"), "utf8"));
+  const change = expected.scenarios?.[0]?.change;
+  const targets = change ? [`${change.file}#${change.symbol}`] : [];
   const module = await adapter.moduleGraph(files, ctx);
-  const symbol = await adapter.resolveUses(["internal/cart/cart.go#Total"], files, ctx);
+  const symbol = await adapter.resolveUses(targets, files, ctx);
   const nodes = new Map([...module.nodes, ...symbol.nodes].map((node) => [node.id, node]));
   const edges = new Map([...module.edges, ...symbol.edges].map((edge) => [edgeKey(edge), edge]));
   const entries = [...nodes.values()]
@@ -47,11 +50,19 @@ async function graphFor(name) {
     edges,
     entries,
     unverified: symbol.unverified,
-    expected: JSON.parse(readFileSync(path.join(root, "expected.json"), "utf8")),
+    expected,
   };
 }
 
-for (const name of ["go-basic", "go-checkout"]) {
+for (const name of [
+  "go-basic",
+  "go-checkout",
+  "go-regress-deleted-func",
+  "go-regress-type-in-signature",
+  "go-regress-two-hunk-change",
+  "go-regress-test-registration",
+  "go-regress-tests-total",
+]) {
   test(`${name}: nodes, edges, entries and unverified match expected.json exactly`, { skip: goSkip }, async () => {
     const { nodes, edges, entries, unverified, expected, warnings } = await graphFor(name);
     assert.deepEqual(warnings, [], "toolchain fixtures must not degrade");
@@ -99,6 +110,22 @@ for (const name of ["go-basic", "go-checkout"]) {
     }
   });
 }
+
+test("unverified sites are limited to candidate files", { skip: goSkip }, async () => {
+  const root = path.join(FIXTURES, "go-basic");
+  const files = goFiles(root);
+  const messages = [];
+  const ctx = { root, cacheDir: CACHE, runnerGateOpen: false, warn: (message) => messages.push(message) };
+  const adapter = createGoAdapter(process.env, { cacheDir: CACHE });
+  const all = await adapter.resolveUses(["internal/cart/cart.go#Total"], files, ctx);
+  assert.deepEqual(
+    all.unverified.map((item) => [item.file, item.line]),
+    [["internal/api/api.go", 19], ["internal/api/api.go", 25]],
+  );
+  const cartOnly = files.filter((file) => file.path.startsWith("internal/cart/"));
+  const scoped = await adapter.resolveUses(["internal/cart/cart.go#Total"], cartOnly, ctx);
+  assert.deepEqual(scoped.unverified, [], "sites outside the candidate set must not be reported");
+});
 
 test("both granularities: package nodes coexist with symbol nodes and never rename a package as a function", { skip: goSkip }, async () => {
   const { nodes } = await graphFor("go-checkout");

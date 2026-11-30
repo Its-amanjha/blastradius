@@ -1,13 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
 import { createGoAdapter } from "../../../dist/adapters/go/index.js";
 import { resolveGo } from "../../../dist/adapters/go/toolchain.js";
 
 // changedSymbols needs the real helper; the degraded CI job sets BLASTRADIUS_GO to a missing path.
 const goSkip = resolveGo().toolchain ? false : "go toolchain unavailable";
+const FIXTURES = fileURLToPath(new URL("../../fixtures", import.meta.url));
 
 async function runCase(name, input) {
   const root = mkdtempSync(path.join(tmpdir(), `brgo-changed-${name} `));
@@ -96,6 +98,63 @@ for (const entry of cases) {
     assert.equal(got.language, "go");
   });
 }
+
+async function fromFixture(name, edit) {
+  const root = mkdtempSync(path.join(tmpdir(), `brgo-regress-${name} `));
+  const cacheDir = path.join(root, "cache");
+  try {
+    cpSync(path.join(FIXTURES, name), root, { recursive: true });
+    return { root, cacheDir, ...edit(root) };
+  } catch (error) {
+    rmSync(root, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+test("deleted function inside a modified file maps to oldText and is reported as deleted", { skip: goSkip }, async () => {
+  const { root, cacheDir, file, oldText, hunks } = await fromFixture("go-regress-deleted-func", (root) => {
+    const file = "calc/calc.go";
+    const oldText = readFileSync(path.join(root, file), "utf8");
+    writeFileSync(path.join(root, file), oldText.replace(/\nfunc mul[\s\S]*$/, "\n"));
+    return { file, oldText, hunks: [{ oldStart: 8, oldLines: 3, newStart: 8, newLines: 0 }] };
+  });
+  try {
+    const adapter = createGoAdapter(process.env, { cacheDir });
+    const ctx = { root, cacheDir, runnerGateOpen: false, warn: () => {} };
+    const out = await adapter.changedSymbols([{ file, status: "modified", hunks, oldText }], ctx);
+    assert.deepEqual(out.map((item) => ({ id: item.id, symbol: item.symbol, line: item.line, changeType: item.changeType })), [
+      { id: "calc/calc.go#mul", symbol: "mul", line: 8, changeType: "deleted" },
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("two hunks inside one declaration produce one changed symbol", { skip: goSkip }, async () => {
+  const { root, cacheDir, file, oldText, hunks } = await fromFixture("go-regress-two-hunk-change", (root) => {
+    const file = "shape/shape.go";
+    const current = readFileSync(path.join(root, file), "utf8");
+    const oldText = current.replace('return "empty"', 'return "blank"').replace('return "rectangle"', 'return "box"');
+    assert.notEqual(oldText, current);
+    return {
+      file,
+      oldText,
+      hunks: [6, 14].map((line) => ({ oldStart: line, oldLines: 1, newStart: line, newLines: 1 })),
+    };
+  });
+  try {
+    const adapter = createGoAdapter(process.env, { cacheDir });
+    const ctx = { root, cacheDir, runnerGateOpen: false, warn: () => {} };
+    const out = await adapter.changedSymbols([{ file, status: "modified", hunks, oldText }], ctx);
+    assert.equal(out.length, 1, JSON.stringify(out));
+    assert.deepEqual(
+      { id: out[0].id, changeType: out[0].changeType, hunks: out[0].hunks },
+      { id: "shape/shape.go#Describe", changeType: "body", hunks: [[6, 6], [14, 14]] },
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("testSelector claims only _test.go and emits no runner commands", async () => {
   const adapter = createGoAdapter();
