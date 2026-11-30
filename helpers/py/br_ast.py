@@ -20,7 +20,7 @@ import sys
 import tokenize
 
 HELPER = "br_ast"
-VERSION = 1
+VERSION = 2
 
 
 class _SourceError(Exception):
@@ -249,6 +249,7 @@ class Collector(ast.NodeVisitor):
         self.decls = []
         self.imports = []
         self.calls = []
+        self.subscripts = []
         self.assigns = []
         self.dynamic = []
         self.dunder_all = []
@@ -487,6 +488,16 @@ class Collector(ast.NodeVisitor):
     def visit_Subscript(self, node):
         if _is_globals_call(node.value):
             self._dynamic(node, "globals-subscript")
+        elif isinstance(node.ctx, ast.Load):
+            target = expr_text(node.value)
+            if target is not None:
+                # `x[k]` reads through `type(x).__getitem__`; the Node side resolves the type.
+                self.subscripts.append({
+                    "line": node.lineno,
+                    "_col": node.col_offset,
+                    "scope": self._scope(),
+                    "target": target,
+                })
         self.generic_visit(node)
 
     # -- assignments --------------------------------------------------------
@@ -545,6 +556,7 @@ def collect(text, filename):
         "decls": _sorted(collector.decls),
         "imports": _sorted(collector.imports),
         "calls": _sorted(collector.calls),
+        "subscripts": _sorted(collector.subscripts),
         "assigns": _sorted(collector.assigns),
         "dunderAll": list(collector.dunder_all),
         "dunderAllLine": collector.dunder_all_line,
@@ -561,6 +573,7 @@ def empty_entry(file):
         "decls": [],
         "imports": [],
         "calls": [],
+        "subscripts": [],
         "assigns": [],
         "dunderAll": [],
         "dunderAllLine": None,

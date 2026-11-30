@@ -99,6 +99,7 @@ export function resolveSymbols(project: Project, candidates: FileRef[], options:
     if (!facts || facts.error !== null) continue;
     resolveExtends(project, ref.path, emit);
     resolveCalls(project, ref.path, facts, options.targets, emit);
+    resolveSubscripts(project, ref.path, facts, emit);
   }
   if (options.fixtures) resolveFixtures(project, candidates, emit);
 }
@@ -214,6 +215,31 @@ function resolveReferences(
       confidence: target.confidence,
       file,
       line: call.line,
+    });
+  }
+}
+
+/** `x[k]` where `x` is a known project class calls `Class.__getitem__`. */
+function resolveSubscripts(
+  project: Project,
+  file: string,
+  facts: FileFacts,
+  emit: (edge: GraphEdge) => void,
+): void {
+  for (const sub of facts.subscripts) {
+    if (sub.scope === "<module>") continue;
+    if (sub.target.includes(".")) continue; // an attribute read: the owner's type is unknown
+    const owner = project.assignedClass(file, sub.target);
+    if (!owner) continue;
+    const member = project.decl(owner.file, `${owner.qualname}.__getitem__`);
+    if (!member) continue;
+    emit({
+      from: nodeIdOf(project, file, sub.scope),
+      to: member.id,
+      kind: "calls",
+      confidence: "inferred",
+      file,
+      line: sub.line,
     });
   }
 }

@@ -91,6 +91,7 @@ These fields are **additions** to C3, not replacements; every C3 field keeps its
 | `decls[].decoratorLines` | Line number of each decorator, in source order — the registration site of a route/task entry (`@router.post` lives one line above the `def`). |
 | `dunderAllLine` | Line of the first `__all__` assignment (`null` when absent) — the registration site of a `public-api` entry. |
 | `mainBlockLine` | Line of the module-level `if __name__ == "__main__":` (`null` when absent) — the registration site of a `cli` entry. |
+| `subscripts` | Reads through `__getitem__`: `[{"line", "scope", "target"}]`, `target` being the dotted text of the value read (`x` in `x[k]`). Subscript *assignments* (`x[k] = v`, which would be `__setitem__`) are not listed. Annotation subscripts (`list[int]`) are listed too and are simply ignored by the adapter when the target is not a project class. Used to link `x[k]` to `Class.__getitem__` when the adapter knows the class of `x`. |
 
 ## Tests
 

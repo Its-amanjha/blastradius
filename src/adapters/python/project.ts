@@ -338,6 +338,20 @@ export class Project {
     return null;
   }
 
+  /** Class of a module-level `name = SomeClass(...)` assignment, when it is a project class. */
+  assignedClass(file: string, name: string): ResolvedName | null {
+    const facts = this.factsOf(file);
+    if (!facts || facts.error !== null) return null;
+    for (const assign of facts.assigns) {
+      if (assign.name !== name) continue;
+      const resolved = this.resolveName(file, assign.value);
+      if (!resolved) continue;
+      const info = this.decl(resolved.file, resolved.qualname);
+      if (info && info.decl.kind === "class") return resolved;
+    }
+    return null;
+  }
+
   /** Base class declarations of `qualname` that live in the project. */
   baseClasses(file: string, qualname: string): ResolvedName[] {
     const info = this.decl(file, qualname);

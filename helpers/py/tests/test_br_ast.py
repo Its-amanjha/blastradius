@@ -287,6 +287,21 @@ class CallTests(unittest.TestCase):
         self.assertEqual(facts["calls"][0]["scope"], "f")
         self.assertIn("subscript-call", [d["reason"] for d in facts["dynamic"]])
 
+    def test_subscript_reads_are_listed_with_their_target(self):
+        facts = facts_of(
+            "_default = Store()\n"
+            "def read(key):\n"
+            "    return _default[key]\n"
+        )
+        self.assertEqual(
+            [(s["line"], s["scope"], s["target"]) for s in facts["subscripts"]],
+            [(3, "read", "_default")],
+        )
+
+    def test_subscript_writes_are_not_getitem_reads(self):
+        facts = facts_of("def put(store, key):\n    store[key] = 1\n    return store[key]\n")
+        self.assertEqual([(s["line"], s["target"]) for s in facts["subscripts"]], [(3, "store")])
+
     def test_decorator_calls_are_module_scope(self):
         facts = facts_of("@app.route('/x')\ndef handler(): pass\n")
         calls = [(c["line"], c["scope"], c["callee"]) for c in facts["calls"]]
@@ -441,7 +456,7 @@ class ProcessTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
         document = json.loads(result.stdout.decode("utf-8"))
         self.assertEqual(document["helper"], "br_ast")
-        self.assertEqual(document["version"], 1)
+        self.assertEqual(document["version"], 2)
         self.assertRegex(document["python"], r"^\d+\.\d+\.\d+$")
         self.assertEqual(
             [entry["file"] for entry in document["files"]],

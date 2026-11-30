@@ -14,7 +14,7 @@ import { Cache } from "../../core/cache.js";
 import { run } from "../../core/proc.js";
 import type { PythonToolchain } from "./toolchain.js";
 
-export const HELPER_VERSION = 1;
+export const HELPER_VERSION = 2;
 export const CACHE_NAMESPACE = `python@${HELPER_VERSION}`;
 /** dist/adapters/python/facts.js -> <package root>/helpers/py/br_ast.py */
 export const HELPER_PATH = fileURLToPath(new URL("../../../helpers/py/br_ast.py", import.meta.url));
@@ -70,6 +70,13 @@ export interface PyCall {
   inMainBlock?: boolean;
 }
 
+export interface PySubscript {
+  line: number;
+  scope: string;
+  /** Dotted text of the value read through `__getitem__` (`x` in `x[k]`). */
+  target: string;
+}
+
 export interface PyAssign {
   line: number;
   name: string;
@@ -88,6 +95,7 @@ export interface FileFacts {
   decls: PyDecl[];
   imports: PyImport[];
   calls: PyCall[];
+  subscripts: PySubscript[];
   assigns: PyAssign[];
   dunderAll: string[];
   dunderAllLine: number | null;
@@ -138,6 +146,7 @@ function normaliseFacts(raw: unknown): FileFacts | null {
     decls: Array.isArray(r.decls) ? (r.decls as PyDecl[]) : [],
     imports: Array.isArray(r.imports) ? (r.imports as PyImport[]) : [],
     calls: Array.isArray(r.calls) ? (r.calls as PyCall[]) : [],
+    subscripts: Array.isArray(r.subscripts) ? (r.subscripts as PySubscript[]) : [],
     assigns: Array.isArray(r.assigns) ? (r.assigns as PyAssign[]) : [],
     dunderAll: strings(r.dunderAll),
     dunderAllLine: typeof r.dunderAllLine === "number" ? r.dunderAllLine : null,
