@@ -86,6 +86,24 @@ export interface GoListResult {
 export const GO_LIST_FIELDS =
   "ImportPath,Dir,Name,Imports,TestImports,XTestImports,GoFiles,TestGoFiles,XTestGoFiles,Error";
 
+/** Go's inventory reads package and import declarations, build directives and embeds. */
+export function listSourceKey(source: string): string {
+  if (/^[\t ]*\/\/go:embed(?:[\t ]|$)/m.test(source) || /[\0\uFFFD]/.test(source)) return source;
+  const token = /\s+|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|"(?:\\[^\r\n]|[^"\\\r\n])*"|`[^`]*`|[\p{L}\p{N}_]+|[().;]/guy;
+  let depth = 0;
+  let seenPackage = false;
+  for (let match = token.exec(source); match; match = token.exec(source)) {
+    const text = match[0];
+    if (text === "(") depth++;
+    else if (text === ")") depth--;
+    else if (text === "package") seenPackage = true;
+    else if (depth === 0 && seenPackage && /^(?:func|type|var|const)$/.test(text)) {
+      return source.slice(0, match.index + text.length);
+    }
+  }
+  return source;
+}
+
 /** Run `go list` in `root`. Never throws: a failure is returned for the degraded path. */
 export function goList(root: string, toolchain: GoToolchain, env: NodeJS.ProcessEnv = process.env): GoListResult {
   const module = readModule(root);

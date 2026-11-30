@@ -3,12 +3,13 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import type { FileRef } from "../../core/adapter.js";
 import type { FileStamps } from "../../core/file-stamps.js";
+import type { Cache } from "../../core/cache.js";
 import type { Graph } from "../../core/model.js";
 
 export const compilerVersion = (createRequire(import.meta.url)("typescript/package.json") as { version: string }).version;
-export const factsNamespace = "typescript@4";
-export const moduleNamespace = `typescript-modules@5:${compilerVersion}`;
-export const symbolNamespace = `typescript-symbols@5:${compilerVersion}`;
+export const factsNamespace = "typescript@5";
+export const moduleNamespace = `typescript-modules@6:${compilerVersion}`;
+export const symbolNamespace = `typescript-symbols@6:${compilerVersion}`;
 export const changedNamespace = `typescript-changed@1:${compilerVersion}`;
 
 export type Inputs = Array<[path: string, stamp: string | null, missingNames?: string[]]>;
@@ -18,6 +19,7 @@ export interface CachedModules {
   graph: Graph;
   publicFiles: string[];
   warnings: string[];
+  contentInputs: string[];
 }
 
 export interface CachedSymbols {
@@ -34,6 +36,18 @@ export function inventoryKey(root: string, files: FileRef[]): string {
   return digest([root, files.map(file => [file.path, file.hash]).sort()]);
 }
 
+export function semanticRefs(cache: Cache, files: FileRef[], field: "semanticHash" | "moduleHash" = "semanticHash"): FileRef[] {
+  return files.map(file => {
+    const facts = cache.get(factsNamespace, file.path, file.hash) as Record<typeof field, string> | undefined;
+    return facts?.[field] ? { ...file, hash: facts[field] } : file;
+  });
+}
+
+export function structuralSources(sources: ReadonlySet<string>, saved: CachedModules): Set<string> {
+  const strict = new Set(saved.contentInputs.map(file => path.resolve(file)));
+  return new Set([...sources].filter(file => !strict.has(file)));
+}
+
 export function useKey(workspace: string, graph: Graph, publicFiles: string[]): string {
   return digest([workspace, graph.nodes, graph.edges, publicFiles]);
 }
@@ -47,12 +61,20 @@ export function inputStamp(stamps: FileStamps, file: string, strict: boolean): s
   return !strict && stat?.isDirectory() ? `dir:${stat.dev}:${stat.ino}:${stat.mode}` : stamps.stamp(file);
 }
 
-export function matchesInputs(stamps: FileStamps, inputs: Inputs): boolean {
+export function matchesInputs(stamps: FileStamps, inputs: Inputs, equivalentSources?: ReadonlySet<string>): boolean {
   if (!Array.isArray(inputs)) return false;
   return inputs.every(input => {
     if (!Array.isArray(input) || typeof input[0] !== "string") return false;
     const [file, stamp, missing] = input;
-    if (!missing) return inputStamp(stamps, file, !stamp?.startsWith("dir:")) === stamp;
+    if (!missing) {
+      const current = inputStamp(stamps, file, !stamp?.startsWith("dir:"));
+      if (current === stamp) return true;
+      // A semantic inventory already covers these source bytes. Preserve the
+      // filesystem identity check because resolution can depend on symlinks.
+      return !!(equivalentSources?.has(path.resolve(file)) && current && stamp &&
+        !current.startsWith("dir:") && !stamp.startsWith("dir:") &&
+        current.split(":").slice(0, 3).join(":") === stamp.split(":").slice(0, 3).join(":"));
+    }
     return Array.isArray(missing) && (stamps.stamp(file) === stamp || missing.every(name =>
       typeof name === "string" && stamps.stamp(path.join(file, name)) === null));
   });

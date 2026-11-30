@@ -14,6 +14,9 @@ export class CompilerInputs {
 
   constructor(private readonly stamps: FileStamps) {}
 
+  readonly contentInputs = new Set<string>();
+  private readonly sourceTexts = new Map<string, string | undefined>();
+
   async prefetchDirectories(root: string, files: Iterable<string>): Promise<void> {
     const dirs = new Set([root]);
     for (const file of files) {
@@ -43,14 +46,8 @@ export class CompilerInputs {
     fileExists: this.memo(file => this.stamps.get(file)?.isFile() ?? false),
     directoryExists: this.memo(file => this.stamps.get(file)?.isDirectory() ?? false),
     readFile: this.memo(file => {
-      const bytes = this.stamps.takeContent(file);
-      // Delegate UTF-16 decoding to the compiler host. Buffer.toString
-      // handles the same UTF-8 byte sequences as ts.sys.readFile.
-      if (bytes && bytes[0] !== 0xfe && bytes[0] !== 0xff) {
-        const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
-        return bytes.toString("utf8", bom ? 3 : 0);
-      }
-      return this.stamps.get(file)?.isFile() ? ts.sys.readFile(file) : undefined;
+      this.contentInputs.add(file);
+      return this.readSource(file);
     }),
     realpath: ts.sys.realpath ? this.memo(file => {
       const result = ts.sys.realpath!(file);
@@ -74,6 +71,19 @@ export class CompilerInputs {
       return directories.sort();
     }),
   };
+
+  /** Discovered source bytes are already covered by the inventory hash. */
+  readSource(file: string): string | undefined {
+    const key = path.resolve(file);
+    if (this.sourceTexts.has(key)) return this.sourceTexts.get(key);
+    const bytes = this.stamps.takeContent(key);
+    // Delegate UTF-16 decoding to the compiler host.
+    const bom = bytes?.[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+    const text = bytes && bytes[0] !== 0xfe && bytes[0] !== 0xff ?
+      bytes.toString("utf8", bom ? 3 : 0) : this.stamps.get(key)?.isFile() ? ts.sys.readFile(key) : undefined;
+    this.sourceTexts.set(key, text);
+    return text;
+  }
 
   matches(inputs: Inputs): boolean {
     return matchesInputs(this.stamps, inputs);

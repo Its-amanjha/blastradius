@@ -5,7 +5,7 @@ import path from "node:path";
 import ts from "typescript";
 import type { FileRef } from "../../core/adapter.js";
 import type { EdgeKind, EntryInfo, Graph, GraphEdge, GraphNode } from "../../core/model.js";
-import { isGraph, requestKey, symbolNamespace, type CachedSymbols, type Inputs } from "./cached-state.js";
+import { isGraph, requestKey, semanticRefs, symbolNamespace, type CachedSymbols, type Inputs } from "./cached-state.js";
 import { BarrelPlanner, ProjectionMismatch, requestedExports, type BarrelProjection } from "./barrels.js";
 import type { Project } from "./projects.js";
 import { Analysis, entry, extractFacts, sortGraph } from "./modules.js";
@@ -162,10 +162,10 @@ export class Symbols {
 
   async resolve(targets: string[], candidates: FileRef[]): Promise<Graph> {
     const { cache, symbolKey, inputs, ctx } = this.analysis;
-    const key = requestKey(targets, candidates);
+    const key = requestKey(targets, semanticRefs(cache, candidates));
     if (!this.cachedResults) {
       const saved = cache.get(symbolNamespace, "workspace", symbolKey) as CachedSymbols | undefined;
-      if (saved?.results && inputs.matches(saved.inputs)) {
+      if (saved?.results && this.analysis.matches(saved.inputs)) {
         this.cachedResults = saved.results;
         this.cachedInputs = saved.inputs;
       } else {

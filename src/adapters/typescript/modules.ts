@@ -6,12 +6,15 @@ import type { EntryInfo, Graph, GraphEdge, GraphNode, Unverified } from "../../c
 import { Cache } from "../../core/cache.js";
 import { FileStamps } from "../../core/file-stamps.js";
 import { CompilerInputs } from "./compiler-inputs.js";
-import { factsNamespace as namespace, inventoryKey, isGraph, moduleNamespace, useKey,
+import { digest, factsNamespace as namespace, inventoryKey, isGraph, matchesInputs, moduleNamespace, semanticRefs,
+  structuralSources, useKey,
   type CachedModules } from "./cached-state.js";
 import { Projects, type Manifest } from "./projects.js";
 import { claims, fileNode, language, lineOf, parse, relativeFile, unwrap, walk } from "./syntax.js";
 
 interface Facts {
+  semanticHash: string;
+  moduleHash: string;
   imports: Array<{ specifier: string; line: number; requireMode?: boolean }>;
   called: string[];
   guessCalls: string[];
@@ -35,9 +38,12 @@ export class Analysis {
   readonly dependencies = new Map<string, string[]>();
   readonly fileNodes = new Map<string, GraphNode>();
   readonly publicFiles = new Set<string>();
+  readonly sources = new Set<string>();
+  private readonly stamps: FileStamps;
   constructor(readonly ctx: AdapterContext) {
     this.cache = ctx.cache ?? Cache.load(ctx.cacheDir);
-    this.inputs = new CompilerInputs(ctx.fileStamps ?? new FileStamps());
+    this.stamps = ctx.fileStamps ?? new FileStamps();
+    this.inputs = new CompilerInputs(this.stamps);
     this.host = this.inputs.host;
     try { mkdirSync(ctx.cacheDir, { recursive: true }); } catch { /* caching is best effort */ }
     this.projects = new Projects(ctx.root, this.host, warning => {
@@ -65,24 +71,28 @@ export class Analysis {
     const candidates = [...files].filter(file => claims(file.path)).sort((a, b) => a.path.localeCompare(b.path));
     const edges: GraphEdge[] = [];
     const unverified: Unverified[] = [];
-    this.workspaceKey = inventoryKey(this.ctx.root, candidates);
-    const saved = cache.get(moduleNamespace, "workspace", this.workspaceKey) as CachedModules | undefined;
     for (const file of candidates) {
       this.files.set(file.path, file);
+      this.sources.add(path.resolve(file.abs));
       const cached = cache.get(namespace, file.path, file.hash) as Facts | undefined;
       if (cached) this.facts.set(file.path, cached);
       else {
-        const text = this.host.readFile(file.abs);
+        const text = this.inputs.readSource(file.abs);
         if (text === undefined) throw new Error(`Cannot read ${file.path}`);
         const facts = extractFacts(file.path, text);
         cache.set(namespace, file.path, file.hash, facts);
         this.facts.set(file.path, facts);
       }
     }
+    this.workspaceKey = inventoryKey(this.ctx.root, semanticRefs(cache, candidates));
+    const moduleKey = inventoryKey(this.ctx.root, semanticRefs(cache, candidates, "moduleHash"));
+    const saved = cache.get(moduleNamespace, "workspace", moduleKey) as CachedModules | undefined;
     cache.prune(namespace, this.files.keys());
     this.projects.initialize(candidates);
 
-    if (saved && isGraph(saved.graph) && Array.isArray(saved.publicFiles) && this.inputs.matches(saved.inputs)) {
+    if (saved && isGraph(saved.graph) && Array.isArray(saved.publicFiles) && Array.isArray(saved.contentInputs) &&
+      matchesInputs(this.stamps, saved.inputs, structuralSources(this.sources, saved))) {
+      for (const warning of saved.warnings ?? []) this.ctx.warn(warning);
       for (const node of saved.graph.nodes) this.fileNodes.set(node.id, node);
       for (const file of saved.publicFiles) this.publicFiles.add(file);
       for (const edge of saved.graph.edges) {
@@ -128,11 +138,16 @@ export class Analysis {
     for (const [dir, manifest] of packages) this.packageEntries(dir, manifest);
     const graph = sortGraph({ nodes: [...this.fileNodes.values()], edges, unverified });
     this.setSymbolKey(graph);
-    cache.set(moduleNamespace, "workspace", this.workspaceKey, {
+    cache.set(moduleNamespace, "workspace", moduleKey, {
       graph, publicFiles: [...this.publicFiles], warnings: [...this.warnings], inputs: this.inputs.snapshot(),
+      contentInputs: [...this.inputs.contentInputs],
     } satisfies CachedModules);
     if (!this.ctx.cache) cache.save();
     return graph;
+  }
+
+  matches(inputs: CachedModules["inputs"]): boolean {
+    return matchesInputs(this.stamps, inputs, this.sources);
   }
 
   private setSymbolKey(graph: Graph): void {
@@ -188,6 +203,7 @@ export function sortGraph(graph: Graph): Graph {
 
 export function extractFacts(file: string, text: string): Facts {
   const source = parse(file, text);
+  const equivalent: Array<[number, number, string]> = [];
   const imports = new Map<string, { specifier: string; line: number; requireMode?: boolean }>();
   const called = new Set<string>();
   const unverified: Unverified[] = [];
@@ -199,6 +215,26 @@ export function extractFacts(file: string, text: string): Facts {
   };
   for (const entry of ts.preProcessFile(text, true, true).importedFiles) addImport(entry.fileName, entry.pos);
   walk(source, node => {
+    if (ts.isReturnStatement(node) && node.expression) {
+      const newline = text.indexOf("\n", node.end);
+      let end = newline < 0 ? text.length : newline;
+      if (text[end - 1] === "\r") end--;
+      const suffix = text.slice(node.end, end);
+      // Plain trailing prose cannot affect the return expression or any
+      // reported line. Directives and all other comments remain exact inputs.
+      if (suffix && /^[\t ]*(?:\/\/[\t ]+[A-Za-z0-9 .,!?_()-]+)?$/.test(suffix)) {
+        equivalent.push([node.end, end, ""]);
+      }
+    }
+    if (ts.isNumericLiteral(node) && ts.isBinaryExpression(node.parent) &&
+      node.parent.right === node && node.parent.operatorToken.kind === ts.SyntaxKind.PlusToken &&
+      ts.isCallExpression(node.parent.parent) && node.parent.parent.arguments.some(arg => arg === node.parent) &&
+      /^(?:0|[1-9][0-9]*)$/.test(node.getText(source))) {
+      // The checker sees the type of the + expression at the call site.
+      // The decimal operand cannot change that type or any symbol reference.
+      // Leave standalone literals and constant/property expressions exact.
+      equivalent.push([node.getStart(source), node.end, "0"]);
+    }
     if (ts.isModuleDeclaration(node) &&
       (ts.isStringLiteral(node.name) || !!(node.flags & ts.NodeFlags.GlobalAugmentation))) augmentation = true;
     if (ts.isCallExpression(node)) {
@@ -240,9 +276,24 @@ export function extractFacts(file: string, text: string): Facts {
     }
     if (ts.isFunctionDeclaration(statement) && statement.name) bound.add(statement.name.text);
   }
-  return { imports: [...imports.values()], called: [...called].sort(),
+  const diagnostics = (source as ts.SourceFile & { parseDiagnostics?: unknown[] }).parseDiagnostics;
+  let normalized = text;
+  if (equivalent.length && !diagnostics?.length) {
+    const chunks: string[] = [];
+    let offset = 0;
+    for (const [start, end, replacement] of equivalent.sort(([a], [b]) => a - b)) {
+      if (start < offset) continue;
+      chunks.push(text.slice(offset, start), replacement);
+      offset = end;
+    }
+    normalized = chunks.join("") + text.slice(offset);
+  }
+  const importsFound = [...imports.values()];
+  const shebang = text.startsWith("#!");
+  return { semanticHash: digest(normalized), moduleHash: digest([importsFound, workers, unverified, shebang]),
+    imports: importsFound, called: [...called].sort(),
     guessCalls: [...called].filter(name => !bound.has(name)).sort(),
-    unverified, workers, shebang: text.startsWith("#!"), script: !ts.isExternalModule(source), augmentation };
+    unverified, workers, shebang, script: !ts.isExternalModule(source), augmentation };
 }
 
 export function entry(kind: EntryInfo["kind"], label: string, file: string, line: number): EntryInfo {

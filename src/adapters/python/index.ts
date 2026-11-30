@@ -1,4 +1,5 @@
 import type { Adapter, AdapterContext, FileDiff, FileRef } from "../../core/adapter.js";
+import { createHash } from "node:crypto";
 import type { Confidence, Graph, GraphEdge, GraphNode, NodeId, Unverified } from "../../core/model.js";
 import { compareStrings } from "../../core/paths.js";
 import { changedSymbolsFor } from "./changes.js";
@@ -97,6 +98,16 @@ export const pythonAdapter: Adapter = {
       return sortDegraded(degradedModuleGraph(files, ctx.root));
     }
 
+    // Module edges depend on the import facts and file names. A body-only
+    // edit can refresh its facts without resolving the same imports again.
+    const inventory = files.map(file => {
+      const facts = loaded.facts.get(file.path);
+      return [file.path, facts && facts.error === null ? facts.imports : null];
+    });
+    const key = createHash("sha256").update(JSON.stringify(inventory)).digest("hex");
+    const saved = ctx.cache?.get("python-modules@1", "workspace", key) as Graph | undefined;
+    if (saved && Array.isArray(saved.nodes) && Array.isArray(saved.edges) && Array.isArray(saved.unverified)) return saved;
+
     const nodes: GraphNode[] = [];
     const edges = new Map<string, GraphEdge>();
     const unverified = new Map<string, Unverified>();
@@ -146,7 +157,7 @@ export const pythonAdapter: Adapter = {
       }
     }
 
-    return {
+    const graph = {
       nodes: nodes.sort((a, b) => compareStrings(a.id, b.id)),
       edges: [...edges.values()].sort(
         (a, b) => compareStrings(a.from, b.from) || compareStrings(a.to, b.to) || a.line - b.line,
@@ -155,6 +166,8 @@ export const pythonAdapter: Adapter = {
         (a, b) => compareStrings(a.file, b.file) || (a.line ?? 0) - (b.line ?? 0),
       ),
     };
+    if (!loaded.failed.length) ctx.cache?.set("python-modules@1", "workspace", key, graph);
+    return graph;
   },
 
   /** Symbol tier: declarations, calls, inheritance, fixtures, entries for the candidate files. */
