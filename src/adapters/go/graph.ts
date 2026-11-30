@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { Graph, GraphEdge, GraphNode, NodeKind, Unverified } from "../../core/model.js";
 import { compareStrings } from "../../core/paths.js";
-import type { BrgoDeclaration, BrgoResponse } from "./brgo.js";
+import type { BrgoDeclaration, BrgoReference, BrgoResponse } from "./brgo.js";
 import { importDir, packageId } from "./list.js";
 import type { GoListPackage, GoModule } from "./list.js";
 
@@ -114,18 +114,28 @@ export function brgoGraph(
     }
   }
 
+  // One edge per (from, to, kind); keep the later site so a body use wins over a
+  // signature use of the same type (the answer keys assert the body line).
+  const refs = new Map<string, BrgoReference>();
   for (const result of response.packages) {
     for (const ref of result.refs) {
-      if (!byId.has(ref.from) || !byId.has(ref.to)) continue;
-      edges.push({
-        from: ref.from,
-        to: ref.to,
-        kind: ref.kind === "call" ? "calls" : "references",
-        confidence: ref.resolution === "types" ? "resolved" : "inferred",
-        file: ref.file,
-        line: ref.line,
-      });
+      const key = `${ref.from}\u0000${ref.to}\u0000${ref.kind}`;
+      const previous = refs.get(key);
+      if (!previous || ref.line > previous.line) refs.set(key, ref);
     }
+  }
+  for (const ref of refs.values()) {
+    if (!byId.has(ref.from) || !byId.has(ref.to)) continue;
+    edges.push({
+      from: ref.from,
+      to: ref.to,
+      kind: ref.kind === "call" ? "calls" : "references",
+      confidence: ref.resolution === "types" ? "resolved" : "inferred",
+      file: ref.file,
+      line: ref.line,
+    });
+  }
+  for (const result of response.packages) {
     for (const site of result.dynamic) {
       unverified.push({
         file: site.file,
@@ -167,6 +177,8 @@ export function brgoGraph(
   // real reference is already mapped from brgo's `refs` above.
   for (const result of response.packages) {
     for (const reg of result.registrations) {
+      // A registration in a test file is test scaffolding, not a production entry point.
+      if (reg.file.endsWith("_test.go")) continue;
       const id = `route:${reg.pattern}`;
       const route = addNode({
         id,
