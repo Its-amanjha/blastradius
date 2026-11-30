@@ -244,7 +244,8 @@ function resolveCallee(project: Project, file: string, scope: string, callee: st
     if (member) return member;
   }
   if (head === "super" && classQual && segments.length > 1) {
-    const member = findInHierarchy(project, file, classQual, rest, 1);
+    // `super()` means the parent class: never the override that encloses the call.
+    const member = findInParents(project, file, classQual, rest);
     if (member) return member;
   }
 
@@ -276,6 +277,22 @@ function resolveCallee(project: Project, file: string, scope: string, callee: st
   }
 
   return project.resolveName(file, callee);
+}
+
+/** The same member on a base class of `classQual` (for `super().member()`). */
+function findInParents(
+  project: Project,
+  file: string,
+  classQual: string,
+  member: string,
+  depth = 0,
+): ResolvedName | null {
+  if (depth > 6) return null;
+  for (const base of project.baseClasses(file, classQual)) {
+    const hit = findInHierarchy(project, base.file, base.qualname, member, depth + 1);
+    if (hit) return hit;
+  }
+  return null;
 }
 
 function findInHierarchy(
