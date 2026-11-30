@@ -176,6 +176,11 @@ function resolveCalls(
       continue;
     }
 
+    // A method call on a value whose type this analysis does not track: `d.method()`,
+    // `self.pool.close()`. The call is real and unattributable, so it is listed, never dropped.
+    const receiver = unknownReceiverReason(project, file, call.scope, callee);
+    if (receiver !== null) project.addUnverified(file, call.line, receiver);
+
     // CONTRACTS C6.3: an unresolved bare call whose name matches a target, in a file that
     // does not import the target's module.
     const segments = callee.split(".");
@@ -191,6 +196,26 @@ function resolveCalls(
     }
     resolveReferences(project, file, call, true, emit);
   }
+}
+
+/**
+ * `"call on a receiver of unknown type (d.method)"` when the receiver is a parameter whose
+ * annotation names a project class: the class is known, the attribute behind the call is not, so
+ * the call cannot be attributed to a declaration and is listed instead of dropped.
+ */
+function unknownReceiverReason(project: Project, file: string, scope: string, callee: string): string | null {
+  const segments = callee.split(".");
+  if (segments.length < 2) return null;
+  const head = segments[0]!;
+  if (head === "self" || head === "cls" || head === "super") return null;
+  const owner = project.declsOf(file).get(scope);
+  const annotation = owner?.decl.paramAnnotations?.[head];
+  if (!annotation) return null;
+  const resolved = project.resolveName(file, annotation);
+  if (!resolved) return null;
+  const info = project.decl(resolved.file, resolved.qualname);
+  if (!info || info.decl.kind !== "class") return null;
+  return `call on a receiver of unknown type (${callee})`;
 }
 
 /** A function or class passed as a value (never at module level, so registration calls stay clean). */

@@ -88,6 +88,7 @@ These fields are **additions** to C3, not replacements; every C3 field keeps its
 | `calls[].keywords` | `{keyword: <arg fact>}` for `call(name=...)`; `**kwargs` is skipped (no name). |
 | `calls[].inMainBlock` | `true` only for calls written inside a module-level `if __name__ == "__main__":` block (omitted otherwise); those functions become `cli` entry points. |
 | `decls[].decoratorKeywords` | `{decorator: [keyword names]}` — needed to tell a parametrised `@pytest.fixture(params=[...])` from a plain one. |
+| `decls[].paramAnnotations` | `{parameter: dotted annotation text}` for annotated parameters (empty object for classes and unannotated defs). Used to tell a receiver whose class is known (`box: Box`) from one that is not. |
 | `decls[].decoratorLines` | Line number of each decorator, in source order — the registration site of a route/task entry (`@router.post` lives one line above the `def`). |
 | `dunderAllLine` | Line of the first `__all__` assignment (`null` when absent) — the registration site of a `public-api` entry. |
 | `mainBlockLine` | Line of the module-level `if __name__ == "__main__":` (`null` when absent) — the registration site of a `cli` entry. |

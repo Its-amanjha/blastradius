@@ -82,6 +82,10 @@ class DeclTests(unittest.TestCase):
         self.assertEqual(decls["outer.<locals>.Local.deep"]["kind"], "method")
         self.assertEqual(decls["Outer.Inner.method"]["params"], ["self"])
 
+    def test_param_annotations_are_dotted_text(self):
+        facts = facts_of("def f(a, b: Box, c: t.Any = None, *rest: int, **kw: str) -> None:\n    pass\n")
+        self.assertEqual(facts["decls"][0]["paramAnnotations"], {"b": "Box", "c": "t.Any", "rest": "int", "kw": "str"})
+
     def test_lines_and_endlines(self):
         facts = facts_of("def f():\n    return 1\n")
         decl = facts["decls"][0]
@@ -456,7 +460,7 @@ class ProcessTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
         document = json.loads(result.stdout.decode("utf-8"))
         self.assertEqual(document["helper"], "br_ast")
-        self.assertEqual(document["version"], 2)
+        self.assertEqual(document["version"], br_ast.VERSION)
         self.assertRegex(document["python"], r"^\d+\.\d+\.\d+$")
         self.assertEqual(
             [entry["file"] for entry in document["files"]],

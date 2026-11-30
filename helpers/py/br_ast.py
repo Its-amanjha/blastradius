@@ -20,7 +20,7 @@ import sys
 import tokenize
 
 HELPER = "br_ast"
-VERSION = 2
+VERSION = 3
 
 
 class _SourceError(Exception):
@@ -196,6 +196,23 @@ def param_names(args):
     return names
 
 
+def param_annotations(args):
+    """{parameter: dotted annotation text} for the parameters that are annotated."""
+    every = list(getattr(args, "posonlyargs", [])) + list(args.args) + list(args.kwonlyargs)
+    if args.vararg is not None:
+        every.append(args.vararg)
+    if args.kwarg is not None:
+        every.append(args.kwarg)
+    out = {}
+    for arg in every:
+        if arg.annotation is None:
+            continue
+        text = expr_text(arg.annotation)
+        if text is not None:
+            out[arg.arg] = text
+    return out
+
+
 def decorator_info(nodes):
     """(dotted decorator texts, {decorator: first positional string argument},
     {decorator: [keyword names]}, [decorator line numbers])."""
@@ -362,6 +379,7 @@ class Collector(ast.NodeVisitor):
             "decoratorKeywords": keywords,
             "decoratorLines": decorator_lines,
             "params": param_names(node.args),
+            "paramAnnotations": param_annotations(node.args),
             "bases": [],
             "signature": signature(node.name, node.args, node.returns),
         })
@@ -393,6 +411,7 @@ class Collector(ast.NodeVisitor):
             "decoratorKeywords": keywords,
             "decoratorLines": decorator_lines,
             "params": [],
+            "paramAnnotations": {},
             "bases": bases,
             "signature": node.name + "(" + ", ".join(bases) + ")",
         })
