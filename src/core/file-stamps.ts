@@ -5,14 +5,22 @@ import path from "node:path";
 export class FileStamps {
   private readonly stats = new Map<string, ReturnType<typeof statSync> | undefined>();
 
-  async prefetch(files: Iterable<string>): Promise<void> {
-    const pending = [...new Set([...files].map(file => path.resolve(file)))].filter(file => !this.stats.has(file));
+  readonly requested = new Set<string>();
+
+  async prefetch(files: Iterable<string>, remember = true): Promise<void> {
+    const paths = new Set([...files].map(file => path.resolve(file)));
+    if (remember) for (const file of paths) this.requested.add(file);
+    const pending = [...paths].filter(file => !this.stats.has(file));
     for (let i = 0; i < pending.length; i += 128) {
       await Promise.all(pending.slice(i, i + 128).map(async file => {
         const value = await stat(file).catch(() => undefined);
         if (!this.stats.has(file)) this.stats.set(file, value);
       }));
     }
+  }
+
+  invalidate(file: string): void {
+    this.stats.delete(path.resolve(file));
   }
 
   get(file: string) {

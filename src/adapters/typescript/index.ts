@@ -94,7 +94,7 @@ export const typescriptAdapter: Adapter = {
     const hit = run.savedSymbols?.results[requestKey(targets, candidates)];
     if (isGraph(hit)) return hit;
     const { engine } = await prepare(run);
-    const graph = engine.symbols.resolve(targets, candidates);
+    const graph = await engine.symbols.resolve(targets, candidates);
     if (!ctx.cache) run.cache.save();
     return graph;
   },

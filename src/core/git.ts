@@ -3,7 +3,7 @@ import path from "node:path";
 import type { FileDiff } from "./adapter.js";
 import { parseUnifiedDiff } from "./diff.js";
 import { compareStrings } from "./paths.js";
-import { run, runCommand, which, type RunResult } from "./proc.js";
+import { run, runAsync, runCommand, which, type RunResult } from "./proc.js";
 
 /** git's well-known empty tree: lets a 0-commit repo diff "against nothing". */
 export const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -19,10 +19,15 @@ const gitArgs = (args: string[]): string[] =>
 
 const git: GitRunner = (cwd, args, input) => runCommand("git", gitArgs(args), { cwd, input });
 
-export function createGitRunner(): GitRunner {
+type AsyncGitRunner = (cwd: string, args: string[]) => Promise<RunResult>;
+
+export function createGitRunner(): GitRunner & { asynchronous: AsyncGitRunner } {
   const exe = which("git");
-  return (cwd, args, input) => exe ? run(exe, gitArgs(args), { cwd, input }) :
-    { ok: false, status: null, stdout: "", stderr: "", error: "git: not found on PATH" };
+  const missing: RunResult = { ok: false, status: null, stdout: "", stderr: "", error: "git: not found on PATH" };
+  return Object.assign(
+    (cwd: string, args: string[], input?: string) => exe ? run(exe, gitArgs(args), { cwd, input }) : missing,
+    { asynchronous: (cwd: string, args: string[]) => exe ? runAsync(exe, gitArgs(args), { cwd }) : Promise.resolve(missing) },
+  );
 }
 
 export function gitAvailable(): boolean {
@@ -35,10 +40,13 @@ export function repoRoot(dir: string, execute = git): string | null {
   return r.ok ? path.resolve(r.stdout.trim()) : null;
 }
 
-export function repository(dir: string, execute = git): { root: string; index: string } | undefined {
-  const r = execute(dir, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-path", "index"]);
-  const [root, index] = r.stdout.trimEnd().split(/\r?\n/);
-  if (r.ok && root && index) return { root: path.resolve(root), index: path.resolve(index) };
+export async function repository(dir: string, execute: AsyncGitRunner):
+  Promise<{ root: string; index: string; sha: string | null } | undefined> {
+  const r = await execute(dir, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-path", "index", "HEAD"]);
+  const [root, index, oid] = r.stdout.trimEnd().split(/\r?\n/);
+  if (root && index && (r.ok || oid === "HEAD")) {
+    return { root: path.resolve(root), index: path.resolve(index), sha: oid && /^[a-f0-9]{40,64}$/.test(oid) ? oid : null };
+  }
 }
 
 export function headSha(root: string, execute = git): string | null {
@@ -74,14 +82,19 @@ export function untrackedFiles(root: string, execute = git): string[] {
  */
 export function diffAgainst(root: string, ref = "HEAD", state?: WorkingTree, execute = git): FileDiff[] {
   const base = ref === "HEAD" ? (state ? state.sha : headSha(root, execute)) ?? EMPTY_TREE : ref;
-  const r = execute(root, [
-    "diff", "-U0", "--no-ext-diff", "--no-textconv", "--no-color", "--ignore-cr-at-eol", "-M",
-    "--src-prefix=a/", "--dst-prefix=b/", "--relative", base, "--", ".",
-  ]);
+  return collectDiff(root, base, execute(root, diffArgs(base)), state?.untracked ?? untrackedFiles(root, execute));
+}
+
+function diffArgs(base: string): string[] {
+  return ["diff", "-U0", "--no-ext-diff", "--no-textconv", "--no-color", "--ignore-cr-at-eol", "-M",
+    "--src-prefix=a/", "--dst-prefix=b/", "--relative", base, "--", "."];
+}
+
+function collectDiff(root: string, base: string, r: RunResult, untracked: string[]): FileDiff[] {
   if (!r.ok) throw new Error(`git diff against ${base} failed: ${r.stderr.trim() || r.error || "unknown error"}`);
   const diffs = parseUnifiedDiff(r.stdout);
 
-  for (const file of state?.untracked ?? untrackedFiles(root, execute)) {
+  for (const file of untracked) {
     let lines = 0;
     try {
       const text = readFileSync(path.join(root, file), "utf8");
@@ -112,7 +125,12 @@ interface WorkingTree {
 
 /** One status query supplies the revision, dirty flag and untracked inventory. */
 export function workingTree(root: string, execute = git): WorkingTree | undefined {
-  const result = execute(root, ["status", "--porcelain=v2", "--branch", "--no-ahead-behind", "--untracked-files=all", "-z", "--", "."]);
+  return parseWorkingTree(execute(root, statusArgs));
+}
+
+const statusArgs = ["status", "--porcelain=v2", "--branch", "--no-ahead-behind", "--untracked-files=all", "-z", "--", "."];
+
+function parseWorkingTree(result: RunResult): WorkingTree | undefined {
   if (!result.ok) return undefined;
   let sha: string | null = null;
   let dirty = false;
@@ -135,6 +153,22 @@ export function workingTree(root: string, execute = git): WorkingTree | undefine
   }
   return { sha, dirty, untracked };
 }
+
+/** Pin the default diff before overlapping the status and diff processes. */
+export async function workingChanges(root: string, sha: string | null, ref: string | undefined,
+  execute: ReturnType<typeof createGitRunner>): Promise<{ state?: WorkingTree; diffs: FileDiff[] }> {
+  const status = execute.asynchronous(root, statusArgs);
+  if (ref === undefined) return { state: parseWorkingTree(await status), diffs: [] };
+  const base = ref === "HEAD" ? sha ?? EMPTY_TREE : ref;
+  const [rawStatus, rawDiff] = await Promise.all([status, execute.asynchronous(root, diffArgs(base))]);
+  const state = parseWorkingTree(rawStatus);
+  if (ref === "HEAD" && state && state.sha !== sha) {
+    // HEAD moved between repository discovery and status. Use the observed baseline.
+    return { state, diffs: diffAgainst(root, ref, state, execute) };
+  }
+  return { state, diffs: collectDiff(root, base, rawDiff, state?.untracked ?? untrackedFiles(root, execute)) };
+}
+
 
 /** Retrieve base blobs together, including paths with whitespace. */
 export function showFiles(root: string, ref: string, files: string[], execute = git): Map<string, string> {

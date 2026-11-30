@@ -48,9 +48,9 @@ function syntaxName(node: ts.Node, source: ts.SourceFile): string {
 }
 
 export class Declarations {
-  private readonly byAst = new Map<ts.Node, Decl | undefined>();
+  private readonly byAst = new Map<ts.Node, Decl>();
 
-  constructor(readonly source: ts.SourceFile, readonly file: string) {}
+  constructor(readonly source: ts.SourceFile, readonly file: string, private readonly signatures = true) {}
 
   all(): Decl[] {
     const found: Decl[] = [];
@@ -72,7 +72,7 @@ export class Declarations {
   get(ast: ts.Node): Decl | undefined {
     if (this.byAst.has(ast)) return this.byAst.get(ast);
     const decl = this.extract(ast);
-    this.byAst.set(ast, decl);
+    if (decl) this.byAst.set(ast, decl);
     return decl;
   }
 
@@ -122,15 +122,19 @@ export class Declarations {
     const flags = ts.canHaveModifiers(startNode) ? ts.getCombinedModifierFlags(startNode as ts.Declaration) : 0;
     const parent = this.enclosing(ast.parent);
     const qualified = parent ? parent.node.id.slice(file.length + 1) + "." + name : name;
-    const header = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard,
-      source.text.slice(startNode.getStart(source), stop));
-    const tokens: string[] = [];
-    for (let token = header.scan(); token !== ts.SyntaxKind.EndOfFileToken; token = header.scan()) {
-      tokens.push(header.getTokenText());
+    let header = "";
+    if (this.signatures) {
+      const scanner = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard,
+        source.text.slice(startNode.getStart(source), stop));
+      const tokens: string[] = [];
+      for (let token = scanner.scan(); token !== ts.SyntaxKind.EndOfFileToken; token = scanner.scan()) {
+        tokens.push(scanner.getTokenText());
+      }
+      header = tokens.join(" ");
     }
     return {
       ast,
-      header: tokens.join(" "),
+      header,
       node: { id: file + "#" + qualified, name, kind, file, language, granularity: "symbol",
         line: lineOf(source, startNode.getStart(source)), endLine: lineOf(source, ast.end),
         exported: !!(flags & ts.ModifierFlags.Export) || ts.isExportAssignment(ast) ||

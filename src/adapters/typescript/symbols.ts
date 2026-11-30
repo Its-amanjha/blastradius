@@ -1,8 +1,12 @@
+import { Session } from "node:inspector";
+import { getHeapStatistics, setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import path from "node:path";
 import ts from "typescript";
 import type { FileRef } from "../../core/adapter.js";
 import type { EdgeKind, EntryInfo, Graph, GraphEdge, GraphNode } from "../../core/model.js";
 import { isGraph, requestKey, symbolNamespace, type CachedSymbols, type Inputs } from "./cached-state.js";
+import { BarrelPlanner, ProjectionMismatch, requestedExports, type BarrelProjection } from "./barrels.js";
 import type { Project } from "./projects.js";
 import { Analysis, entry, extractFacts, sortGraph } from "./modules.js";
 import { Declarations, claims, fileNode, language, lineOf, relativeFile, unwrap, walk } from "./syntax.js";
@@ -14,40 +18,103 @@ interface FileUses {
   edges: GraphEdge[];
   nodes: Map<string, GraphNode>;
   entries: Map<string, EntryInfo>;
-  unresolved: Array<{ node: ts.Identifier; from: GraphNode }>;
+  unresolved: Array<{ name: string; line: number; from: GraphNode }>;
+}
+
+const batchSize = 32;
+class SplitCompilation extends Error {}
+const MiB = 1024 * 1024;
+
+// The compiler constructs a Program synchronously. Keep a local collector so
+// large transient parser allocations need not survive until the next batch.
+function compilerCollector(): (() => void) | undefined {
+  const existing = (globalThis as { gc?: () => void }).gc;
+  if (typeof existing === "function") return existing;
+  try {
+    setFlagsFromString("--expose-gc");
+    return runInNewContext("gc") as () => void;
+  } catch {
+    return undefined;
+  } finally {
+    setFlagsFromString("--no-expose-gc");
+  }
+}
+
+interface ProjectIndex {
+  ambient: Set<string>;
+  files: Map<string, FileUses>;
+  publicEntries: Map<string, EntryInfo>;
 }
 
 export class Symbols {
-  private readonly programs = new Map<Project, { roots: Set<string>; host: ts.CompilerHost; program?: ts.Program }>();
+  private readonly projects = new Map<Project, ProjectIndex>();
   private cachedResults?: Record<string, Graph>;
   private cachedInputs: Inputs = [];
-  private publicPoints?: Map<string, EntryInfo>;
   private readonly guessFiles = new Map<string, string[]>();
   private reverseImports?: Map<string, string[]>;
   private readonly importerCache = new Map<string, Set<string>>();
   private readonly valueNodes = new Map<ts.Symbol, GraphNode | undefined>();
   private readonly declarations = new Map<ts.SourceFile, Declarations>();
-  private readonly uses = new Map<ts.SourceFile, FileUses>();
 
-  constructor(private readonly analysis: Analysis) {}
+  private collector?: () => void;
+  private collectorInitialized = false;
 
-  private compilerHost(project: Project): ts.CompilerHost {
+  private readonly barrels: BarrelPlanner;
+
+  constructor(private readonly analysis: Analysis) {
+    this.barrels = new BarrelPlanner(analysis);
+  }
+
+  private collectorForBatch() {
+    let last = 0;
+    return (limit = 220 * MiB) => {
+      const used = getHeapStatistics().used_heap_size;
+      if (used < limit || used < last + 24 * MiB) return used;
+      if (!this.collectorInitialized) {
+        this.collectorInitialized = true;
+        this.collector = compilerCollector();
+      }
+      this.collector?.();
+      last = getHeapStatistics().used_heap_size;
+      return last;
+    };
+  }
+
+  private compilerHost(project: Project, collect: (limit?: number) => number, splittable: boolean, projected: Map<string, BarrelProjection>): ts.CompilerHost {
     const { analysis } = this;
-    return Object.assign(ts.createCompilerHost(project.options, true), {
+    const host = ts.createCompilerHost(project.options, true);
+    const readSource = host.getSourceFile;
+    let loaded = 0;
+    return Object.assign(host, {
+      getSourceFile: (...args: Parameters<ts.CompilerHost["getSourceFile"]>) => {
+        if (++loaded % 8 === 0 && collect() > 252 * MiB && splittable) throw new SplitCompilation();
+        const view = projected.size && projected.get(this.barrels.fsKey(args[0]));
+        return view ? ts.createSourceFile(args[0], view.text, args[1], true) : readSource(...args);
+      },
       fileExists: analysis.host.fileExists,
       directoryExists: analysis.host.directoryExists,
       readFile: analysis.host.readFile,
       realpath: analysis.host.realpath,
       getDirectories: analysis.host.getDirectories,
       getCurrentDirectory: () => project.dir,
+      jsDocParsingMode: ts.JSDocParsingMode.ParseForTypeInfo,
       resolveModuleNameLiterals: (literals: readonly ts.StringLiteralLike[], file: string,
         _redirected: ts.ResolvedProjectReference | undefined, _options: ts.CompilerOptions, source: ts.SourceFile) =>
-        literals.map(literal => analysis.projects.resolve(literal.text, file,
-          ts.getModeForUsageLocation(source, literal, analysis.projects.forFile(file).options))),
+        literals.map(literal => {
+          const result = analysis.projects.resolve(literal.text, file,
+            ts.getModeForUsageLocation(source, literal, analysis.projects.forFile(file).options));
+          const resolved = result.resolvedModule?.resolvedFileName;
+          const view = resolved && projected.size && projected.get(this.barrels.fsKey(resolved));
+          if (view) {
+            const requested = requestedExports(literal);
+            if (!requested || !requested.every(name => view.requested.has(name))) throw new ProjectionMismatch();
+          }
+          return result;
+        }),
     } satisfies Partial<ts.CompilerHost>);
   }
 
-  resolve(targets: string[], candidates: FileRef[]): Graph {
+  async resolve(targets: string[], candidates: FileRef[]): Promise<Graph> {
     const { cache, symbolKey, inputs, ctx } = this.analysis;
     const key = requestKey(targets, candidates);
     if (!this.cachedResults) {
@@ -62,7 +129,7 @@ export class Symbols {
     const hit = this.cachedResults[key];
     if (isGraph(hit)) return hit;
 
-    const graph = this.build(targets, candidates);
+    const graph = await this.build(targets, candidates);
     // Keep recent frontier results bounded when one workspace is queried many ways.
     const keys = Object.keys(this.cachedResults);
     if (keys.length >= 8) delete this.cachedResults[keys[0]!];
@@ -75,7 +142,7 @@ export class Symbols {
     return graph;
   }
 
-  private build(targets: string[], candidates: FileRef[]): Graph {
+  private async build(targets: string[], candidates: FileRef[]): Promise<Graph> {
     const { analysis } = this;
     if (!this.guessFiles.size) {
       for (const [file, facts] of analysis.facts) {
@@ -113,29 +180,25 @@ export class Symbols {
       if (ref) files.set(file, ref);
     }
     const root = analysis.ctx.root;
+    const groups = new Map<Project, Set<string>>();
     for (const file of [...files.keys(), ...targetFiles]) {
       if (!claims(file)) continue;
-      const absolute = path.join(root, file);
-      const project = analysis.projects.forFile(absolute);
-      let state = this.programs.get(project);
-      if (!state) {
-        state = { roots: new Set(), host: this.compilerHost(project) };
-        this.programs.set(project, state);
-      }
-      if (!state.program?.getSourceFile(absolute)) state.roots.add(absolute);
+      const project = analysis.projects.forFile(path.join(root, file));
+      const roots = groups.get(project) ?? new Set<string>();
+      roots.add(file);
+      groups.set(project, roots);
     }
-    for (const [project, state] of this.programs) {
-      if (state.program?.getRootFileNames().length === state.roots.size) continue;
-      state.program = ts.createProgram({ rootNames: [...state.roots], options: project.options,
-        host: state.host, oldProgram: state.program });
-      this.declarations.clear();
-      this.uses.clear();
-      this.valueNodes.clear();
-      this.publicPoints = undefined;
+    const entries = new Map<string, EntryInfo>();
+    for (const [project, roots] of groups) {
+      let indexed = this.projects.get(project);
+      if (!indexed || [...roots].some(file => !indexed!.files.has(file))) {
+        const all = new Set([...indexed?.files.keys() ?? [], ...roots]);
+        indexed = await this.indexProject(project, all, indexed);
+        this.projects.set(project, indexed);
+      }
+      for (const [id, point] of indexed.publicEntries) entries.set(id, point);
     }
     const nodes = new Map<string, GraphNode>();
-    this.publicPoints ??= this.collectPublicEntries();
-    const entries = new Map(this.publicPoints);
     const edges = new Map<string, GraphEdge>();
     const add = (edge: GraphEdge, indexed: FileUses): void => {
       const key = JSON.stringify([edge.from, edge.to, edge.kind, edge.confidence]);
@@ -147,11 +210,8 @@ export class Symbols {
     };
 
     for (const file of [...files.keys()].sort()) {
-      const absolute = path.join(root, file);
-      const program = this.programs.get(analysis.projects.forFile(absolute))?.program;
-      const source = program?.getSourceFile(absolute);
-      if (!program || !source) continue;
-      const indexed = this.index(source, file, program.getTypeChecker());
+      const indexed = this.projects.get(analysis.projects.forFile(path.join(root, file)))?.files.get(file);
+      if (!indexed) continue;
       if (provided.has(file)) {
         for (const [id, point] of indexed.entries) entries.set(id, point);
         for (const edge of indexed.edges) if (targetSet.has(edge.to)) add(edge, indexed);
@@ -160,20 +220,17 @@ export class Symbols {
       for (const id of guessed.get(file) ?? []) {
         const name = id.slice(id.indexOf("#") + 1).split(".").at(-1);
         // File extraction indexes only identifier calls. The checker rejects shadowed calls.
-        for (const { node, from } of indexed.unresolved) {
-          if (node.text !== name) continue;
+        for (const { name: called, from, line } of indexed.unresolved) {
+          if (called !== name) continue;
           nodes.set(from.id, from);
           add({ from: from.id, to: id, kind: "calls", confidence: "name-match", file,
-            line: lineOf(source, node.getStart(source)) }, indexed);
+            line }, indexed);
         }
       }
     }
     for (const file of targetFiles) {
-      const absolute = path.join(root, file);
-      const program = this.programs.get(analysis.projects.forFile(absolute))?.program;
-      const source = program?.getSourceFile(absolute);
-      if (!program || !source) continue;
-      const indexed = this.index(source, file, program.getTypeChecker());
+      const indexed = this.projects.get(analysis.projects.forFile(path.join(root, file)))?.files.get(file);
+      if (!indexed) continue;
       for (const [id, node] of indexed.nodes) {
         if (targetSet.has(id) && !nodes.has(id)) nodes.set(id, node);
       }
@@ -185,6 +242,101 @@ export class Symbols {
     }
     return sortGraph({ nodes: [...nodes.values()], edges: [...edges.values()],
       unverified: candidates.flatMap(file => analysis.facts.get(file.path)?.unverified ?? []) });
+  }
+
+  private async indexProject(project: Project, roots: ReadonlySet<string>, prior?: ProjectIndex): Promise<ProjectIndex> {
+    const ambient = this.ambientInputs(roots);
+    const canReuse = prior && ambient.size === prior.ambient.size && [...ambient].every(file => prior.ambient.has(file));
+    const files = canReuse ? prior.files : new Map<string, FileUses>();
+    const publicEntries = canReuse ? prior.publicEntries : new Map<string, EntryInfo>();
+    const pending = [...roots].filter(file => !files.has(file));
+    const batches: string[][] = [];
+    for (let offset = 0; offset < pending.length; offset += batchSize) {
+      batches.push(pending.slice(offset, offset + batchSize));
+    }
+    for (let index = 0; index < batches.length; index++) {
+      const batch = batches[index]!;
+      try {
+        const roots = new Set([...ambient, ...batch]);
+        let indexed: Pick<ProjectIndex, "files" | "publicEntries">;
+        try {
+          indexed = this.indexBatch(project, roots, batch, this.barrels.project(roots));
+        } catch (error) {
+          if (!(error instanceof ProjectionMismatch)) throw error;
+          await this.collectReleasedCompilerMemory();
+          indexed = this.indexBatch(project, roots, batch, new Map());
+        }
+        for (const [file, uses] of indexed.files) files.set(file, uses);
+        for (const [id, entry] of indexed.publicEntries) publicEntries.set(id, entry);
+      } catch (error) {
+        if (!(error instanceof SplitCompilation) || batch.length === 1) throw error;
+        const half = Math.ceil(batch.length / 2);
+        batches.splice(index, 1, batch.slice(0, half), batch.slice(half));
+        index--;
+      }
+      await this.collectReleasedCompilerMemory();
+    }
+    return { files, publicEntries, ambient };
+  }
+
+  // Preserve shared script bindings and module augmentations when independent
+  // module roots are checked in separate Programs.
+  private ambientInputs(roots: ReadonlySet<string>): Set<string> {
+    const seen = new Set(roots);
+    const ambient = new Set<string>();
+    const { analysis } = this;
+    for (const file of seen) {
+      const facts = analysis.facts.get(file);
+      const options = analysis.projects.forFile(file).options;
+      if (facts?.augmentation || facts?.script && options.moduleDetection !== ts.ModuleDetectionKind.Force) {
+        ambient.add(file);
+      }
+      for (const dep of analysis.dependencies.get(file) ?? []) seen.add(dep);
+    }
+    return ambient;
+  }
+
+  private indexBatch(project: Project, roots: ReadonlySet<string>, batch: string[], projected: Map<string, BarrelProjection>):
+    Pick<ProjectIndex, "files" | "publicEntries"> {
+    const { root } = this.analysis.ctx;
+    const collect = this.collectorForBatch();
+    const program = ts.createProgram({
+      rootNames: [...roots].map(file => path.join(root, file)),
+      options: project.options,
+      host: this.compilerHost(project, collect, batch.length > 1, projected),
+    });
+    if (collect(160 * MiB) > 245 * MiB && batch.length > 1) throw new SplitCompilation();
+    const checker = program.getTypeChecker();
+    collect(180 * MiB);
+    const files = new Map<string, FileUses>();
+    try {
+      const publicEntries = this.publicEntries(program, checker, projected);
+      for (const file of batch) {
+        collect();
+        const source = program.getSourceFile(path.join(root, file));
+        files.set(file, source ? this.index(source, file, checker) : {
+          nodes: new Map(), edges: [], entries: new Map(), unresolved: [],
+        });
+      }
+      return { files, publicEntries };
+    } finally {
+      // The indexes retained across hops contain only plain graph data.
+      this.declarations.clear();
+      this.valueNodes.clear();
+    }
+  }
+
+  private async collectReleasedCompilerMemory(): Promise<void> {
+    if (process.memoryUsage().heapUsed < 160 * MiB) return;
+    const session = new Session();
+    try {
+      session.connect();
+      await new Promise<void>(resolve => session.post("HeapProfiler.collectGarbage", () => resolve()));
+    } catch {
+      // Collection only controls when the unreachable compiler objects are freed.
+    } finally {
+      session.disconnect();
+    }
   }
 
   private importers(file: string): Set<string> {
@@ -214,7 +366,7 @@ export class Symbols {
   private decls(source: ts.SourceFile, file: string): Declarations {
     let decls = this.declarations.get(source);
     if (!decls) {
-      decls = new Declarations(source, file);
+      decls = new Declarations(source, file, false);
       this.declarations.set(source, decls);
     }
     return decls;
@@ -252,12 +404,9 @@ export class Symbols {
   }
 
   private index(source: ts.SourceFile, file: string, checker: ts.TypeChecker): FileUses {
-    const cached = this.uses.get(source);
-    if (cached) return cached;
     const decls = this.decls(source, file);
     const owner = this.analysis.fileNodes.get(file) ?? fileNode(file);
     const indexed: FileUses = { nodes: new Map([[file, owner]]), edges: [], entries: new Map(), unresolved: [] };
-    this.uses.set(source, indexed);
     this.nextEntries(source, file, checker, indexed.entries);
     const facts = this.analysis.facts.get(file) ?? extractFacts(file, source.text);
     if (!this.analysis.facts.has(file)) this.analysis.facts.set(file, facts);
@@ -309,7 +458,7 @@ export class Symbols {
         add(from, to, owner.isTest && from.file !== to.file ? "tests" : kind, "resolved", node);
       } else if (!symbolAt && kind === "calls" && ts.isIdentifier(node) && called.has(node.text) &&
         use.expression === node) {
-        indexed.unresolved.push({ node, from });
+        indexed.unresolved.push({ name: node.text, line: lineOf(source, node.getStart(source)), from });
       }
     });
     return indexed;
@@ -357,22 +506,23 @@ export class Symbols {
     }
   }
 
-  private collectPublicEntries(): Map<string, EntryInfo> {
-    const points = new Map<string, EntryInfo>();
-    for (const { program } of this.programs.values()) {
-      if (!program) continue;
-      for (const [id, point] of this.publicEntries(program, program.getTypeChecker())) points.set(id, point);
-    }
-    return points;
-  }
-
-  private publicEntries(program: ts.Program, checker: ts.TypeChecker): Map<string, EntryInfo> {
+  private publicEntries(program: ts.Program, checker: ts.TypeChecker, projected: Map<string, BarrelProjection>):
+    Map<string, EntryInfo> {
     const entries = new Map<string, EntryInfo>();
+    const { root } = this.analysis.ctx;
+    const exports = (file: string) => {
+      const source = program.getSourceFile(path.join(root, file));
+      const symbol = source && checker.getSymbolAtLocation(source);
+      return symbol ? checker.getExportsOfModule(symbol) : [];
+    };
     for (const file of this.analysis.publicFiles) {
-      const source = program.getSourceFile(path.join(this.analysis.ctx.root, file));
-      const moduleSymbol = source && checker.getSymbolAtLocation(source);
-      if (!moduleSymbol) continue;
-      for (const symbol of checker.getExportsOfModule(moduleSymbol)) {
+      const view = projected.get(this.barrels.fsKey(path.join(root, file)));
+      // Include original star exports from children loaded by other imports in
+      // this Program, even if that child was omitted from the projected barrel.
+      const symbols = view && program.getSourceFile(path.join(root, file)) ?
+        view.branches.flatMap(branch => exports(branch.file).filter(symbol => branch.names.has(symbol.name))) :
+        exports(file);
+      for (const symbol of symbols) {
         const node = this.target(checker, symbol);
         if (node) entries.set(node.id, entry("public-api", symbol.name, file, 1));
       }

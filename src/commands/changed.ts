@@ -18,12 +18,11 @@ export async function runChanged(options: ChangedOptions): Promise<number> {
   if (filter !== "all" && !language) throw new Error("--lang must be ts, py, go or all.");
   const failOn = options.failOn ?? "none";
   if (!["none", "med", "high"].includes(failOn)) throw new Error("--fail-on must be none, med or high.");
-  const report = await analyzeCommand({
+  const report = await display(analyzeCommand({
     mode: { kind: "changed", ref: options.since ?? "HEAD" },
     languages: language ? [language] : undefined,
     runnerGateOpen: options.runnerAssist === true,
-  });
-  display(report, options);
+  }), options);
   if (failOn === "none") return 0;
   if (report.affected.some(item => item.risk === "high")) return 2;
   return failOn === "med" && report.affected.some(item => item.risk === "med") ? 1 : 0;

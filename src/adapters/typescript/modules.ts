@@ -18,6 +18,8 @@ interface Facts {
   unverified: Unverified[];
   workers: Array<{ specifier: string; line: number; requireMode?: boolean }>;
   shebang: boolean;
+  script: boolean;
+  augmentation: boolean;
 }
 
 export class Analysis {
@@ -190,12 +192,15 @@ export function extractFacts(file: string, text: string): Facts {
   const called = new Set<string>();
   const unverified: Unverified[] = [];
   const workers: Facts["workers"] = [];
+  let augmentation = false;
   const addImport = (specifier: string, position: number, requireMode?: boolean): void => {
     const line = lineOf(source, position);
     imports.set(specifier + ":" + line, { specifier, line, requireMode });
   };
   for (const entry of ts.preProcessFile(text, true, true).importedFiles) addImport(entry.fileName, entry.pos);
   walk(source, node => {
+    if (ts.isModuleDeclaration(node) &&
+      (ts.isStringLiteral(node.name) || !!(node.flags & ts.NodeFlags.GlobalAugmentation))) augmentation = true;
     if (ts.isCallExpression(node)) {
       const callee = unwrap(node.expression);
       if (ts.isIdentifier(callee)) called.add(callee.text);
@@ -237,7 +242,7 @@ export function extractFacts(file: string, text: string): Facts {
   }
   return { imports: [...imports.values()], called: [...called].sort(),
     guessCalls: [...called].filter(name => !bound.has(name)).sort(),
-    unverified, workers, shebang: text.startsWith("#!") };
+    unverified, workers, shebang: text.startsWith("#!"), script: !ts.isExternalModule(source), augmentation };
 }
 
 export function entry(kind: EntryInfo["kind"], label: string, file: string, line: number): EntryInfo {

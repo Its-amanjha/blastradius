@@ -1,12 +1,6 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { runChanged } from "./commands/changed.js";
-import { runDoctor } from "./commands/doctor.js";
-import { runMap } from "./commands/map.js";
-import { runReport } from "./commands/report.js";
-import { runTest } from "./commands/test.js";
-import { runUses } from "./commands/uses.js";
 
 const commands = [
   ["changed", "[--since <ref>] [--lang ts|py|go|all] [--json] [--out <file>] [--fail-on none|med|high] [--top N] [--runner-assist]", "what your uncommitted change affects"],
@@ -81,6 +75,7 @@ async function main(argv: string[]): Promise<number> {
         "fail-on": string, top: string, "runner-assist": bool });
       if (showHelp(values.help)) return 0;
       positionalCount(positionals, 0, 0, command);
+      const { runChanged } = await import("./commands/changed.js");
       return runChanged({ since: values.since, language: values.lang, json: values.json, out: values.out,
         failOn: values["fail-on"], top: integer("top", values.top), runnerAssist: values["runner-assist"] });
     }
@@ -88,6 +83,7 @@ async function main(argv: string[]): Promise<number> {
       const { values, positionals } = parse({ depth: string, json: bool });
       if (showHelp(values.help)) return 0;
       positionalCount(positionals, 1, 1, command);
+      const { runUses } = await import("./commands/uses.js");
       return runUses(positionals[0]!, integer("depth", values.depth), values.json);
     }
     case "test": {
@@ -96,24 +92,28 @@ async function main(argv: string[]): Promise<number> {
         delimiter < 0 ? args : args.slice(0, delimiter));
       if (showHelp(values.help)) return 0;
       positionalCount(positionals, 0, 0, command);
+      const { runTest } = await import("./commands/test.js");
       return runTest(values["dry-run"] === true, delimiter < 0 ? [] : args.slice(delimiter + 1));
     }
     case "report": {
       const { values, positionals } = parse({ out: string });
       if (showHelp(values.help)) return 0;
       positionalCount(positionals, 0, 0, command);
+      const { runReport } = await import("./commands/report.js");
       return runReport(values.out);
     }
     case "map": {
       const { values, positionals } = parse({ json: bool });
       if (showHelp(values.help)) return 0;
       positionalCount(positionals, 0, 0, command);
+      const { runMap } = await import("./commands/map.js");
       return runMap(values.json === true);
     }
     case "doctor": {
       const { values, positionals } = parse({});
       if (showHelp(values.help)) return 0;
       positionalCount(positionals, 0, 1, command);
+      const { runDoctor } = await import("./commands/doctor.js");
       return runDoctor(positionals[0]);
     }
     default:

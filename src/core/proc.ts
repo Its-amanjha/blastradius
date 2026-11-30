@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { lstatSync } from "node:fs";
 import path from "node:path";
 
@@ -71,6 +71,25 @@ export function run(exePath: string, args: readonly string[], opts: RunOptions =
   }
   return { ok: r.status === 0, status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
+
+/** Read-only commands that can overlap with other independent work. */
+export async function runAsync(exePath: string, args: readonly string[],
+  opts: Omit<RunOptions, "input"> = {}): Promise<RunResult> {
+  if (isBatchShim(exePath)) {
+    return { ok: false, status: null, stdout: "", stderr: "", error: `refusing to run ${path.basename(exePath)}: batch shims need a shell` };
+  }
+  return new Promise(resolve => {
+    execFile(exePath, [...args], {
+      cwd: opts.cwd, env: opts.env, encoding: "utf8", timeout: opts.timeoutMs ?? 30_000,
+      maxBuffer: opts.maxBufferBytes ?? 256 * 1024 * 1024, windowsHide: true, shell: false,
+    }, (error, stdout, stderr) => {
+      const status = error ? typeof error.code === "number" ? error.code : null : 0;
+      resolve({ ok: status === 0, status, stdout, stderr,
+        ...(error && status === null ? { error: error.message } : {}) });
+    }).stdin?.end();
+  });
+}
+
 
 /** `which` + `run`. */
 export function runCommand(command: string, args: readonly string[], opts: RunOptions = {}): RunResult {

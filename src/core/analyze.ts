@@ -1,17 +1,12 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { adapters as registeredAdapters } from "../registry.js";
 import type { Adapter, AdapterContext, FileDiff, FileRef, TestSelector } from "./adapter.js";
 import { Cache } from "./cache.js";
-import { discover, listProjectFiles } from "./discover.js";
 import { FileStamps } from "./file-stamps.js";
-import { createGitRunner, diffAgainst, headSha, isDirty, listFiles, repository, showFiles, workingTree } from "./git.js";
-import { GraphStore } from "./graph.js";
+import { createGitRunner, headSha, isDirty, listFiles, repository, showFiles, workingChanges } from "./git.js";
 import type { ChangedSymbol, Graph, GraphEdge, GraphNode, Report, TestCandidate, TestEntry } from "./model.js";
 import { compareStrings, toPosix } from "./paths.js";
-import { rankAffected } from "./risk.js";
-import { reverseBfs } from "./traverse.js";
 
 export type AnalyzeMode = { kind: "changed"; ref: string } | { kind: "uses"; target: string } | { kind: "map" };
 export interface AnalyzeOptions {
@@ -54,26 +49,49 @@ interface ActiveAdapter {
   selector?: TestSelector;
 }
 
-export async function analyze(opts: AnalyzeOptions, adapters = registeredAdapters): Promise<Report> {
+export async function analyze(opts: AnalyzeOptions, adapters?: readonly Adapter[]): Promise<Report> {
   return (await analyzeGraph(opts, adapters)).report;
 }
 
-export async function analyzeGraph(opts: AnalyzeOptions, adapters = registeredAdapters):
+export async function analyzeGraph(opts: AnalyzeOptions, adapters?: readonly Adapter[]):
   Promise<{ report: Report; graph: Graph }> {
   const start = performance.now();
   const requested = path.resolve(opts.root);
+  const ref = opts.mode.kind === "changed" ? opts.mode.ref : undefined;
+  if (ref?.startsWith("-")) throw new Error("The comparison ref must be a Git revision.");
   const git = createGitRunner();
-  const repo = repository(requested, git);
+  const lookup = repository(requested, git.asynchronous);
+  const localCache = Cache.load(path.join(requested, ".blastradius"));
+  const head = localCache.get("git-location@1", "head", requested);
+  const warmPaths = localCache.get("analysis-paths@1", "prefetch", requested);
+  const localStamps = new FileStamps();
+  // A previous root lookup lets us start read-only Git work immediately. The
+  // fresh lookup still verifies the root and the status query verifies HEAD.
+  const localChanges = head === null || typeof head === "string" && /^[a-f0-9]{40,64}$/.test(head)
+    ? workingChanges(requested, head, ref, git).then(result => ({ result }), error => ({ error }))
+    : undefined;
+  const preflight = localChanges && Array.isArray(warmPaths) && warmPaths.length <= budget * 2
+    ? localStamps.prefetch(warmPaths.filter((file): file is string => typeof file === "string" && validFile(file))
+      .map(file => path.join(requested, file)), false)
+    : undefined;
+  const runnerModule = loadRunners().then(result => ({ result }), error => ({ error }));
+  const analysisModules = Promise.all([
+    import("./discover.js"), import("./graph.js"), import("./risk.js"), import("./traverse.js"),
+    adapters ?? import("../registry.js").then(module => module.adapters),
+  ]);
+  const repo = await lookup;
   if (!repo && opts.mode.kind === "changed") throw new Error("No Git repository found in the current directory.");
   const root = repo?.root ?? requested;
+  const changes = repo ? root === requested && localChanges ? localChanges.then(value => {
+    if ("error" in value) throw value.error;
+    return value.result;
+  }) : workingChanges(root, repo.sha, ref, git) : undefined;
   const warnings = new Set<string>();
   const warn = (text: string): void => { warnings.add(clean(text, root)); };
   const issues = new Map<string, Set<string>>();
-  const state = repo ? workingTree(root, git) : undefined;
-  const dirty = !!repo && (state?.dirty ?? isDirty(root, git));
   const cacheDir = path.join(root, ".blastradius");
-  const cache = Cache.load(cacheDir);
-  const fileStamps = new FileStamps();
+  const cache = root === requested ? localCache : Cache.load(cacheDir);
+  const fileStamps = root === requested ? localStamps : new FileStamps();
   const ctx: AdapterContext = { root, cacheDir, cache, fileStamps,
     runnerGateOpen: opts.runnerGateOpen, warn };
   const issue = (adapter: Adapter, text: string): void => {
@@ -96,7 +114,9 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters = registeredAd
       return false;
     }
   };
-  const chosen = adapters.filter(adapter => !opts.languages || opts.languages.includes(adapter.id));
+  const [{ discover, listProjectFiles }, { GraphStore }, { rankAffected }, { reverseBfs }, available] =
+    await analysisModules;
+  const chosen = available.filter(adapter => !opts.languages || opts.languages.includes(adapter.id));
   for (const language of opts.languages ?? []) {
     if (!chosen.some(adapter => adapter.id === language)) warn(`${language}: adapter is unavailable`);
   }
@@ -119,11 +139,20 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters = registeredAd
       if (validFile(site.file)) store.addUnverified(site);
     }
   };
-  if (opts.mode.kind === "changed" && opts.mode.ref.startsWith("-")) {
-    throw new Error("The comparison ref must be a Git revision.");
+  const { state, diffs: rawDiffs } = await changes ?? { diffs: [] };
+  if (state && root === requested && state.sha !== head) {
+    cache.set("git-location@1", "head", requested, state.sha);
   }
-  const diffs = opts.mode.kind === "changed" ? diffAgainst(root, opts.mode.ref, state, git)
-    .filter(diff => !diff.file.startsWith(".blastradius/")) : [];
+  const dirty = !!repo && (state?.dirty ?? isDirty(root, git));
+  const diffs = rawDiffs.filter(diff => !diff.file.startsWith(".blastradius/"));
+  if (preflight && root === requested) {
+    await preflight;
+    // Recheck files Git observed changing while the metadata reads were in flight.
+    for (const diff of diffs) {
+      fileStamps.invalidate(path.join(root, diff.file));
+      if (diff.oldFile) fileStamps.invalidate(path.join(root, diff.oldFile));
+    }
+  }
   const enabled = opts.mode.kind === "changed"
     ? chosen.filter(adapter => diffs.some(diff => canClaim(adapter, diff.file)))
     : chosen;
@@ -286,6 +315,10 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters = registeredAd
     frontier = traversal.reached.filter(item => !queried.has(item.id)).map(item => item.id);
   }
 
+  const paths = [...fileStamps.requested].map(file => toPosix(path.relative(root, file))).filter(validFile).sort(compareStrings);
+  if (paths.length <= budget * 2 && JSON.stringify(paths) !== JSON.stringify(warmPaths)) {
+    cache.set("analysis-paths@1", "prefetch", root, paths);
+  }
   cache.save();
   for (const [language, messages] of issues) warn(`${language}: ${[...messages].join("; ")}`);
   graph.nodes = [...nodes.values()].sort((a, b) => compareStrings(a.id, b.id));
@@ -301,7 +334,9 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters = registeredAd
   const languages = chosen.filter(adapter => enabledSet.has(adapter)
     ? discovery.byAdapter.get(adapter.id)?.length : represented.has(adapter)).map(adapter => adapter.id).sort(compareStrings);
 
-  const runners = await loadRunners();
+  const loaded = await runnerModule;
+  if ("error" in loaded) throw loaded.error;
+  const runners = loaded.result;
   const selected = runners ? await runners.selectTests({
     root, candidates: ranked.graphTests, changedFiles, languages: languages.filter(language =>
       active.some(item => item.adapter.id === language)), ctx,
