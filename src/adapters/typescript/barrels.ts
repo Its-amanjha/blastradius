@@ -14,9 +14,26 @@ export interface BarrelProjection {
   text: string;
   requested: Set<string>;
   branches: Branch[];
+  excluded: Set<string>;
 }
 
 export class ProjectionMismatch extends Error {}
+
+function namespaceMembers(binding: ts.Identifier): string[] | undefined {
+  const names = new Set<string>();
+  const visit = (node: ts.Node): true | undefined => {
+    if (node !== binding && ts.isIdentifier(node) && node.text === binding.text) {
+      const use = node.parent;
+      if (ts.isPropertyAccessExpression(use) && use.expression === node) names.add(use.name.text);
+      else if (ts.isElementAccessExpression(use) && use.expression === node && ts.isStringLiteralLike(use.argumentExpression)) {
+        names.add(use.argumentExpression.text);
+      } else if (ts.isQualifiedName(use) && use.left === node) names.add(use.right.text);
+      else return true;
+    }
+    return ts.forEachChild(node, visit);
+  };
+  return !visit(binding.getSourceFile()) && names.size ? [...names] : undefined;
+}
 
 export function requestedExports(literal: ts.StringLiteralLike): string[] | undefined {
   const parent = literal.parent;
@@ -24,9 +41,12 @@ export function requestedExports(literal: ts.StringLiteralLike): string[] | unde
   if (ts.isImportDeclaration(parent) && parent.importClause && !parent.importClause.name) {
     const bindings = parent.importClause.namedBindings;
     if (bindings && ts.isNamedImports(bindings)) return bindings.elements.map(item => (item.propertyName ?? item.name).text);
+    if (bindings && ts.isNamespaceImport(bindings)) return namespaceMembers(bindings.name);
   }
   if (ts.isCallExpression(parent) && ts.isIdentifier(parent.expression) && parent.expression.text === "require" &&
-    ts.isVariableDeclaration(parent.parent) && ts.isObjectBindingPattern(parent.parent.name)) {
+    ts.isVariableDeclaration(parent.parent)) {
+    if (ts.isIdentifier(parent.parent.name)) return namespaceMembers(parent.parent.name);
+    if (!ts.isObjectBindingPattern(parent.parent.name)) return;
     const names: string[] = [];
     for (const item of parent.parent.name.elements) {
       const name = item.propertyName ?? item.name;
@@ -92,29 +112,35 @@ export class BarrelPlanner {
     if (!ref || !text) return;
     const source = parse(file, text);
     const branches: Branch[] = [];
-    const allNames = new Set<string>();
+    const namesSeen = new Set<string>();
+    const duplicateNames = new Set<string>();
     for (const stmt of source.statements) {
-      if (!ts.isExportDeclaration(stmt) || stmt.isTypeOnly || stmt.exportClause || !stmt.moduleSpecifier ||
+      if (!ts.isExportDeclaration(stmt) || stmt.exportClause || !stmt.moduleSpecifier ||
         !ts.isStringLiteralLike(stmt.moduleSpecifier)) return;
       const target = analysis.resolve(stmt.moduleSpecifier.text, ref.abs);
-      if (!target || !this.safeBranch(target)) return;
+      if (!target) return;
+      if (stmt.isTypeOnly) continue;
       const names = this.exportsOf(target);
-      if (!names || [...names].some(name => allNames.has(name))) return;
-      for (const name of names) allNames.add(name);
+      if (!names) return;
+      for (const name of names) {
+        if (namesSeen.has(name)) duplicateNames.add(name);
+        namesSeen.add(name);
+      }
       branches.push({ file: target, names, start: stmt.getStart(source), end: stmt.end });
     }
-    const keep = branches.filter(branch => [...requested].some(name => branch.names.has(name)));
-    if (keep.length === branches.length || [...requested].some(name => !keep.some(branch => branch.names.has(name)))) return;
-    const visible = new Set(keep);
+    // Keep every provider of a conflicting export so TypeScript still
+    // resolves it exactly as it would in the original barrel.
+    const omitted = branches.filter(branch => ![...branch.names].some(name => requested.has(name) || duplicateNames.has(name))
+      && this.safeBranch(branch.file));
+    if (!omitted.length) return;
     let offset = 0;
     const pieces: string[] = [];
-    for (const branch of branches) {
-      if (visible.has(branch)) continue;
+    for (const branch of omitted) {
       pieces.push(text.slice(offset, branch.start), text.slice(branch.start, branch.end).replace(/[^\r\n]/g, " "));
       offset = branch.end;
     }
     pieces.push(text.slice(offset));
-    return { text: pieces.join(""), requested, branches };
+    return { text: pieces.join(""), requested, branches: omitted, excluded: new Set(omitted.map(branch => branch.file)) };
   }
 
   private exportsOf(file: string): Set<string> | undefined {

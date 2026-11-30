@@ -23,6 +23,7 @@ test("unchanged TypeScript analysis skips import resolution and Program creation
     const analysis = new Analysis({ root, cacheDir: path.join(root, ".blastradius"),
       runnerGateOpen: false, warn() {} });
     if (warm) analysis.resolve = () => assert.fail("warm graph resolved an unchanged import");
+    else await analysis.inputs.prefetchDirectories(root, files.map(file => file.abs));
     const modules = analysis.moduleGraph(files);
     const symbols = new Symbols(analysis);
     const graph = await symbols.resolve(target, candidates);
@@ -62,14 +63,30 @@ test("a script declaration stays visible across compiler batches", async t => {
   const root = mkdtempSync(path.join(os.tmpdir(), "br compiler batches "));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   writeFileSync(path.join(root, "ambient.ts"), "function declaredGlobally() { return 1; }");
-  for (let i = 0; i < 50; i++) {
+  for (let i = 0; i < 164; i++) {
     writeFileSync(path.join(root, `file${i}.ts`), `export const f${i} = () => ${i};`);
   }
   writeFileSync(path.join(root, "last.ts"), "export function consumer() { return declaredGlobally(); }");
   const refs = discover(root, [adapter]).byAdapter.get(adapter.id);
   const ctx = { root, cacheDir: path.join(root, ".blastradius"), runnerGateOpen: false, warn() {} };
-  await adapter.moduleGraph(refs, ctx);
-  const graph = await adapter.resolveUses(["ambient.ts#declaredGlobally"], refs, ctx);
+  const analysis = new Analysis(ctx);
+  analysis.moduleGraph(refs);
+  const symbols = new Symbols(analysis);
+  const hostForBatch = symbols.compilerHost.bind(symbols);
+  const parsed = [];
+  symbols.compilerHost = (...args) => {
+    const host = hostForBatch(...args);
+    const getSourceFile = host.getSourceFile;
+    host.getSourceFile = (file, ...args) => {
+      const source = getSourceFile(file, ...args);
+      if (path.basename(file) === "ambient.ts") parsed.push(source);
+      return source;
+    };
+    return host;
+  };
+  const graph = await symbols.resolve(["ambient.ts#declaredGlobally"], refs);
+  assert.ok(parsed.length > 1);
+  assert.ok(parsed.every(source => source && source === parsed[0]));
   assert.ok(graph.edges.some(edge => edge.from === "last.ts#consumer" &&
     edge.to === "ambient.ts#declaredGlobally" && edge.confidence === "resolved"));
 });

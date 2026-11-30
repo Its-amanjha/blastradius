@@ -1,4 +1,5 @@
 import { readdirSync } from "node:fs";
+import { readdir } from "node:fs/promises";
 import path from "node:path";
 import ts from "typescript";
 import { FileStamps } from "../../core/file-stamps.js";
@@ -13,11 +14,44 @@ export class CompilerInputs {
 
   constructor(private readonly stamps: FileStamps) {}
 
+  async prefetchDirectories(root: string, files: Iterable<string>): Promise<void> {
+    const dirs = new Set([root]);
+    for (const file of files) {
+      let dir = path.dirname(file);
+      while (!dirs.has(dir)) {
+        const relative = path.relative(root, dir);
+        if (path.isAbsolute(relative) || relative === ".." || relative.startsWith(".." + path.sep)) break;
+        dirs.add(dir);
+        dir = path.dirname(dir);
+      }
+    }
+    // Date the snapshot before reading its directory listings so a later
+    // matching check can detect newly created files.
+    await this.stamps.prefetch(dirs, false);
+    const pending = [...dirs].filter(dir => this.stamps.get(dir)?.isDirectory());
+    for (let offset = 0; offset < pending.length; offset += 64) {
+      await Promise.all(pending.slice(offset, offset + 64).map(async dir => {
+        try {
+          this.directoryEntries.set(dir, new Set((await readdir(dir)).map(name => this.caseKey(name))));
+        } catch { /* fall back to point probes on an incomplete listing */ }
+      }));
+    }
+  }
+
   readonly host = {
     ...ts.sys,
     fileExists: this.memo(file => this.stamps.get(file)?.isFile() ?? false),
     directoryExists: this.memo(file => this.stamps.get(file)?.isDirectory() ?? false),
-    readFile: this.memo(file => this.stamps.get(file)?.isFile() ? ts.sys.readFile(file) : undefined),
+    readFile: this.memo(file => {
+      const bytes = this.stamps.takeContent(file);
+      // Delegate UTF-16 decoding to the compiler host. Buffer.toString
+      // handles the same UTF-8 byte sequences as ts.sys.readFile.
+      if (bytes && bytes[0] !== 0xfe && bytes[0] !== 0xff) {
+        const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+        return bytes.toString("utf8", bom ? 3 : 0);
+      }
+      return this.stamps.get(file)?.isFile() ? ts.sys.readFile(file) : undefined;
+    }),
     realpath: ts.sys.realpath ? this.memo(file => {
       const result = ts.sys.realpath!(file);
       if (path.resolve(result) !== file) this.listings.add(path.dirname(file));
@@ -105,6 +139,12 @@ export class CompilerInputs {
       const key = path.resolve(file);
       if (!values.has(key)) {
         this.seen.add(key);
+        const siblings = this.directoryEntries.get(path.dirname(key));
+        const name = path.basename(key);
+        // Windows short names and alternate stream paths may have no exact
+        // directory entry of their own.
+        const aliases = !ts.sys.useCaseSensitiveFileNames && /[~:]|[. ]$/.test(name);
+        if (!aliases && siblings && !siblings.has(this.caseKey(name))) this.stamps.rememberMissing(key);
         this.stamps.get(key);
         values.set(key, read(key));
       }

@@ -21,9 +21,47 @@ interface FileUses {
   unresolved: Array<{ name: string; line: number; from: GraphNode }>;
 }
 
-const batchSize = 32;
+const batchSize = 160;
+const dependencyBudget = 420;
 class SplitCompilation extends Error {}
 const MiB = 1024 * 1024;
+const sourceCacheBudget = 48 * MiB;
+
+// TypeScript binds SourceFiles in place. Reuse them only within the same
+// project, where implied module format and binder options are stable.
+class CompilerSources {
+  private readonly files = new Map<string, { source: ts.SourceFile; cost: number }>();
+  private cost = 0;
+
+  clear(): boolean {
+    if (!this.files.size) return false;
+    this.files.clear();
+    this.cost = 0;
+    return true;
+  }
+
+  get(key: string, load: () => ts.SourceFile | undefined): ts.SourceFile | undefined {
+    const hit = this.files.get(key);
+    if (hit) {
+      this.files.delete(key);
+      this.files.set(key, hit);
+      return hit.source;
+    }
+    const source = load();
+    if (!source) return;
+    const count = (source as ts.SourceFile & { nodeCount?: number }).nodeCount;
+    const cost = count === undefined ? source.text.length * 45 : count * 240 + source.text.length * 2;
+    if (cost > sourceCacheBudget) return source;
+    while (this.cost + cost > sourceCacheBudget) {
+      const oldest = this.files.entries().next().value!;
+      this.files.delete(oldest[0]);
+      this.cost -= oldest[1].cost;
+    }
+    this.cost += cost;
+    this.files.set(key, { source, cost });
+    return source;
+  }
+}
 
 // The compiler constructs a Program synchronously. Keep a local collector so
 // large transient parser allocations need not survive until the next batch.
@@ -69,7 +107,7 @@ export class Symbols {
     let last = 0;
     return (limit = 220 * MiB) => {
       const used = getHeapStatistics().used_heap_size;
-      if (used < limit || used < last + 24 * MiB) return used;
+      if (used < limit || used < last + 64 * MiB) return used;
       if (!this.collectorInitialized) {
         this.collectorInitialized = true;
         this.collector = compilerCollector();
@@ -80,16 +118,24 @@ export class Symbols {
     };
   }
 
-  private compilerHost(project: Project, collect: (limit?: number) => number, splittable: boolean, projected: Map<string, BarrelProjection>): ts.CompilerHost {
+  private compilerHost(project: Project, collect: (limit?: number) => number, splittable: boolean,
+    projected: Map<string, BarrelProjection>, sources = new CompilerSources()): ts.CompilerHost {
     const { analysis } = this;
     const host = ts.createCompilerHost(project.options, true);
     const readSource = host.getSourceFile;
     let loaded = 0;
     return Object.assign(host, {
       getSourceFile: (...args: Parameters<ts.CompilerHost["getSourceFile"]>) => {
-        if (++loaded % 8 === 0 && collect() > 252 * MiB && splittable) throw new SplitCompilation();
-        const view = projected.size && projected.get(this.barrels.fsKey(args[0]));
-        return view ? ts.createSourceFile(args[0], view.text, args[1], true) : readSource(...args);
+        if (++loaded % 8 === 0 && collect(265 * MiB) > 300 * MiB && splittable) throw new SplitCompilation();
+        const key = this.barrels.fsKey(args[0]);
+        const view = projected.get(key);
+        if (view) return ts.createSourceFile(args[0], view.text, args[1], true);
+        if (args[3]) return readSource(...args);
+        const options = args[1];
+        const parseKey = typeof options === "number" ? String(options) :
+          [options.languageVersion, options.impliedNodeFormat, options.jsDocParsingMode].join(":");
+        // CompilerInputs captures immutable file content for this analysis.
+        return sources.get(key + "\0" + parseKey, () => readSource(...args));
       },
       fileExists: analysis.host.fileExists,
       directoryExists: analysis.host.directoryExists,
@@ -250,21 +296,42 @@ export class Symbols {
     const files = canReuse ? prior.files : new Map<string, FileUses>();
     const publicEntries = canReuse ? prior.publicEntries : new Map<string, EntryInfo>();
     const pending = [...roots].filter(file => !files.has(file));
+    const sources = new CompilerSources();
     const batches: string[][] = [];
-    for (let offset = 0; offset < pending.length; offset += batchSize) {
-      batches.push(pending.slice(offset, offset + batchSize));
+    let ordinary: string[] = [];
+    for (const file of pending) {
+      // A wide barrel used as a compiler root needs its complete export
+      // surface. Isolate it before it splits batches of ordinary consumers.
+      const wideRoot = (this.analysis.dependencies.get(file)?.length ?? 0) >= 64;
+      if (wideRoot || ordinary.length === batchSize) {
+        if (ordinary.length) batches.push(ordinary);
+        ordinary = [];
+      }
+      if (wideRoot) batches.push([file]);
+      else ordinary.push(file);
     }
+    if (ordinary.length) batches.push(ordinary);
     for (let index = 0; index < batches.length; index++) {
       const batch = batches[index]!;
       try {
         const roots = new Set([...ambient, ...batch]);
+        const projected = this.barrels.project(roots);
+        if (batch.length > 1 && this.exceedsDependencyBudget(roots, projected)) throw new SplitCompilation();
+        if (batch.length === 1 && (this.analysis.dependencies.get(batch[0]!)?.length ?? 0) >= 64 &&
+          getHeapStatistics().used_heap_size > 180 * MiB) {
+          // A complete wide export surface is unlikely to fit in the source
+          // cache. Make room before it loads alongside the existing entries.
+          sources.clear();
+          await this.collectReleasedCompilerMemory(sources, 180 * MiB);
+        }
         let indexed: Pick<ProjectIndex, "files" | "publicEntries">;
         try {
-          indexed = this.indexBatch(project, roots, batch, this.barrels.project(roots));
+          indexed = this.indexBatch(project, roots, batch, projected, sources);
         } catch (error) {
           if (!(error instanceof ProjectionMismatch)) throw error;
-          await this.collectReleasedCompilerMemory();
-          indexed = this.indexBatch(project, roots, batch, new Map());
+          if (batch.length > 1 && this.exceedsDependencyBudget(roots, new Map())) throw new SplitCompilation();
+          await this.collectReleasedCompilerMemory(sources);
+          indexed = this.indexBatch(project, roots, batch, new Map(), sources);
         }
         for (const [file, uses] of indexed.files) files.set(file, uses);
         for (const [id, entry] of indexed.publicEntries) publicEntries.set(id, entry);
@@ -274,9 +341,23 @@ export class Symbols {
         batches.splice(index, 1, batch.slice(0, half), batch.slice(half));
         index--;
       }
-      await this.collectReleasedCompilerMemory();
+      await this.collectReleasedCompilerMemory(sources);
     }
     return { files, publicEntries, ambient };
+  }
+
+  private exceedsDependencyBudget(roots: Set<string>, projected: Map<string, BarrelProjection>): boolean {
+    const seen = new Set(roots);
+    for (const file of seen) {
+      const deps = this.analysis.dependencies.get(file);
+      if (!deps?.length) continue;
+      const view = projected.size ? projected.get(this.barrels.fsKey(path.join(this.analysis.ctx.root, file))) : undefined;
+      for (const dep of deps) {
+        if (!view?.excluded.has(dep)) seen.add(dep);
+      }
+      if (seen.size > dependencyBudget) return true;
+    }
+    return false;
   }
 
   // Preserve shared script bindings and module augmentations when independent
@@ -296,23 +377,24 @@ export class Symbols {
     return ambient;
   }
 
-  private indexBatch(project: Project, roots: ReadonlySet<string>, batch: string[], projected: Map<string, BarrelProjection>):
+  private indexBatch(project: Project, roots: ReadonlySet<string>, batch: string[], projected: Map<string, BarrelProjection>,
+    sources: CompilerSources):
     Pick<ProjectIndex, "files" | "publicEntries"> {
     const { root } = this.analysis.ctx;
     const collect = this.collectorForBatch();
     const program = ts.createProgram({
       rootNames: [...roots].map(file => path.join(root, file)),
       options: project.options,
-      host: this.compilerHost(project, collect, batch.length > 1, projected),
+      host: this.compilerHost(project, collect, batch.length > 1, projected, sources),
     });
-    if (collect(160 * MiB) > 245 * MiB && batch.length > 1) throw new SplitCompilation();
+    if (collect(265 * MiB) > 300 * MiB && batch.length > 1) throw new SplitCompilation();
     const checker = program.getTypeChecker();
-    collect(180 * MiB);
+    collect(280 * MiB);
     const files = new Map<string, FileUses>();
     try {
       const publicEntries = this.publicEntries(program, checker, projected);
       for (const file of batch) {
-        collect();
+        collect(280 * MiB);
         const source = program.getSourceFile(path.join(root, file));
         files.set(file, source ? this.index(source, file, checker) : {
           nodes: new Map(), edges: [], entries: new Map(), unresolved: [],
@@ -326,12 +408,17 @@ export class Symbols {
     }
   }
 
-  private async collectReleasedCompilerMemory(): Promise<void> {
-    if (process.memoryUsage().heapUsed < 160 * MiB) return;
+  private async collectReleasedCompilerMemory(sources: CompilerSources, minimum = 240 * MiB): Promise<void> {
+    if (getHeapStatistics().used_heap_size < minimum) return;
     const session = new Session();
     try {
       session.connect();
       await new Promise<void>(resolve => session.post("HeapProfiler.collectGarbage", () => resolve()));
+      // Bound compiler-owned objects can cost more than the syntax estimate.
+      // Drop the cache when retained state crowds out the next Program.
+      if (getHeapStatistics().used_heap_size > 200 * MiB && sources.clear()) {
+        await new Promise<void>(resolve => session.post("HeapProfiler.collectGarbage", () => resolve()));
+      }
     } catch {
       // Collection only controls when the unreachable compiler objects are freed.
     } finally {
@@ -519,9 +606,10 @@ export class Symbols {
       const view = projected.get(this.barrels.fsKey(path.join(root, file)));
       // Include original star exports from children loaded by other imports in
       // this Program, even if that child was omitted from the projected barrel.
+      const visible = exports(file);
       const symbols = view && program.getSourceFile(path.join(root, file)) ?
-        view.branches.flatMap(branch => exports(branch.file).filter(symbol => branch.names.has(symbol.name))) :
-        exports(file);
+        [...visible, ...view.branches.flatMap(branch => exports(branch.file)
+          .filter(symbol => branch.names.has(symbol.name)))] : visible;
       for (const symbol of symbols) {
         const node = this.target(checker, symbol);
         if (node) entries.set(node.id, entry("public-api", symbol.name, file, 1));

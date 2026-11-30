@@ -114,7 +114,7 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters?: readonly Ada
       return false;
     }
   };
-  const [{ discover, listProjectFiles }, { GraphStore }, { rankAffected }, { reverseBfs }, available] =
+  const [{ discover, listProjectFiles, prefetchHashes }, { GraphStore }, { rankAffected }, { reverseBfs }, available] =
     await analysisModules;
   const chosen = available.filter(adapter => !opts.languages || opts.languages.includes(adapter.id));
   for (const language of opts.languages ?? []) {
@@ -188,10 +188,12 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters?: readonly Ada
   const owners = new Map(projectFiles.paths.map(file =>
     [file, chosen.find(adapter => canClaim(adapter, file))]));
   const enabledSet = new Set(enabled);
-  await fileStamps.prefetch(projectFiles.paths.filter(file => {
+  const claimed = projectFiles.paths.filter(file => {
     const owner = owners.get(file);
     return owner && enabledSet.has(owner);
-  }).map(file => path.join(root, file)));
+  });
+  await fileStamps.prefetch(claimed.map(file => path.join(root, file)));
+  await prefetchHashes(root, claimed, cache, fileStamps);
   const discovery = discover(root, enabled.map(adapter => ({
     ...adapter, claims: file => owners.get(file) === adapter,
   })), { cache, stamps: fileStamps, inventory: projectFiles });

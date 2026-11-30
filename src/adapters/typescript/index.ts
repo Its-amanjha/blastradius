@@ -38,9 +38,10 @@ function start(ctx: AdapterContext, files: FileRef[]): Run {
   return run;
 }
 
-function prepare(run: Run) {
-  return run.runtime ??= loadRuntime().then(({ createRuntime }) => {
+function prepare(run: Run, coldModules = false) {
+  return run.runtime ??= loadRuntime().then(async ({ createRuntime }) => {
     const engine = createRuntime(run.ctx);
+    if (coldModules) await engine.analysis.inputs.prefetchDirectories(run.ctx.root, run.files.map(file => file.abs));
     return { engine, graph: engine.analysis.moduleGraph(run.files) };
   });
 }
@@ -71,7 +72,7 @@ export const typescriptAdapter: Adapter = {
       if (symbols?.results && await validate(run, symbols.inputs)) run.savedSymbols = symbols;
       return saved.graph;
     }
-    const { graph } = await prepare(run);
+    const { graph } = await prepare(run, true);
     if (!ctx.cache) run.cache.save();
     return graph;
   },

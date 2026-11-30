@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { Adapter, FileRef } from "./adapter.js";
 import type { Cache } from "./cache.js";
@@ -27,6 +28,8 @@ interface ProjectFiles {
   paths: string[];
   usedGit: boolean;
 }
+
+const hashNamespace = "file-hashes@1";
 
 export function listProjectFiles(root: string, knownGit?: boolean, untracked?: string[], git?: GitRunner): ProjectFiles {
   if (knownGit ?? repoRoot(root, git) !== null) {
@@ -67,6 +70,22 @@ export function hashFile(abs: string): string | null {
   }
 }
 
+export async function prefetchHashes(root: string, files: readonly string[], cache: Cache, stamps: FileStamps): Promise<void> {
+  const missing = files.flatMap(file => {
+    const abs = path.join(root, file);
+    const stamp = stamps.stamp(abs);
+    return stamp && typeof cache.get(hashNamespace, file, stamp) !== "string" ? [{ file, abs, stamp }] : [];
+  });
+  for (let i = 0; i < missing.length; i += 64) {
+    await Promise.all(missing.slice(i, i + 64).map(async ({ file, abs, stamp }) => {
+      const bytes = await readFile(abs).catch(() => undefined);
+      if (!bytes) return;
+      cache.set(hashNamespace, file, stamp, createHash("sha1").update(bytes).digest("hex"));
+      stamps.rememberContent(abs, bytes);
+    }));
+  }
+}
+
 /** Route every file to the first adapter (registry order) that claims it. */
 export function discover(root: string, adapters: readonly Adapter[], options: {
   cache?: Cache; stamps?: FileStamps; inventory?: ProjectFiles;
@@ -74,7 +93,6 @@ export function discover(root: string, adapters: readonly Adapter[], options: {
   const absRoot = path.resolve(root);
   const { paths, usedGit } = options.inventory ?? listProjectFiles(absRoot);
   const { cache, stamps } = options;
-  const namespace = "file-hashes@1";
   const live: string[] = [];
   const byAdapter = new Map<string, FileRef[]>(adapters.map((a) => [a.id, []]));
   let unclaimed = 0;
@@ -91,14 +109,14 @@ export function discover(root: string, adapters: readonly Adapter[], options: {
     }
     const stamp = stamps?.stamp(abs);
     if (stamp === null) continue;
-    const entry = stamp ? cache?.get(namespace, rel, stamp) : undefined;
+    const entry = stamp ? cache?.get(hashNamespace, rel, stamp) : undefined;
     const hash = typeof entry === "string" ? entry : hashFile(abs);
-    if (hash && stamp && entry !== hash) cache?.set(namespace, rel, stamp, hash);
+    if (hash && stamp && entry !== hash) cache?.set(hashNamespace, rel, stamp, hash);
     if (hash) live.push(rel);
     if (hash === null) continue; // listed by git but deleted from disk
     total++;
     byAdapter.get(owner.id)!.push({ path: rel, abs, hash });
   }
-  cache?.prune(namespace, live);
+  cache?.prune(hashNamespace, live);
   return { root: absRoot, usedGit, totalFiles: total, byAdapter, unclaimed };
 }

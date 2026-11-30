@@ -4,6 +4,8 @@ import path from "node:path";
 
 export class FileStamps {
   private readonly stats = new Map<string, ReturnType<typeof statSync> | undefined>();
+  private readonly contents = new Map<string, Buffer>();
+  private contentBytes = 0;
 
   readonly requested = new Set<string>();
 
@@ -21,6 +23,28 @@ export class FileStamps {
 
   invalidate(file: string): void {
     this.stats.delete(path.resolve(file));
+    this.takeContent(file);
+  }
+
+  rememberMissing(file: string): void {
+    const key = path.resolve(file);
+    if (!this.stats.has(key)) this.stats.set(key, undefined);
+  }
+
+  rememberContent(file: string, bytes: Buffer): void {
+    if (this.contentBytes + bytes.length > 8 * 1024 * 1024 || this.contents.has(file)) return;
+    this.contents.set(file, bytes);
+    this.contentBytes += bytes.length;
+  }
+
+  takeContent(file: string): Buffer | undefined {
+    const key = path.resolve(file);
+    const bytes = this.contents.get(key);
+    if (bytes) {
+      this.contents.delete(key);
+      this.contentBytes -= bytes.length;
+    }
+    return bytes;
   }
 
   get(file: string) {
