@@ -1,0 +1,71 @@
+{
+  "fixture": "go-regress-tests-total",
+  "language": "go",
+  "covers": [
+    "C6.15 regression: for Go the 'Y' in 'X of Y' is the number of packages that contain at least one _test.go file",
+    "C6.15: two test files in one package count once (dep has dep_test.go and dep_more_test.go)",
+    "C2 extension: scenario.testsTotal / testsTotalSource assert the denominator, not just the selected tests",
+    "M7 bug seen on a real repository: br changed printed 'Tests to run: 3 of 68' for a module with 3 test packages and 68 test files"
+  ],
+  "nodes": [
+    { "id": "app/main.go", "kind": "file", "file": "app/main.go", "line": 1, "granularity": "file" },
+    { "id": "app/main.go#main", "kind": "function", "file": "app/main.go", "line": 9, "endLine": 11, "exported": false, "granularity": "symbol" },
+    { "id": "app/main_test.go", "kind": "file", "file": "app/main_test.go", "line": 1, "granularity": "file" },
+    { "id": "app/main_test.go#TestDepDo", "kind": "test", "file": "app/main_test.go", "line": 9, "endLine": 13, "exported": false, "isTest": true, "granularity": "symbol" },
+    { "id": "dep/dep.go", "kind": "file", "file": "dep/dep.go", "line": 1, "granularity": "file" },
+    { "id": "dep/dep.go#Do", "kind": "function", "file": "dep/dep.go", "line": 4, "endLine": 6, "exported": true, "granularity": "symbol" },
+    { "id": "dep/dep.go#helper", "kind": "function", "file": "dep/dep.go", "line": 8, "endLine": 10, "exported": false, "granularity": "symbol" },
+    { "id": "dep/dep_more_test.go", "kind": "file", "file": "dep/dep_more_test.go", "line": 1, "granularity": "file" },
+    { "id": "dep/dep_more_test.go#TestHelperIsOne", "kind": "test", "file": "dep/dep_more_test.go", "line": 5, "endLine": 9, "exported": false, "isTest": true, "granularity": "symbol" },
+    { "id": "dep/dep_test.go", "kind": "file", "file": "dep/dep_test.go", "line": 1, "granularity": "file" },
+    { "id": "dep/dep_test.go#TestDo", "kind": "test", "file": "dep/dep_test.go", "line": 5, "endLine": 9, "exported": false, "isTest": true, "granularity": "symbol" },
+    { "id": "extra/extra.go", "kind": "file", "file": "extra/extra.go", "line": 1, "granularity": "file" },
+    { "id": "extra/extra.go#Label", "kind": "function", "file": "extra/extra.go", "line": 4, "endLine": 6, "exported": true, "granularity": "symbol" },
+    { "id": "extra/extra_more_test.go", "kind": "file", "file": "extra/extra_more_test.go", "line": 1, "granularity": "file" },
+    { "id": "extra/extra_more_test.go#TestLabelIsNotEmpty", "kind": "test", "file": "extra/extra_more_test.go", "line": 5, "endLine": 9, "exported": false, "isTest": true, "granularity": "symbol" },
+    { "id": "extra/extra_test.go", "kind": "file", "file": "extra/extra_test.go", "line": 1, "granularity": "file" },
+    { "id": "extra/extra_test.go#TestLabel", "kind": "test", "file": "extra/extra_test.go", "line": 5, "endLine": 9, "exported": false, "isTest": true, "granularity": "symbol" },
+    { "id": "pkg:app", "kind": "package", "file": "app", "line": 1, "granularity": "package" },
+    { "id": "pkg:dep", "kind": "package", "file": "dep", "line": 1, "granularity": "package" },
+    { "id": "pkg:extra", "kind": "package", "file": "extra", "line": 1, "granularity": "package" }
+  ],
+  "edges": [
+    { "from": "app/main.go#main", "to": "dep/dep.go#Do", "kind": "calls", "confidence": "resolved", "file": "app/main.go", "line": 10 },
+    { "from": "app/main_test.go", "to": "app/main.go", "kind": "tests", "confidence": "resolved", "file": "app/main_test.go", "line": 1 },
+    { "from": "app/main_test.go#TestDepDo", "to": "dep/dep.go#Do", "kind": "calls", "confidence": "resolved", "file": "app/main_test.go", "line": 10 },
+    { "from": "dep/dep.go#Do", "to": "dep/dep.go#helper", "kind": "calls", "confidence": "resolved", "file": "dep/dep.go", "line": 5 },
+    { "from": "dep/dep_more_test.go", "to": "dep/dep.go", "kind": "tests", "confidence": "resolved", "file": "dep/dep_more_test.go", "line": 1 },
+    { "from": "dep/dep_more_test.go#TestHelperIsOne", "to": "dep/dep.go#helper", "kind": "calls", "confidence": "resolved", "file": "dep/dep_more_test.go", "line": 6 },
+    { "from": "dep/dep_test.go", "to": "dep/dep.go", "kind": "tests", "confidence": "resolved", "file": "dep/dep_test.go", "line": 1 },
+    { "from": "dep/dep_test.go#TestDo", "to": "dep/dep.go#Do", "kind": "calls", "confidence": "resolved", "file": "dep/dep_test.go", "line": 6 },
+    { "from": "extra/extra_more_test.go", "to": "extra/extra.go", "kind": "tests", "confidence": "resolved", "file": "extra/extra_more_test.go", "line": 1 },
+    { "from": "extra/extra_more_test.go#TestLabelIsNotEmpty", "to": "extra/extra.go#Label", "kind": "calls", "confidence": "resolved", "file": "extra/extra_more_test.go", "line": 6 },
+    { "from": "extra/extra_test.go", "to": "extra/extra.go", "kind": "tests", "confidence": "resolved", "file": "extra/extra_test.go", "line": 1 },
+    { "from": "extra/extra_test.go#TestLabel", "to": "extra/extra.go#Label", "kind": "calls", "confidence": "resolved", "file": "extra/extra_test.go", "line": 6 },
+    { "from": "pkg:app", "to": "pkg:dep", "kind": "imports", "confidence": "resolved", "file": "app/main.go", "line": 6 }
+  ],
+  "entries": [
+    { "id": "app/main.go#main", "kind": "main", "label": "func main", "file": "app/main.go", "line": 9 },
+    { "id": "pkg:app", "kind": "main", "label": "package main", "file": "app/main.go", "line": 9 }
+  ],
+  "unverified": [],
+  "scenarios": [
+    {
+      "name": "change helper body",
+      "change": { "file": "dep/dep.go", "symbol": "helper", "changeType": "body" },
+      "testsTotal": 3,
+      "testsTotalSource": "glob",
+      "affected": [
+        { "id": "dep/dep.go#Do", "parent": "dep/dep.go#helper", "distance": 1, "risk": "high", "confidence": "resolved", "why": "calls helper", "via": ["func main"], "viaAt": { "file": "app/main.go", "line": 9 } },
+        { "id": "pkg:dep", "parent": "dep/dep.go#Do", "distance": 1, "risk": "high", "confidence": "resolved", "why": "package of the affected symbol Do", "via": ["func main"], "viaAt": { "file": "app/main.go", "line": 9 } },
+        { "id": "app/main.go#main", "parent": "dep/dep.go#Do", "distance": 2, "risk": "high", "confidence": "resolved", "why": "calls Do", "via": ["func main"], "viaAt": { "file": "app/main.go", "line": 9 } },
+        { "id": "pkg:app", "parent": "app/main.go#main", "distance": 2, "risk": "high", "confidence": "resolved", "why": "package of the affected symbol main", "via": ["func main"], "viaAt": { "file": "app/main.go", "line": 9 } }
+      ],
+      "tests": [
+        { "file": "dep/dep_test.go", "confidence": "resolved", "reason": "in-package test of the dep package (go test ./dep)", "command": "go test ./dep" },
+        { "file": "dep/dep_more_test.go", "confidence": "resolved", "reason": "in-package test of helper (go test ./dep)", "command": "go test ./dep" },
+        { "file": "app/main_test.go", "confidence": "resolved", "reason": "package app calls dep.Do (go test ./app)", "command": "go test ./app" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,51 @@
+{
+  "fixture": "go-regress-test-registration",
+  "language": "go",
+  "covers": [
+    "Ranking regression: a route registration inside a _test.go file must not make the handler an entry point",
+    "C6.4 for test files: registrations in tests add no route node and no entry, so the handler stays med",
+    "M6 bug seen on a real repository: a library's 404 handler ranked HIGH with via 'HTTP handler registered as /' because one _test.go file registered it with GET(\"/\", handler)"
+  ],
+  "nodes": [
+    { "id": "internal/router/router.go", "kind": "file", "file": "internal/router/router.go", "line": 1, "granularity": "file" },
+    { "id": "internal/router/router.go#Context", "kind": "type", "file": "internal/router/router.go", "line": 4, "endLine": 6, "exported": true, "granularity": "symbol" },
+    { "id": "internal/router/router.go#DefaultHandler", "kind": "function", "file": "internal/router/router.go", "line": 23, "endLine": 25, "exported": true, "granularity": "symbol" },
+    { "id": "internal/router/router.go#NotFound", "kind": "variable", "file": "internal/router/router.go", "line": 14, "endLine": 14, "exported": true, "granularity": "symbol" },
+    { "id": "internal/router/router.go#errorString", "kind": "type", "file": "internal/router/router.go", "line": 8, "endLine": 8, "exported": false, "granularity": "symbol" },
+    { "id": "internal/router/router.go#errorString.Error", "kind": "method", "file": "internal/router/router.go", "line": 11, "endLine": 11, "exported": true, "granularity": "symbol" },
+    { "id": "internal/router/router.go#handleNotFound", "kind": "function", "file": "internal/router/router.go", "line": 17, "endLine": 20, "exported": false, "granularity": "symbol" },
+    { "id": "internal/router/router_test.go", "kind": "file", "file": "internal/router/router_test.go", "line": 1, "granularity": "file" },
+    { "id": "internal/router/router_test.go#TestHandleNotFound", "kind": "test", "file": "internal/router/router_test.go", "line": 9, "endLine": 14, "exported": false, "isTest": true, "granularity": "symbol" },
+    { "id": "internal/router/router_test.go#TestRegisterInTest", "kind": "test", "file": "internal/router/router_test.go", "line": 16, "endLine": 19, "exported": false, "isTest": true, "granularity": "symbol" },
+    { "id": "internal/router/router_test.go#testApp", "kind": "test", "file": "internal/router/router_test.go", "line": 5, "endLine": 5, "exported": false, "isTest": true, "granularity": "symbol" },
+    { "id": "internal/router/router_test.go#testApp.GET", "kind": "test", "file": "internal/router/router_test.go", "line": 7, "endLine": 7, "exported": false, "isTest": true, "granularity": "symbol" },
+    { "id": "pkg:internal/router", "kind": "package", "file": "internal/router", "line": 1, "granularity": "package" }
+  ],
+  "edges": [
+    { "from": "internal/router/router.go#DefaultHandler", "to": "internal/router/router.go#handleNotFound", "kind": "references", "confidence": "resolved", "file": "internal/router/router.go", "line": 24 },
+    { "from": "internal/router/router.go#NotFound", "to": "internal/router/router.go#errorString", "kind": "calls", "confidence": "resolved", "file": "internal/router/router.go", "line": 14 },
+    { "from": "internal/router/router.go#handleNotFound", "to": "internal/router/router.go#NotFound", "kind": "references", "confidence": "resolved", "file": "internal/router/router.go", "line": 19 },
+    { "from": "internal/router/router_test.go", "to": "internal/router/router.go", "kind": "tests", "confidence": "resolved", "file": "internal/router/router_test.go", "line": 1 },
+    { "from": "internal/router/router_test.go#TestHandleNotFound", "to": "internal/router/router.go#DefaultHandler", "kind": "calls", "confidence": "resolved", "file": "internal/router/router_test.go", "line": 11 },
+    { "from": "internal/router/router_test.go#TestHandleNotFound", "to": "internal/router/router.go#Context", "kind": "references", "confidence": "resolved", "file": "internal/router/router_test.go", "line": 10 },
+    { "from": "internal/router/router_test.go#TestRegisterInTest", "to": "internal/router/router.go#handleNotFound", "kind": "references", "confidence": "resolved", "file": "internal/router/router_test.go", "line": 18 },
+    { "from": "internal/router/router_test.go#TestRegisterInTest", "to": "internal/router/router_test.go#testApp", "kind": "references", "confidence": "resolved", "file": "internal/router/router_test.go", "line": 17 },
+    { "from": "internal/router/router_test.go#TestRegisterInTest", "to": "internal/router/router_test.go#testApp.GET", "kind": "calls", "confidence": "resolved", "file": "internal/router/router_test.go", "line": 18 }
+  ],
+  "entries": [],
+  "unverified": [],
+  "scenarios": [
+    {
+      "name": "change the NotFound error value",
+      "change": { "file": "internal/router/router.go", "symbol": "NotFound", "changeType": "body" },
+      "affected": [
+        { "id": "internal/router/router.go#handleNotFound", "parent": "internal/router/router.go#NotFound", "distance": 1, "risk": "med", "confidence": "resolved", "why": "references NotFound", "via": [] },
+        { "id": "pkg:internal/router", "parent": "internal/router/router.go#handleNotFound", "distance": 1, "risk": "med", "confidence": "resolved", "why": "package of the affected symbol handleNotFound", "via": [] },
+        { "id": "internal/router/router.go#DefaultHandler", "parent": "internal/router/router.go#handleNotFound", "distance": 2, "risk": "med", "confidence": "resolved", "why": "references handleNotFound", "via": [] }
+      ],
+      "tests": [
+        { "file": "internal/router/router_test.go", "confidence": "resolved", "reason": "in-package test of the router package (go test ./internal/router)", "command": "go test ./internal/router" }
+      ]
+    }
+  ]
+}

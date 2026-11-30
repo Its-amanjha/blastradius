@@ -1,0 +1,49 @@
+{
+  "fixture": "go-regress-type-in-signature",
+  "language": "go",
+  "covers": [
+    "C6.5 regression: a type used as a parameter type is a reference from that function",
+    "M5: changing a struct field type reports the type declaration (changeType signature)",
+    "C6.7: dependents found only through a signature type reference must appear in affected",
+    "M5 bug seen on a real repository: br changed reported 0 affected for a struct field type change because only function bodies were scanned for references"
+  ],
+  "nodes": [
+    { "id": "app/main.go", "kind": "file", "file": "app/main.go", "line": 1, "granularity": "file" },
+    { "id": "app/main.go#main", "kind": "function", "file": "app/main.go", "line": 5, "endLine": 9, "exported": false, "granularity": "symbol" },
+    { "id": "cfg/config.go", "kind": "file", "file": "cfg/config.go", "line": 1, "granularity": "file" },
+    { "id": "cfg/config.go#Apply", "kind": "function", "file": "cfg/config.go", "line": 16, "endLine": 19, "exported": true, "granularity": "symbol" },
+    { "id": "cfg/config.go#Config", "kind": "type", "file": "cfg/config.go", "line": 4, "endLine": 7, "exported": true, "granularity": "symbol" },
+    { "id": "cfg/config.go#Options", "kind": "type", "file": "cfg/config.go", "line": 10, "endLine": 13, "exported": true, "granularity": "symbol" },
+    { "id": "pkg:app", "kind": "package", "file": "app", "line": 1, "granularity": "package" },
+    { "id": "pkg:cfg", "kind": "package", "file": "cfg", "line": 1, "granularity": "package" }
+  ],
+  "edges": [
+    { "from": "app/main.go#main", "to": "cfg/config.go#Apply", "kind": "calls", "confidence": "resolved", "file": "app/main.go", "line": 7 },
+    { "from": "app/main.go#main", "to": "cfg/config.go#Config", "kind": "references", "confidence": "resolved", "file": "app/main.go", "line": 7 },
+    { "from": "app/main.go#main", "to": "cfg/config.go#Options", "kind": "references", "confidence": "resolved", "file": "app/main.go", "line": 6 },
+    { "from": "cfg/config.go#Apply", "to": "cfg/config.go#Config", "kind": "references", "confidence": "resolved", "file": "cfg/config.go", "line": 16 },
+    { "from": "cfg/config.go#Apply", "to": "cfg/config.go#Options", "kind": "references", "confidence": "resolved", "file": "cfg/config.go", "line": 16 },
+    { "from": "pkg:app", "to": "pkg:cfg", "kind": "imports", "confidence": "resolved", "file": "app/main.go", "line": 3 }
+  ],
+  "entries": [
+    { "id": "app/main.go#main", "kind": "main", "label": "func main", "file": "app/main.go", "line": 5 },
+    { "id": "pkg:app", "kind": "main", "label": "package main", "file": "app/main.go", "line": 5 }
+  ],
+  "unverified": [],
+  "scenarios": [
+    {
+      "name": "change the Field type of Config.Port",
+      "change": { "file": "cfg/config.go", "symbol": "Config", "changeType": "signature" },
+      "changed": [
+        { "id": "cfg/config.go#Config", "file": "cfg/config.go", "line": 4, "kind": "type", "changeType": "signature" }
+      ],
+      "affected": [
+        { "id": "cfg/config.go#Apply", "parent": "cfg/config.go#Config", "distance": 1, "risk": "high", "confidence": "resolved", "why": "references Config", "via": ["func main"], "viaAt": { "file": "app/main.go", "line": 5 } },
+        { "id": "app/main.go#main", "parent": "cfg/config.go#Config", "distance": 1, "risk": "high", "confidence": "resolved", "why": "references Config", "via": ["func main"], "viaAt": { "file": "app/main.go", "line": 5 } },
+        { "id": "pkg:cfg", "parent": "cfg/config.go#Apply", "distance": 1, "risk": "high", "confidence": "resolved", "why": "package of the affected symbol Apply", "via": ["func main"], "viaAt": { "file": "app/main.go", "line": 5 } },
+        { "id": "pkg:app", "parent": "app/main.go#main", "distance": 1, "risk": "high", "confidence": "resolved", "why": "package of the affected symbol main", "via": ["func main"], "viaAt": { "file": "app/main.go", "line": 5 } }
+      ],
+      "tests": []
+    }
+  ]
+}

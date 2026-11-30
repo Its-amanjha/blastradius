@@ -1,0 +1,40 @@
+{
+  "fixture": "go-regress-two-hunk-change",
+  "language": "go",
+  "covers": [
+    "M5 regression: two hunks inside one function are one changed symbol, not two",
+    "C2 extension: scenario.changed lists the exact changed entries a run must report (one per symbol)",
+    "M5 bug seen on a real repository: git diff -U0 gives one hunk per edited line group, and the adapter pushed one ChangedSymbol per hunk, so the same symbol appeared twice in --json"
+  ],
+  "nodes": [
+    { "id": "app/main.go", "kind": "file", "file": "app/main.go", "line": 1, "granularity": "file" },
+    { "id": "app/main.go#main", "kind": "function", "file": "app/main.go", "line": 9, "endLine": 11, "exported": false, "granularity": "symbol" },
+    { "id": "pkg:app", "kind": "package", "file": "app", "line": 1, "granularity": "package" },
+    { "id": "pkg:shape", "kind": "package", "file": "shape", "line": 1, "granularity": "package" },
+    { "id": "shape/shape.go", "kind": "file", "file": "shape/shape.go", "line": 1, "granularity": "file" },
+    { "id": "shape/shape.go#Describe", "kind": "function", "file": "shape/shape.go", "line": 4, "endLine": 15, "exported": true, "granularity": "symbol" }
+  ],
+  "edges": [
+    { "from": "app/main.go#main", "to": "shape/shape.go#Describe", "kind": "calls", "confidence": "resolved", "file": "app/main.go", "line": 10 },
+    { "from": "pkg:app", "to": "pkg:shape", "kind": "imports", "confidence": "resolved", "file": "app/main.go", "line": 6 }
+  ],
+  "entries": [
+    { "id": "app/main.go#main", "kind": "main", "label": "func main", "file": "app/main.go", "line": 9 },
+    { "id": "pkg:app", "kind": "main", "label": "package main", "file": "app/main.go", "line": 9 }
+  ],
+  "unverified": [],
+  "scenarios": [
+    {
+      "name": "change two lines of Describe in two hunks",
+      "change": { "file": "shape/shape.go", "symbol": "Describe", "changeType": "body", "hunks": [[6, 6], [14, 14]] },
+      "changed": [
+        { "id": "shape/shape.go#Describe", "file": "shape/shape.go", "line": 4, "kind": "function", "changeType": "body", "occurrences": 1 }
+      ],
+      "affected": [
+        { "id": "app/main.go#main", "parent": "shape/shape.go#Describe", "distance": 1, "risk": "high", "confidence": "resolved", "why": "calls Describe", "via": ["func main"], "viaAt": { "file": "app/main.go", "line": 9 } },
+        { "id": "pkg:app", "parent": "app/main.go#main", "distance": 1, "risk": "high", "confidence": "resolved", "why": "package of the affected symbol main", "via": ["func main"], "viaAt": { "file": "app/main.go", "line": 9 } }
+      ],
+      "tests": []
+    }
+  ]
+}

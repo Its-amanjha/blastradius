@@ -1,0 +1,52 @@
+{
+  "fixture": "go-regress-deleted-func",
+  "language": "go",
+  "covers": [
+    "M5 regression: deleting a function inside a modified file must report that symbol, not the whole file",
+    "M5: changeType deleted for a function removed from a file that still exists",
+    "C6.7: the deleted function's proven dependents (Area, then package main) are still the affected set",
+    "C6.14: the changed symbol's own package is affected because Area (same package) is affected",
+    "M5 bug seen on a real repository: br changed reported calc.go as the changed symbol and lost all 3 dependents"
+  ],
+  "nodes": [
+    { "id": "app/main.go", "kind": "file", "file": "app/main.go", "line": 1, "granularity": "file" },
+    { "id": "app/main.go#main", "kind": "function", "file": "app/main.go", "line": 9, "endLine": 11, "exported": false, "granularity": "symbol" },
+    { "id": "calc/calc.go", "kind": "file", "file": "calc/calc.go", "line": 1, "granularity": "file" },
+    { "id": "calc/calc.go#Area", "kind": "function", "file": "calc/calc.go", "line": 4, "endLine": 6, "exported": true, "granularity": "symbol" },
+    { "id": "calc/calc.go#mul", "kind": "function", "file": "calc/calc.go", "line": 8, "endLine": 10, "exported": false, "granularity": "symbol" },
+    { "id": "calc/calc_test.go", "kind": "file", "file": "calc/calc_test.go", "line": 1, "granularity": "file" },
+    { "id": "calc/calc_test.go#TestArea", "kind": "test", "file": "calc/calc_test.go", "line": 5, "endLine": 9, "exported": false, "isTest": true, "granularity": "symbol" },
+    { "id": "pkg:app", "kind": "package", "file": "app", "line": 1, "granularity": "package" },
+    { "id": "pkg:calc", "kind": "package", "file": "calc", "line": 1, "granularity": "package" }
+  ],
+  "edges": [
+    { "from": "app/main.go#main", "to": "calc/calc.go#Area", "kind": "calls", "confidence": "resolved", "file": "app/main.go", "line": 10 },
+    { "from": "calc/calc.go#Area", "to": "calc/calc.go#mul", "kind": "calls", "confidence": "resolved", "file": "calc/calc.go", "line": 5 },
+    { "from": "calc/calc_test.go", "to": "calc/calc.go", "kind": "tests", "confidence": "resolved", "file": "calc/calc_test.go", "line": 1 },
+    { "from": "calc/calc_test.go#TestArea", "to": "calc/calc.go#Area", "kind": "calls", "confidence": "resolved", "file": "calc/calc_test.go", "line": 6 },
+    { "from": "pkg:app", "to": "pkg:calc", "kind": "imports", "confidence": "resolved", "file": "app/main.go", "line": 6 }
+  ],
+  "entries": [
+    { "id": "app/main.go#main", "kind": "main", "label": "func main", "file": "app/main.go", "line": 9 },
+    { "id": "pkg:app", "kind": "main", "label": "package main", "file": "app/main.go", "line": 9 }
+  ],
+  "unverified": [],
+  "scenarios": [
+    {
+      "name": "delete the private function mul",
+      "change": { "file": "calc/calc.go", "symbol": "mul", "changeType": "deleted" },
+      "changed": [
+        { "id": "calc/calc.go#mul", "file": "calc/calc.go", "line": 8, "kind": "function", "changeType": "deleted" }
+      ],
+      "affected": [
+        { "id": "calc/calc.go#Area", "parent": "calc/calc.go#mul", "distance": 1, "risk": "high", "confidence": "resolved", "why": "calls mul", "via": ["func main"], "viaAt": { "file": "app/main.go", "line": 9 } },
+        { "id": "pkg:calc", "parent": "calc/calc.go#Area", "distance": 1, "risk": "high", "confidence": "resolved", "why": "package of the affected symbol Area", "via": ["func main"], "viaAt": { "file": "app/main.go", "line": 9 } },
+        { "id": "app/main.go#main", "parent": "calc/calc.go#Area", "distance": 2, "risk": "high", "confidence": "resolved", "why": "calls Area", "via": ["func main"], "viaAt": { "file": "app/main.go", "line": 9 } },
+        { "id": "pkg:app", "parent": "app/main.go#main", "distance": 2, "risk": "high", "confidence": "resolved", "why": "package of the affected symbol main", "via": ["func main"], "viaAt": { "file": "app/main.go", "line": 9 } }
+      ],
+      "tests": [
+        { "file": "calc/calc_test.go", "confidence": "resolved", "reason": "package calc reaches mul through Area (go test ./calc)", "command": "go test ./calc" }
+      ]
+    }
+  ]
+}
