@@ -318,6 +318,17 @@ function readText(root: string, file: string): string | undefined {
   }
 }
 
+/** A target id names a Go type declaration when its file contains `type <symbol>`. */
+function targetIsType(root: string, target: string): boolean {
+  const hash = target.indexOf("#");
+  if (hash < 0) return false;
+  const file = target.slice(0, hash);
+  const symbol = target.slice(hash + 1);
+  if (!file.endsWith(".go") || !symbol) return false;
+  const escaped = symbol.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`^\\s*type\\s+${escaped}\\b`, "m").test(readText(root, file) ?? "");
+}
+
 function goConfig(root: string, env: NodeJS.ProcessEnv): { values: unknown[]; cacheable: boolean } {
   const mod = readText(root, "go.mod");
   const values: unknown[] = [mod, ...["go.sum", "vendor/modules.txt"].map(file => readText(root, file))];
@@ -454,8 +465,10 @@ export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: G
     if (packages.length === 0) return emptyGraph();
     const run = state(ctx);
     const hash = helperHash(ctx);
+    const signatureTypes = targets.some((target) => targetIsType(ctx.root, target));
     const cacheKey = hash && run.inventoryCacheable && digest([run.sourceKey, hash]);
-    const requestKey = digest(packages.map(pkg => pkg.ImportPath));
+    const candidatePaths = [...new Set(candidates.map((candidate) => candidate.path))].sort(cmp);
+    const requestKey = digest([...packages.map((pkg) => pkg.ImportPath), signatureTypes ? "types" : "body", candidatePaths]);
     const saved = cacheKey ? run.cache.get("go-symbols@1", "workspace", cacheKey) as Record<string, Graph> | undefined : undefined;
     const hit = saved?.[requestKey];
     if (hit && Array.isArray(hit.nodes) && Array.isArray(hit.edges) && Array.isArray(hit.unverified)) return hit;
@@ -470,12 +483,18 @@ export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: G
       root: ctx.root,
       modulePath: module.path,
       packages: packages.map((pkg) => brgoInput(pkg, module.path)),
+      signatureTypes,
     };
     try {
       const response = hash && run.inventoryCacheable && run.fileHashes ?
         scanPackages(exe, request, packages, run.fileHashes, run.cache, digest([hash, toolchain.version]), env, digest) :
         callBrgo(exe, request, env);
-      const graph = brgoGraph(ctx.root, response, packages, module);
+      const scanned = brgoGraph(ctx.root, response, packages, module);
+      // A dynamic site in a package that cannot reach the change is noise: report only
+      // sites inside this run's candidate files.
+      const graph = candidatePaths.length === 0
+        ? scanned
+        : { ...scanned, unverified: scanned.unverified.filter((site) => candidatePaths.includes(site.file)) };
       if (cacheKey) {
         const results = { ...saved, [requestKey]: graph };
         for (const key of Object.keys(results).slice(0, -8)) delete results[key];
@@ -585,25 +604,44 @@ export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: G
       }
       const previousBySignature = new Map(previous.map((decl) => [decl.id, decl.signature]));
 
-      const out: ChangedSymbol[] = [];
+      const out = new Map<string, ChangedSymbol>();
+      const strength: Record<ChangedSymbol["changeType"], number> = { body: 1, signature: 2, added: 3, deleted: 4 };
       for (const diff of diffs) {
         const file = diff.status === "deleted" ? (diff.oldFile ?? diff.file) : diff.file;
-        const decls = current.filter((decl) => decl.file === file);
         const hunks = diff.hunks.length > 0
           ? diff.hunks
           : [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1 }];
         for (const hunk of hunks) {
-          const start = hunk.newLines > 0 ? hunk.newStart : hunk.oldStart;
+          const removed = hunk.newLines === 0;
+          const start = removed ? hunk.oldStart : hunk.newStart;
+          // A pure deletion no longer exists in the new text: match the hunk to the
+          // declaration in the old text (from diff.oldText, parsed through brgo's sources).
+          const decls = (diff.status === "deleted" || removed ? previous : current).filter(
+            (decl) => decl.file === file,
+          );
           const decl = hunkDeclaration(decls, start);
           if (!decl) continue;
           let changeType: ChangedSymbol["changeType"];
           if (diff.status === "added") changeType = "added";
-          else if (diff.status === "deleted") changeType = "deleted";
+          else if (diff.status === "deleted" || removed) changeType = "deleted";
           else if (!previousBySignature.has(decl.id)) changeType = "added";
           else if (previousBySignature.get(decl.id) !== decl.signature) changeType = "signature";
           else changeType = "body";
-          const text = newTexts.get(file);
-          out.push({
+          const text = (diff.status === "deleted" || removed ? oldTexts : newTexts).get(file);
+          const hunkRange: [number, number] = [
+            start,
+            start + Math.max((hunk.newLines > 0 ? hunk.newLines : hunk.oldLines) - 1, 0),
+          ];
+          const previousEntry = out.get(decl.id);
+          if (previousEntry) {
+            if (strength[changeType] > strength[previousEntry.changeType]) previousEntry.changeType = changeType;
+            if (!previousEntry.hunks.some(([from, to]) => from === hunkRange[0] && to === hunkRange[1])) {
+              previousEntry.hunks.push(hunkRange);
+              previousEntry.hunks.sort((a, b) => a[0] - b[0]);
+            }
+            continue;
+          }
+          out.set(decl.id, {
             id: decl.id,
             file: decl.file,
             line: decl.line,
@@ -612,14 +650,15 @@ export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: G
             language: "go",
             exported: decl.exported,
             changeType,
-            hunks: [[start, start + Math.max((hunk.newLines > 0 ? hunk.newLines : hunk.oldLines) - 1, 0)]],
+            hunks: [hunkRange],
           });
         }
       }
-      out.sort((a, b) => cmp(a.file, b.file) || a.line - b.line || cmp(a.id, b.id));
-      run.cache.set("go-changes@1", "worktree", changeKey, out);
+      const sorted = [...out.values()].sort((a, b) =>
+        cmp(a.file, b.file) || a.line - b.line || cmp(a.id, b.id));
+      run.cache.set("go-changes@1", "worktree", changeKey, sorted);
       if (!ctx.cache) run.cache.save();
-      return out;
+      return sorted;
     },
     async testSelector(): Promise<TestSelector> {
       return {
