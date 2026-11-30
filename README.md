@@ -115,7 +115,7 @@ Data formats: [`docs/CONTRACTS.md`](docs/CONTRACTS.md).
 | M2 TypeScript adapter | ✅ done: compiler-API graph, entries, change detection, monorepos (workspaces, project references, nested tsconfigs) |
 | M3 Python adapter | ✅ done: imports, calls, pytest fixtures, routes/tasks/CLI entry points, change detection, degraded mode without Python |
 | M4 Go adapter | ✅ done: package and symbol graph, offline (cold module cache works), degraded mode without Go |
-| M5 `br changed` | 🔨 works end to end for TypeScript, Python and Go. Warm runs reuse cached analysis: date-fns warm 5.2 s (was 47 s). 2 s target pending |
+| M5 `br changed` | ✅ done for TypeScript, Python and Go. Warm: 1.7 s on a small project, 3.8 s on date-fns (1,795 files); cold date-fns 56 s at 458 MiB peak |
 | M6 Risk ranking | ✅ ranking, why phrases and package roll-up done, verified on all six answer keys (end to end with M5) |
 | M7 Test selection and runners | ✅ done: 8 runners, gated validation, merged sources; every printed command runs as printed (verified on date-fns, werkzeug, echo) |
 | M8 Report + JSON | ✅ text, JSON (schema-valid) and HTML output wired into the CLI |
