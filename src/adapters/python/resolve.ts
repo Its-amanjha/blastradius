@@ -11,7 +11,7 @@
 import type { FileRef } from "../../core/adapter.js";
 import type { Confidence, GraphEdge, NodeId } from "../../core/model.js";
 import type { FileFacts, PyCall, PyDynamic } from "./facts.js";
-import { dirOf, isTestFile } from "./modules.js";
+import { dirOf, isConftest, isTestFile } from "./modules.js";
 import { classOfScope, fixtureDecorator, isFixtureDecl, isTaskDecl, Project, type ResolvedName } from "./project.js";
 
 export interface Targets {
@@ -216,8 +216,12 @@ function resolveCalls(
 
     // A method call on a value whose type this analysis does not track: `d.method()`,
     // `self.pool.close()`. The call is real and unattributable, so it is listed, never dropped.
-    const receiver = unknownReceiverReason(project, file, call.scope, callee);
-    if (receiver !== null) project.addUnverified(file, call.line, receiver);
+    // Test and conftest files are skipped: their receivers are the test framework's objects, and
+    // their fixtures are already matched by name, so listing them would bury the production sites.
+    if (!isTestFile(file) && !isConftest(file)) {
+      const receiver = unknownReceiverReason(project, file, call.scope, callee);
+      if (receiver !== null) project.addUnverified(file, call.line, receiver);
+    }
 
     // CONTRACTS C6.3: an unresolved bare call whose name matches a target, in a file that
     // does not import the target's module.
