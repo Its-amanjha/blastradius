@@ -1,12 +1,14 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const helper = fileURLToPath(new URL("../../../helpers/py/br_ast.py", import.meta.url));
+/** The version the helper announces, read from the helper itself so the two cannot drift. */
+const HELPER_VERSION = Number(/^VERSION = (\d+)$/m.exec(readFileSync(helper, "utf8"))[1]);
 
 /**
  * BLASTRADIUS_PYTHON first, on Windows `py -3` then `python`, elsewhere
@@ -87,7 +89,7 @@ test("br_ast helper emits the C3 document for tiny files", { skip }, () => {
   const document = JSON.parse(stdout);
 
   assert.equal(document.helper, "br_ast");
-  assert.equal(document.version, 1);
+  assert.equal(document.version, HELPER_VERSION);
   assert.match(document.python, /^\d+\.\d+\.\d+$/);
   assert.deepEqual(
     document.files.map((entry) => entry.file),
