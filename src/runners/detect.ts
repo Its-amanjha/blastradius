@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { run } from "../core/proc.js";
+import { run, which } from "../core/proc.js";
+import { vitestProjectFor } from "./projects.js";
 import { resolvePython, type PythonToolchain } from "../adapters/python/toolchain.js";
 import {
   familyOf,
@@ -152,7 +153,20 @@ export class Detector {
       }
       const rel = normalizeRel(path.relative(ctx.cwd, absFile).split(path.sep).join("/"));
       const file = relFrom(this.root, absFile);
-      return { runner: ctx.runner, cwd: ctx.cwd, pm: ctx.pm, arg: rel, file, language };
+      const notes: string[] = [];
+      // Display only what can actually run here: a lockfile's package manager must be on PATH.
+      let pm = ctx.pm;
+      if ((pm === "pnpm" || pm === "yarn") && which(pm) === null) {
+        notes.push(`${pm} not found; using npx`);
+        pm = "npm";
+      }
+      let extra: string[] = [];
+      if (ctx.runner === "vitest") {
+        const choice = vitestProjectFor(ctx.cwd, rel);
+        extra = choice.extra;
+        if (choice.note) notes.push(choice.note);
+      }
+      return { runner: ctx.runner, cwd: ctx.cwd, pm, arg: rel, file, language, extra, notes };
     }
 
     if (family === "python") {

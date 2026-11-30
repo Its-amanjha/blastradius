@@ -62,11 +62,12 @@ function isPythonRunner(runner: Placement["runner"]): boolean {
   return runner === "pytest" || runner === "unittest";
 }
 
-function commandFor(p: PendingTest): string {
+function commandFor(p: PendingTest, root: string): string {
   const files = isPythonRunner(p.placement.runner) && p.placement.runner === "unittest"
     ? [unittestModule(p.placement.arg)]
     : [p.placement.arg];
-  return displayFor(p.placement.runner, p.placement.pm, files);
+  const cwdRel = path.relative(root, p.placement.cwd).split(path.sep).join("/");
+  return displayFor(p.placement.runner, p.placement.pm, files, p.placement.extra ?? [], cwdRel);
 }
 
 /** Tests to run, merged from graph, path conventions and (when gated open) the runner itself. */
@@ -192,14 +193,14 @@ export async function selectTests(input: SelectInput): Promise<SelectResult> {
         reason: p.reason,
         confidence: p.confidence,
         language: p.language,
-        command: commandFor(p),
+        command: commandFor(p, root),
         validated: check.validated,
         sources: [...p.sources].sort() as TestEntry["sources"],
       };
       if (check.validated === "none" && check.reason) entry.validatedReason = check.reason;
-      if (p.placement.runner === "playwright" || p.placement.runner === "cypress") {
-        entry.note = "requires a running app";
-      }
+      const notes = [...(p.placement.notes ?? [])];
+      if (p.placement.runner === "playwright" || p.placement.runner === "cypress") notes.unshift("requires a running app");
+      if (notes.length > 0) entry.note = notes.join("; ");
       return entry;
     });
 
@@ -273,6 +274,7 @@ export async function runTests(tests: TestEntry[], opts: { root: string; dryRun:
   }
 
   const detector = new Detector(root, true, () => {});
+  // Every spawned command uses the same runner, folder and extra flags as its displayed form.
   const groups = new Map<string, { placement: Placement; args: string[] }>();
   let exit = 0;
 
@@ -325,7 +327,7 @@ export async function runTests(tests: TestEntry[], opts: { root: string; dryRun:
         continue;
       }
       exe = process.execPath;
-      argv = [bin, ...argvFor(placement.runner, args)];
+      argv = [bin, ...argvFor(placement.runner, args, placement.extra ?? [])];
     }
 
     const r = run(exe, argv, { cwd: placement.cwd, env, timeoutMs: 600_000 });

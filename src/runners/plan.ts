@@ -10,17 +10,20 @@ const JS_RUNNER_PACKAGES: Partial<Record<RunnerId, string>> = {
   cypress: "cypress",
 };
 
-/** argv after the executable (JS: after the resolved bin script). Never a shell string. */
-export function argvFor(runner: RunnerId, files: readonly string[]): string[] {
+/**
+ * argv after the executable (JS: after the resolved bin script). Never a shell string.
+ * `extra` holds per-test flags such as `--project=main`; the display uses the same list.
+ */
+export function argvFor(runner: RunnerId, files: readonly string[], extra: readonly string[] = []): string[] {
   switch (runner) {
     case "vitest":
-      return ["run", ...files];
+      return ["run", ...extra, ...files];
     case "jest":
-      return ["--runTestsByPath", ...files];
+      return [...extra, "--runTestsByPath", ...files];
     case "playwright":
-      return ["test", ...files];
+      return ["test", ...extra, ...files];
     case "cypress":
-      return ["run", "--spec", files.join(",")];
+      return ["run", ...extra, "--spec", files.join(",")];
     case "node-test":
       return ["--test", ...files];
     case "pytest":
@@ -32,43 +35,45 @@ export function argvFor(runner: RunnerId, files: readonly string[]): string[] {
   }
 }
 
-function jsPrefix(pm: PackageManager | null): string[] {
-  if (pm === "pnpm") return ["pnpm", "exec"];
-  if (pm === "yarn") return ["yarn"];
-  return ["npx"];
-}
-
-/** Copy-paste display command. Quoted only for the human; argv never goes through a shell. */
-export function displayFor(runner: RunnerId, pm: PackageManager | null, files: readonly string[]): string {
-  // Cypress takes one comma-joined --spec argument; it is always quoted in the display form.
-  if (runner === "cypress") {
-    return [...jsPrefix(pm), "cypress", "run", "--spec", `"${files.join(",")}"`].join(" ");
-  }
-  let tokens: string[];
+/** The command name a human types for each runner (what argv[0] stands for). */
+export function displayHead(runner: RunnerId, pm: PackageManager | null): string[] {
+  const js = (bin: string): string[] => (pm === "pnpm" ? ["pnpm", "exec", bin] : pm === "yarn" ? ["yarn", bin] : ["npx", bin]);
   switch (runner) {
     case "vitest":
-      tokens = [...jsPrefix(pm), "vitest", ...argvFor(runner, files)];
-      break;
+      return js("vitest");
     case "jest":
-      tokens = [...jsPrefix(pm), "jest", ...argvFor(runner, files)];
-      break;
+      return js("jest");
     case "playwright":
-      tokens = [...jsPrefix(pm), "playwright", ...argvFor(runner, files)];
-      break;
+      return js("playwright");
+    case "cypress":
+      return js("cypress");
     case "node-test":
-      tokens = ["node", ...argvFor(runner, files)];
-      break;
+      return ["node"];
     case "pytest":
-      tokens = ["python", ...argvFor(runner, files)];
-      break;
     case "unittest":
-      tokens = ["python", ...argvFor(runner, files)];
-      break;
+      return ["python"];
     case "go-test":
-      tokens = ["go", ...argvFor(runner, files)];
-      break;
+      return ["go"];
   }
-  return tokens.map(quoteArg).join(" ");
+}
+
+/**
+ * Copy-paste display command. Quoted only for the human; argv never goes through a shell.
+ * When the runner works from a sub-folder, the display starts with `cd <folder> &&` so it runs
+ * as printed from the analysed root (bash, zsh and PowerShell 7 all accept `&&`).
+ */
+export function displayFor(
+  runner: RunnerId,
+  pm: PackageManager | null,
+  files: readonly string[],
+  extra: readonly string[] = [],
+  cwdRel = "",
+): string {
+  const argv = argvFor(runner, files, extra);
+  // Cypress takes one comma-joined --spec argument; it is always quoted in the display form.
+  const shown = argv.map((a, i) => (runner === "cypress" && argv[i - 1] === "--spec" ? `"${a}"` : quoteArg(a)));
+  const command = [...displayHead(runner, pm), ...shown].join(" ");
+  return cwdRel && cwdRel !== "." ? `cd ${quoteArg(cwdRel)} && ${command}` : command;
 }
 
 /** Node argv path for a JS runner's bin script, resolved from its package.json, never a .cmd. */
@@ -105,6 +110,7 @@ export function unittestModule(file: string): string {
   return parts.join(".");
 }
 
+/** Tests are run together only when runner, folder and extra flags all agree. */
 export function groupKey(placement: Placement): string {
-  return `${placement.runner}\u0000${placement.cwd}`;
+  return `${placement.runner}\u0000${placement.cwd}\u0000${(placement.extra ?? []).join("\u0001")}`;
 }

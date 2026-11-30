@@ -29,6 +29,10 @@ export interface Placement {
   /** The value used for `TestEntry.file`: posix relative to the analysed root (or "./pkg" for Go). */
   file: string;
   language: string;
+  /** Extra runner flags that apply to this test, e.g. ["--project=main"]. Same in display and argv. */
+  extra?: string[];
+  /** Human notes shown with the command, e.g. "pnpm not found; using npx". */
+  notes?: string[];
 }
 
 /** One test after merging all sources. */
