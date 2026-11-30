@@ -15,10 +15,39 @@ func (a *analyzer) scan(u *unit) {
 		for _, node := range src.file.Decls {
 			switch decl := node.(type) {
 			case *ast.FuncDecl:
+				from := a.ids[decl.Name.Pos()]
 				if decl.Body != nil {
-					a.scanNode(u, src, a.ids[decl.Name.Pos()], decl.Body)
+					a.scanNode(u, src, from, decl.Body)
+				}
+				// A non-call use of a type in a signature is a real reference, but only
+				// requested when the change target is a type declaration: ordinary runs
+				// must not gain unrelated edges.
+				if a.signatureTypes && decl.Name.IsExported() && decl.Type.Params != nil && !strings.HasSuffix(src.path, "_test.go") {
+					a.scanNode(u, src, from, decl.Type.Params)
+					if decl.Type.Results != nil {
+						a.scanNode(u, src, from, decl.Type.Results)
+					}
+					if decl.Recv != nil {
+						a.scanNode(u, src, from, decl.Recv)
+					}
 				}
 			case *ast.GenDecl:
+				if a.signatureTypes && decl.Tok == token.TYPE {
+					for _, spec := range decl.Specs {
+						typeSpec, ok := spec.(*ast.TypeSpec)
+						if !ok {
+							continue
+						}
+						structType, ok := typeSpec.Type.(*ast.StructType)
+						if !ok {
+							continue
+						}
+						from := a.ids[typeSpec.Name.Pos()]
+						for _, field := range structType.Fields.List {
+							a.scanNode(u, src, from, field.Type)
+						}
+					}
+				}
 				a.scanInitializers(u, src, decl)
 			}
 		}

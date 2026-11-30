@@ -28,7 +28,8 @@ export function scanPackages(exe: string, request: BrgoRequest, listed: GoListPa
       });
     });
     if (files.every(([, hash]) => hash !== undefined)) {
-      const key = digest([version, request.root, request.modulePath, deps.map(id => inputs.get(id)), files]);
+      const key = digest([version, request.root, request.modulePath, request.signatureTypes ? "types" : "body",
+        deps.map(id => inputs.get(id)), files]);
       keys.set(pkg.importPath, key);
       const hit = cache.get("go-package-scan@1", pkg.importPath, key) as BrgoPackageResult | undefined;
       if (hit?.importPath === pkg.importPath && Array.isArray(hit.decls) && Array.isArray(hit.refs)) {

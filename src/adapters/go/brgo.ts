@@ -30,6 +30,8 @@ export interface BrgoRequest {
   packages: BrgoInputPackage[];
   /** C4 extension: posix root-relative path -> exact source text (no disk writes). */
   sources?: Record<string, string>;
+  /** C4 extension: ask for signature/field/receiver type references. */
+  signatureTypes?: boolean;
 }
 
 export interface BrgoDeclaration {

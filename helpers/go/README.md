@@ -15,6 +15,12 @@ Call references use kind "call". Other selector references use kind "selector".
 Route registrations use a null handler when the handler has no resolved
 declaration. gRPC registrations identify the in-module implementation type.
 
+An optional `"signatureTypes": true` asks for non-call references from exported
+function parameters, results and receivers, and from struct field types. The
+adapter enables it only when the change target is a type declaration, so a
+body-only change does not gain unrelated edges. `brgo` still reads and parses
+source text only.
+
 ## Optional `sources` field (C4 extension)
 
 The request may carry `"sources": {"<posix relative path>": "<go source text>"}`.

@@ -31,7 +31,8 @@ type unit struct {
 }
 
 type analyzer struct {
-	modulePath string
+	modulePath     string
+	signatureTypes bool
 	fset       *token.FileSet
 	units      map[string]*unit
 	checked    map[string]*types.Package
@@ -41,7 +42,8 @@ type analyzer struct {
 
 func analyze(input request) []result {
 	a := analyzer{
-		modulePath: input.ModulePath,
+		modulePath:     input.ModulePath,
+		signatureTypes: input.SignatureTypes,
 		fset:       token.NewFileSet(), units: make(map[string]*unit),
 		checked: make(map[string]*types.Package), ids: make(map[token.Pos]string),
 		names: make(map[string]map[string]string),

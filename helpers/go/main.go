@@ -17,6 +17,10 @@ type request struct {
 	// the adapter analyse uncommitted edits (including deletions) without
 	// writing anything to the analysed project.
 	Sources map[string]string
+	// SignatureTypes asks for references from exported signatures, struct fields,
+	// method receivers and results. It is enabled only when a type declaration is
+	// the change target, so ordinary runs do not gain unrelated edges.
+	SignatureTypes bool
 }
 
 type packageInput struct {
