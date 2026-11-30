@@ -145,9 +145,55 @@ also how you force degraded mode on purpose.
 | M6 Risk ranking | ✅ ranking, why phrases and package roll-up done, verified on all six answer keys (end to end with M5) |
 | M7 Test selection and runners | ✅ done: 8 runners, gated validation, merged sources; every printed command runs as printed (verified on date-fns, werkzeug, echo) |
 | M8 Report + JSON | ✅ text, JSON (schema-valid) and HTML output wired into the CLI |
-| M9 Measured accuracy on real repositories | 🔨 harness part 1 done: 30+ mutants per repo with ground-truth failures (date-fns, werkzeug, echo); precision/recall next |
+| M9 Measured accuracy on real repositories | ✅ measured on four real repositories (see below) |
 
-No accuracy claims are made until M9 publishes measured precision and recall per language.
+## Measured accuracy
+
+Measured on **2026-12-01** with blastradius at commit `8612ae6`, by deliberately breaking real
+code and checking which tests really fail.
+
+**Method.** For each repository, a seeded script makes 30+ small, realistic bugs, one at a time,
+each inside a real function: a flipped comparison, a swapped `+`/`-`, a flipped boolean, a return
+value replaced by a constant, a negated condition, or a removed statement. For each bug, the full
+test suite runs (twice at baseline, to exclude flaky tests). The test files that newly fail are the
+ground truth. Then `br changed --json` runs on the same edit, and its "Tests to run" are compared
+with that ground truth, at file level (Go: package level). Bugs that no test catches are left out.
+
+| Language | Repository (commit) | Bugs scored | Precision | Recall | Changed function found |
+|---|---|---|---|---|---|
+| Go | [labstack/echo](https://github.com/labstack/echo) (`59aacdd`) | 27 | **1.00** | **0.77** | 26/27 |
+| TypeScript | [date-fns/date-fns](https://github.com/date-fns/date-fns) (`a9739fb`) | 25 | 0.31 | **0.89** | 24/25 |
+| Python | [pallets/werkzeug](https://github.com/pallets/werkzeug) (`0f43c6e`) | 19 | 0.59 | 0.79 | 13/19 |
+| Python | [aio-libs/aiohttp](https://github.com/aio-libs/aiohttp) (`f6bd242`) | 28 | 0.35 | 0.24 | 28/28 |
+
+*Precision:* of the tests blastradius suggested, the share that really failed. *Recall:* of the
+tests that really failed, the share blastradius suggested.
+
+**What the misses were.** Every missed test was classified:
+- **aiohttp** (recall 0.24) is the hardest case on purpose: every test goes through pytest
+  fixtures. Of its 63 misses, **39 were listed under "Can't prove"**, so blastradius said it
+  couldn't follow them rather than claiming certainty. 22 came through fixtures it didn't link,
+  and 2 through dynamic calls. For comparison, an earlier static tool published a recall of
+  0.167 on this kind of fixture-heavy suite.
+- **werkzeug:** 11 misses came through fixtures, 5 were listed under "Can't prove", and 5 were
+  in functions like `__repr__` and `__str__` that Python calls implicitly (`repr(x)`,
+  `str(x)`), which blastradius doesn't link yet.
+- **date-fns:** high recall, modest precision. Most of the bugs were in parser classes called
+  through a shared base class, so blastradius suggests the tests of every place that dispatches
+  through that base class, at `inferred` confidence. It lists them as "dispatch through base
+  class" under "Can't prove", so the over-selection is visible.
+- **echo:** 8 misses, 2 of them through dynamic calls (interface and reflection), which are
+  listed under "Can't prove".
+
+**Caveats.** These are 99 bugs across four repositories, so small samples. They're file-level
+numbers: blastradius suggests test files, not individual test functions. Improvements in progress
+target the two biggest causes of misses: calls on local variables in Python, and test selection
+from recorded coverage for fixture-heavy suites.
+
+**Reproduce it:** the harness is in [`scripts/measure/`](scripts/measure/). Point
+`BLASTRADIUS_M9_ROOT` at clones of the four repositories at the commits above, then run
+`node scripts/measure/measure.mjs` (bugs and ground truth), `node scripts/measure/predict.mjs`
+(blastradius's predictions) and `node scripts/measure/score.mjs --out <dir>` (the table above).
 
 ## Prior art
 
