@@ -12,6 +12,12 @@ import { digest, factsNamespace as namespace, inventoryKey, isGraph, matchesInpu
 import { Projects, type Manifest } from "./projects.js";
 import { claims, fileNode, language, lineOf, parse, relativeFile, unwrap, walk } from "./syntax.js";
 
+interface ClassShape {
+  name: string;
+  bases: string[];
+  methods: string[];
+}
+
 interface Facts {
   semanticHash: string;
   moduleHash: string;
@@ -19,6 +25,8 @@ interface Facts {
   called: string[];
   guessCalls: string[];
   unverified: Unverified[];
+  /** Classes with a base list, for counting how many classes override a method. */
+  classes: ClassShape[];
   workers: Array<{ specifier: string; line: number; requireMode?: boolean }>;
   shebang: boolean;
   script: boolean;
@@ -208,6 +216,7 @@ export function extractFacts(file: string, text: string): Facts {
   const called = new Set<string>();
   const unverified: Unverified[] = [];
   const workers: Facts["workers"] = [];
+  const classes: ClassShape[] = [];
   let augmentation = false;
   const addImport = (specifier: string, position: number, requireMode?: boolean): void => {
     const line = lineOf(source, position);
@@ -215,6 +224,27 @@ export function extractFacts(file: string, text: string): Facts {
   };
   for (const entry of ts.preProcessFile(text, true, true).importedFiles) addImport(entry.fileName, entry.pos);
   walk(source, node => {
+    if ((ts.isClassDeclaration(node) || ts.isClassExpression(node)) && node.name) {
+      const bases: string[] = [];
+      for (const clause of node.heritageClauses ?? []) {
+        for (const type of clause.types) {
+          const text = type.expression.getText(source);
+          bases.push(text.slice(text.lastIndexOf(".") + 1));
+        }
+      }
+      if (bases.length) {
+        const methods: string[] = [];
+        for (const member of node.members) {
+          if (!ts.isMethodDeclaration(member) && !ts.isGetAccessorDeclaration(member) &&
+            !ts.isSetAccessorDeclaration(member)) continue;
+          const name = member.name;
+          if (ts.isIdentifier(name) || ts.isStringLiteralLike(name) || ts.isPrivateIdentifier(name)) {
+            methods.push(name.text);
+          }
+        }
+        classes.push({ name: node.name.text, bases, methods });
+      }
+    }
     if (ts.isReturnStatement(node) && node.expression) {
       const newline = text.indexOf("\n", node.end);
       let end = newline < 0 ? text.length : newline;
@@ -293,7 +323,7 @@ export function extractFacts(file: string, text: string): Facts {
   return { semanticHash: digest(normalized), moduleHash: digest([importsFound, workers, unverified, shebang]),
     imports: importsFound, called: [...called].sort(),
     guessCalls: [...called].filter(name => !bound.has(name)).sort(),
-    unverified, workers, shebang, script: !ts.isExternalModule(source), augmentation };
+    unverified, classes, workers, shebang, script: !ts.isExternalModule(source), augmentation };
 }
 
 export function entry(kind: EntryInfo["kind"], label: string, file: string, line: number): EntryInfo {

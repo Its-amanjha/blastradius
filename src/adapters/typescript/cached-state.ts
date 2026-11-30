@@ -7,9 +7,9 @@ import type { Cache } from "../../core/cache.js";
 import type { Graph } from "../../core/model.js";
 
 export const compilerVersion = (createRequire(import.meta.url)("typescript/package.json") as { version: string }).version;
-export const factsNamespace = "typescript@5";
+export const factsNamespace = "typescript@6";
 export const moduleNamespace = `typescript-modules@6:${compilerVersion}`;
-export const symbolNamespace = `typescript-symbols@6:${compilerVersion}`;
+export const symbolNamespace = `typescript-symbols@7:${compilerVersion}`;
 export const changedNamespace = `typescript-changed@1:${compilerVersion}`;
 
 export type Inputs = Array<[path: string, stamp: string | null, missingNames?: string[]]>;

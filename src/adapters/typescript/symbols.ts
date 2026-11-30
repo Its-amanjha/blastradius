@@ -14,11 +14,22 @@ import { Declarations, claims, fileNode, language, lineOf, relativeFile, unwrap,
 const methods = new Set(["get", "post", "put", "patch", "delete", "all"]);
 const nextMethods = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]);
 
+interface DispatchSite {
+  /** Base method id the call resolved to. */
+  base: string;
+  /** Calling node, so a dispatch edge can start from it. */
+  from: string;
+  file: string;
+  line: number;
+}
+
 interface FileUses {
   edges: GraphEdge[];
   nodes: Map<string, GraphNode>;
   entries: Map<string, EntryInfo>;
   unresolved: Array<{ name: string; line: number; from: GraphNode }>;
+  /** Calls that resolved to a method declaration, before overrides are known. */
+  dispatch: DispatchSite[];
 }
 
 const batchSize = 160;
@@ -244,6 +255,43 @@ export class Symbols {
       }
       for (const [id, point] of indexed.publicEntries) entries.set(id, point);
     }
+    // A queried method may override a base that lives in a file the candidate set never
+    // contains. Index those declaring files so the base's callers become visible.
+    const outside = new Set<string>();
+    for (const base of this.overrideMap().keys()) {
+      const file = base.slice(0, base.indexOf("#"));
+      if (!file || files.has(file) || !this.isOverriddenByTarget(base, targetSet)) continue;
+      const ref = analysis.files.get(file);
+      if (ref) outside.add(file);
+    }
+    if (outside.size) {
+      const more = new Map<Project, Set<string>>();
+      for (const file of outside) {
+        if (!claims(file)) continue;
+        const project = analysis.projects.forFile(path.join(root, file));
+        const roots = more.get(project) ?? new Set<string>();
+        roots.add(file);
+        more.set(project, roots);
+      }
+      for (const [project, roots] of more) {
+        const prior = this.projects.get(project);
+        const all = new Set([...prior?.files.keys() ?? [], ...roots]);
+        this.projects.set(project, await this.indexProject(project, all, prior));
+      }
+      for (const file of outside) {
+        const ref = analysis.files.get(file);
+        if (ref) files.set(file, ref);
+      }
+    }
+    const overrides = this.overrideMap();
+    const basesOf = new Map<string, Array<{ base: string; file: string; line: number }>>();
+    for (const [base, list] of overrides) {
+      for (const item of list) {
+        const bases = basesOf.get(item.override) ?? [];
+        bases.push({ base, file: item.file, line: item.line });
+        basesOf.set(item.override, bases);
+      }
+    }
     const nodes = new Map<string, GraphNode>();
     const edges = new Map<string, GraphEdge>();
     const add = (edge: GraphEdge, indexed: FileUses): void => {
@@ -255,13 +303,24 @@ export class Symbols {
       }
     };
 
-    for (const file of [...files.keys()].sort()) {
-      const indexed = this.projects.get(analysis.projects.forFile(path.join(root, file)))?.files.get(file);
+    const indexOf = (file: string) =>
+      this.projects.get(analysis.projects.forFile(path.join(root, file)))?.files.get(file);
+    for (const file of [...new Set([...files.keys(), ...targetFiles])].sort()) {
+      const indexed = indexOf(file);
       if (!indexed) continue;
       if (provided.has(file)) {
         for (const [id, point] of indexed.entries) entries.set(id, point);
+      }
+      if (provided.has(file) || targetFiles.has(file)) {
         for (const edge of indexed.edges) if (targetSet.has(edge.to)) add(edge, indexed);
-
+      }
+      // A virtual call may dispatch to any override of the method it named.
+      for (const site of indexed.dispatch) {
+        for (const item of overrides.get(site.base) ?? []) {
+          if (!targetSet.has(item.override) || item.override === site.from) continue;
+          add({ from: site.from, to: item.override, kind: "calls", confidence: "inferred",
+            file: site.file, line: site.line }, indexed);
+        }
       }
       for (const id of guessed.get(file) ?? []) {
         const name = id.slice(id.indexOf("#") + 1).split(".").at(-1);
@@ -286,8 +345,84 @@ export class Symbols {
       if (node) nodes.set(id, { ...node, entry: point, kind: point.kind === "route" &&
         point.file === node.file && point.line === node.line ? "route" : node.kind });
     }
-    return sortGraph({ nodes: [...nodes.values()], edges: [...edges.values()],
-      unverified: candidates.flatMap(file => analysis.facts.get(file.path)?.unverified ?? []) });
+    const unverified = candidates.flatMap(file => analysis.facts.get(file.path)?.unverified ?? []);
+    // A call through a base type cannot pick an override when several exist; say so instead
+    // of silently reporting an empty "Can't prove" list.
+    const sites = new Set(unverified.map(site => JSON.stringify([site.file, site.line, site.reason])));
+    const announced = new Set<string>();
+    const named = this.overrideNameCounts();
+    const ambiguous = (base: string): boolean => {
+      const qualname = base.slice(base.indexOf("#") + 1);
+      const dot = qualname.lastIndexOf(".");
+      if (dot < 0) return false;
+      return (named.get(qualname.slice(0, dot) + "." + qualname.slice(dot + 1)) ?? 0) > 1;
+    };
+    const report = (site: { base: string; file: string; line: number }): void => {
+      const reason = `dispatch through base class ${site.base.slice(site.base.indexOf("#") + 1)}`;
+      const key = JSON.stringify([site.file, site.line, reason]);
+      announced.add(site.base);
+      if (sites.has(key)) return;
+      sites.add(key);
+      unverified.push({ file: site.file, line: site.line, reason, language });
+    };
+    for (const file of provided.keys()) {
+      for (const site of indexOf(file)?.dispatch ?? []) {
+        if (!ambiguous(site.base)) continue;
+        report({ base: site.base, file: site.file, line: site.line });
+      }
+    }
+    // The dispatch sits in a file the run never listed; report it at the changed override.
+    for (const id of targetSet) {
+      for (const item of basesOf.get(id) ?? []) {
+        if (!ambiguous(item.base) || announced.has(item.base)) continue;
+        report({ base: item.base, file: item.file, line: item.line });
+      }
+    }
+    return sortGraph({ nodes: [...nodes.values()], edges: [...edges.values()], unverified });
+  }
+
+  /** Override edges by base method id, across every indexed file. */
+  private overrideMap(): Map<string, Array<{ override: string; file: string; line: number }>> {
+    const map = new Map<string, Array<{ override: string; file: string; line: number }>>();
+    for (const index of this.projects.values()) {
+      for (const uses of index.files.values()) {
+        for (const edge of uses.edges) {
+          if (edge.kind !== "extends" && edge.kind !== "implements") continue;
+          if (uses.nodes.get(edge.from)?.kind !== "method" || uses.nodes.get(edge.to)?.kind !== "method") continue;
+          const list = map.get(edge.from) ?? [];
+          list.push({ override: edge.to, file: edge.file, line: edge.line });
+          map.set(edge.from, list);
+        }
+      }
+    }
+    return map;
+  }
+
+  /** How many classes in the project declare each `Base.method` override shape. */
+  private overrideNameCounts(): Map<string, number> {
+    const counts = new Map<string, number>();
+    for (const facts of this.analysis.facts.values()) {
+      for (const shape of facts.classes ?? []) {
+        for (const base of shape.bases) {
+          for (const method of shape.methods) {
+            const key = base + "." + method;
+            counts.set(key, (counts.get(key) ?? 0) + 1);
+          }
+        }
+      }
+    }
+    return counts;
+  }
+
+  private isOverriddenByTarget(base: string, targets: ReadonlySet<string>): boolean {
+    for (const index of this.projects.values()) {
+      for (const uses of index.files.values()) {
+        for (const edge of uses.edges) {
+          if (edge.from === base && targets.has(edge.to)) return true;
+        }
+      }
+    }
+    return false;
   }
 
   private async indexProject(project: Project, roots: ReadonlySet<string>, prior?: ProjectIndex): Promise<ProjectIndex> {
@@ -397,7 +532,7 @@ export class Symbols {
         collect(280 * MiB);
         const source = program.getSourceFile(path.join(root, file));
         files.set(file, source ? this.index(source, file, checker) : {
-          nodes: new Map(), edges: [], entries: new Map(), unresolved: [],
+          nodes: new Map(), edges: [], entries: new Map(), unresolved: [], dispatch: [],
         });
       }
       return { files, publicEntries };
@@ -493,7 +628,8 @@ export class Symbols {
   private index(source: ts.SourceFile, file: string, checker: ts.TypeChecker): FileUses {
     const decls = this.decls(source, file);
     const owner = this.analysis.fileNodes.get(file) ?? fileNode(file);
-    const indexed: FileUses = { nodes: new Map([[file, owner]]), edges: [], entries: new Map(), unresolved: [] };
+    const indexed: FileUses = { nodes: new Map([[file, owner]]), edges: [], entries: new Map(),
+      unresolved: [], dispatch: [] };
     this.nextEntries(source, file, checker, indexed.entries);
     const facts = this.analysis.facts.get(file) ?? extractFacts(file, source.text);
     if (!this.analysis.facts.has(file)) this.analysis.facts.set(file, facts);
@@ -509,7 +645,15 @@ export class Symbols {
     };
     walk(source, node => {
       const decl = decls.get(node);
-      if (decl) indexed.nodes.set(decl.node.id, decl.node);
+      if (decl) {
+        indexed.nodes.set(decl.node.id, decl.node);
+        if (isMethod(node) && (ts.isClassDeclaration(node.parent) || ts.isClassExpression(node.parent))) {
+          const classDecl = decls.get(node.parent);
+          // A changed method is also a change to its class, so instantiation sites are reached.
+          if (classDecl?.node.kind === "class") add(classDecl.node, decl.node, "references", "inferred", node);
+          this.overrideEdges(decl.node, node, node.name, checker, add);
+        }
+      }
       if (ts.isCallExpression(node)) {
         const route = this.route(node, checker);
         if (route) {
@@ -543,12 +687,58 @@ export class Symbols {
       const to = this.target(checker, symbolAt);
       if (to) {
         add(from, to, owner.isTest && from.file !== to.file ? "tests" : kind, "resolved", node);
+        // A method value passed on (this.set, this.validate) is called later, so its
+        // reference site can dispatch to an override just like a direct call.
+        if ((kind === "calls" || kind === "references") && to.kind === "method") {
+          indexed.dispatch.push({ base: to.id, from: from.id, file,
+            line: lineOf(source, node.getStart(source)) });
+        }
       } else if (!symbolAt && kind === "calls" && ts.isIdentifier(node) && called.has(node.text) &&
         use.expression === node) {
         indexed.unresolved.push({ name: node.text, line: lineOf(source, node.getStart(source)), from });
       }
     });
     return indexed;
+  }
+
+  /** Base or interface method this declaration overrides, dispatched to from the base. */
+  private overrideEdges(owned: GraphNode,
+    method: ts.MethodDeclaration | ts.GetAccessorDeclaration | ts.SetAccessorDeclaration,
+    name: ts.PropertyName, checker: ts.TypeChecker,
+    add: (from: GraphNode, to: GraphNode, kind: EdgeKind, confidence: GraphEdge["confidence"],
+      site: ts.Node) => void): void {
+    const className = ts.isIdentifier(name) || ts.isStringLiteralLike(name) || ts.isPrivateIdentifier(name)
+      ? name.text : undefined;
+    const owner = method.parent;
+    if (!className || !(ts.isClassDeclaration(owner) || ts.isClassExpression(owner))) return;
+    for (const clause of owner.heritageClauses ?? []) {
+      const kind: EdgeKind = clause.token === ts.SyntaxKind.ImplementsKeyword ? "implements" : "extends";
+      for (const expression of clause.types) {
+        const base = this.baseProperty(checker, expression, className);
+        if (!base) continue;
+        const target = this.target(checker, base);
+        if (!target || target.kind !== "method" || target.id === owned.id) continue;
+        // `from` depends on `to`: the base method dispatches to the override, so a change in
+        // the override walks back to the base and from there to the base's callers.
+        add(target, owned, kind, "inferred", method);
+      }
+    }
+  }
+
+  private baseProperty(checker: ts.TypeChecker, expression: ts.ExpressionWithTypeArguments,
+    name: string): ts.Symbol | undefined {
+    const types: Array<ts.Type | undefined> = [
+      checker.getTypeAtLocation(expression),
+      checker.getTypeAtLocation(expression.expression),
+    ];
+    const symbol = checker.getSymbolAtLocation(expression.expression);
+    if (symbol) types.push(checker.getDeclaredTypeOfSymbol(symbol));
+    for (const type of types) {
+      if (!type) continue;
+      const found = checker.getPropertyOfType(type, name);
+      if (found) return found;
+    }
+    return undefined;
   }
 
   private route(call: ts.CallExpression, checker: ts.TypeChecker):
@@ -617,6 +807,11 @@ export class Symbols {
     }
     return entries;
   }
+}
+
+function isMethod(node: ts.Node):
+  node is ts.MethodDeclaration | ts.GetAccessorDeclaration | ts.SetAccessorDeclaration {
+  return ts.isMethodDeclaration(node) || ts.isGetAccessorDeclaration(node) || ts.isSetAccessorDeclaration(node);
 }
 
 function isDeclarationName(node: ts.Node): boolean {

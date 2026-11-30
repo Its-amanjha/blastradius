@@ -1,0 +1,78 @@
+{
+  "fixture": "ts-regress-override",
+  "language": "typescript",
+  "covers": [
+    "A method overriding a base method gets an inferred edge from the base method to the override",
+    "Callers of the base method are reached from a change in the override",
+    "A changed method makes its class a dependent, so instantiation sites are reached",
+    "A call through a base type with several overrides is reported under Can't prove",
+    "A test reached only through base-class dispatch is inferred, never resolved",
+    "The run survives a syntax-error file (src/broken.ts) and a directory with a space (src/odd dir/)"
+  ],
+  "nodes": [
+    { "id": "src/month-parser.ts#MonthParser", "kind": "class", "file": "src/month-parser.ts", "line": 3 },
+    { "id": "src/month-parser.ts#MonthParser.parse", "kind": "method", "file": "src/month-parser.ts", "line": 6 },
+    { "id": "src/month-parser.ts#MonthParser.set", "kind": "method", "file": "src/month-parser.ts", "line": 12 },
+    { "id": "src/parse.test.ts", "kind": "test", "file": "src/parse.test.ts", "line": 1 },
+    { "id": "src/parse.ts#parse", "kind": "function", "file": "src/parse.ts", "line": 3 },
+    { "id": "src/parser.ts#Parser", "kind": "class", "file": "src/parser.ts", "line": 2 },
+    { "id": "src/parser.ts#Parser.parse", "kind": "method", "file": "src/parser.ts", "line": 3 },
+    { "id": "src/parser.ts#Parser.set", "kind": "method", "file": "src/parser.ts", "line": 5 },
+    { "id": "src/parsers.ts", "kind": "file", "file": "src/parsers.ts", "line": 1 },
+    { "id": "src/year-parser.ts#YearParser", "kind": "class", "file": "src/year-parser.ts", "line": 3 },
+    { "id": "src/year-parser.ts#YearParser.parse", "kind": "method", "file": "src/year-parser.ts", "line": 6 },
+    { "id": "src/year-parser.ts#YearParser.set", "kind": "method", "file": "src/year-parser.ts", "line": 12 }
+  ],
+  "edges": [
+    { "from": "src/month-parser.ts#MonthParser", "to": "src/month-parser.ts#MonthParser.parse", "kind": "references", "confidence": "inferred", "file": "src/month-parser.ts", "line": 6 },
+    { "from": "src/month-parser.ts#MonthParser", "to": "src/month-parser.ts#MonthParser.set", "kind": "references", "confidence": "inferred", "file": "src/month-parser.ts", "line": 12 },
+    { "from": "src/month-parser.ts#MonthParser", "to": "src/parser.ts#Parser", "kind": "extends", "confidence": "resolved", "file": "src/month-parser.ts", "line": 3 },
+    { "from": "src/parse.test.ts", "to": "src/parse.ts#parse", "kind": "tests", "confidence": "resolved", "file": "src/parse.test.ts", "line": 1 },
+    { "from": "src/parse.ts#parse", "to": "src/parser.ts#Parser.parse", "kind": "calls", "confidence": "resolved", "file": "src/parse.ts", "line": 6 },
+    { "from": "src/parse.ts#parse", "to": "src/month-parser.ts#MonthParser.parse", "kind": "calls", "confidence": "inferred", "file": "src/parse.ts", "line": 6 },
+    { "from": "src/parse.ts#parse", "to": "src/year-parser.ts#YearParser.parse", "kind": "calls", "confidence": "inferred", "file": "src/parse.ts", "line": 6 },
+    { "from": "src/parser.ts#Parser", "to": "src/parser.ts#Parser.parse", "kind": "references", "confidence": "inferred", "file": "src/parser.ts", "line": 3 },
+    { "from": "src/parser.ts#Parser", "to": "src/parser.ts#Parser.set", "kind": "references", "confidence": "inferred", "file": "src/parser.ts", "line": 5 },
+    { "from": "src/parser.ts#Parser.parse", "to": "src/month-parser.ts#MonthParser.parse", "kind": "extends", "confidence": "inferred", "file": "src/month-parser.ts", "line": 6 },
+    { "from": "src/parser.ts#Parser.parse", "to": "src/year-parser.ts#YearParser.parse", "kind": "extends", "confidence": "inferred", "file": "src/year-parser.ts", "line": 6 },
+    { "from": "src/parser.ts#Parser.set", "to": "src/month-parser.ts#MonthParser.set", "kind": "extends", "confidence": "inferred", "file": "src/month-parser.ts", "line": 12 },
+    { "from": "src/parser.ts#Parser.set", "to": "src/year-parser.ts#YearParser.set", "kind": "extends", "confidence": "inferred", "file": "src/year-parser.ts", "line": 12 },
+    { "from": "src/parsers.ts", "to": "src/month-parser.ts#MonthParser", "kind": "calls", "confidence": "resolved", "file": "src/parsers.ts", "line": 5 },
+    { "from": "src/parsers.ts", "to": "src/parser.ts#Parser", "kind": "references", "confidence": "resolved", "file": "src/parsers.ts", "line": 5 },
+    { "from": "src/parsers.ts", "to": "src/year-parser.ts#YearParser", "kind": "calls", "confidence": "resolved", "file": "src/parsers.ts", "line": 5 },
+    { "from": "src/year-parser.ts#YearParser", "to": "src/parser.ts#Parser", "kind": "extends", "confidence": "resolved", "file": "src/year-parser.ts", "line": 3 },
+    { "from": "src/year-parser.ts#YearParser", "to": "src/year-parser.ts#YearParser.parse", "kind": "references", "confidence": "inferred", "file": "src/year-parser.ts", "line": 6 },
+    { "from": "src/year-parser.ts#YearParser", "to": "src/year-parser.ts#YearParser.set", "kind": "references", "confidence": "inferred", "file": "src/year-parser.ts", "line": 12 }
+  ],
+  "entries": [],
+  "unverified": [
+    {
+      "file": "src/parse.ts",
+      "line": 6,
+      "reasonContains": "dispatch through base class Parser.parse"
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "change YearParser.parse body",
+      "change": {
+        "id": "src/year-parser.ts#YearParser.parse",
+        "file": "src/year-parser.ts",
+        "line": 6,
+        "symbol": "parse",
+        "changeType": "body"
+      },
+      "affected": [
+        { "id": "src/parser.ts#Parser.parse", "distance": 1, "risk": "med" },
+        { "id": "src/year-parser.ts#YearParser", "distance": 1, "risk": "med" },
+        { "id": "src/parse.ts#parse", "distance": 1, "risk": "med" },
+        { "id": "src/parser.ts#Parser", "distance": 2, "risk": "med" },
+        { "id": "src/parsers.ts", "distance": 2, "risk": "med" },
+        { "id": "src/month-parser.ts#MonthParser", "distance": 3, "risk": "med" }
+      ],
+      "tests": [
+        { "file": "src/parse.test.ts", "confidence": "inferred" }
+      ]
+    }
+  ]
+}
