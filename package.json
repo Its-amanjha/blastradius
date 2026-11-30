@@ -8,7 +8,15 @@
     "br": "./dist/cli.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "helpers/py/br_ast.py",
+    "helpers/go",
+    "!helpers/go/*_test.go",
+    "!helpers/go/testdata/",
+    "!helpers/go/README.md",
+    "!helpers/py/README.md",
+    "schema/report.schema.json",
+    "README.md"
   ],
   "engines": {
     "node": ">=20"
