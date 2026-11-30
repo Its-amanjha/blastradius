@@ -48,7 +48,22 @@ function pick(row, expected) {
   return out;
 }
 
-for (const name of ["py-basic", "py-checkout"]) {
+/** The two hand-written keys plus every regression fixture shrunk from the real-repository hunt. */
+const FIXTURES = [
+  "py-basic",
+  "py-checkout",
+  "py-regress-class-instantiation",
+  "py-regress-conftest-fixture",
+  "py-regress-from-import-submodule",
+  "py-regress-implicit-dunder",
+  "py-regress-name-match-nested",
+  "py-regress-name-match-parameter",
+  "py-regress-overload-changetype",
+  "py-regress-super-init",
+  "py-regress-unknown-receiver",
+];
+
+for (const name of FIXTURES) {
   test(`${name}: symbol nodes match expected.json`, { skip }, async () => {
     const { graph, expected } = await analyseFixture(name);
     const actual = symbolNodes(graph);

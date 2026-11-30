@@ -7,24 +7,64 @@
     "real-cost evidence: aiohttp's `Response.__init__` signature change reached none of the six call sites that build a `Response`"
   ],
   "nodes": [
-    { "id": "shop/resp.py#Resp", "kind": "class", "exported": true, "line": 1 },
-    { "id": "shop/resp.py#Resp.__init__", "kind": "method", "exported": true, "line": 2 },
-    { "id": "shop/resp.py#Resp.send", "kind": "method", "exported": true, "line": 5 },
-    { "id": "shop/handler.py#handle", "kind": "function", "exported": true, "line": 4 },
-    { "id": "odd dir/labels.py#label", "kind": "function", "exported": true, "line": 1 }
+    {
+      "id": "shop/resp.py#Resp",
+      "kind": "class",
+      "exported": true,
+      "line": 1
+    },
+    {
+      "id": "shop/resp.py#Resp.__init__",
+      "kind": "method",
+      "exported": false,
+      "line": 2
+    },
+    {
+      "id": "shop/resp.py#Resp.send",
+      "kind": "method",
+      "exported": true,
+      "line": 5
+    },
+    {
+      "id": "shop/handler.py#handle",
+      "kind": "function",
+      "exported": true,
+      "line": 4
+    },
+    {
+      "id": "odd dir/labels.py#label",
+      "kind": "function",
+      "exported": true,
+      "line": 1
+    }
   ],
   "edges": [
-    { "from": "shop/handler.py#handle", "to": "shop/resp.py#Resp.__init__", "kind": "calls",
-      "confidence": "resolved", "file": "shop/handler.py", "line": 5 }
+    {
+      "from": "shop/handler.py#handle",
+      "to": "shop/resp.py#Resp.__init__",
+      "kind": "calls",
+      "confidence": "resolved",
+      "file": "shop/handler.py",
+      "line": 5
+    }
   ],
   "entries": [],
   "unverified": [],
   "scenarios": [
     {
       "name": "change Resp.__init__ signature",
-      "change": { "file": "shop/resp.py", "symbol": "Resp.__init__", "changeType": "signature" },
+      "change": {
+        "file": "shop/resp.py",
+        "symbol": "Resp.__init__",
+        "changeType": "signature"
+      },
       "affected": [
-        { "id": "shop/handler.py#handle", "distance": 1, "risk": "med", "confidence": "resolved" }
+        {
+          "id": "shop/handler.py#handle",
+          "distance": 1,
+          "risk": "med",
+          "confidence": "resolved"
+        }
       ],
       "tests": []
     }

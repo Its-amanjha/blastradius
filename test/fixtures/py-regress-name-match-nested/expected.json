@@ -7,10 +7,30 @@
     "nothing here is a proven dependency: the answer is an empty blast radius"
   ],
   "nodes": [
-    { "id": "tests/test_route.py#test_deco", "kind": "function", "exported": false, "line": 1 },
-    { "id": "tests/test_route.py#test_deco.<locals>.handler", "kind": "function", "exported": false, "line": 2 },
-    { "id": "pkg/other.py#dispatch", "kind": "function", "exported": true, "line": 1 },
-    { "id": "odd dir/labels.py#label", "kind": "function", "exported": true, "line": 1 }
+    {
+      "id": "tests/test_route.py#test_deco",
+      "kind": "test",
+      "exported": false,
+      "line": 1
+    },
+    {
+      "id": "tests/test_route.py#test_deco.<locals>.handler",
+      "kind": "function",
+      "exported": false,
+      "line": 2
+    },
+    {
+      "id": "pkg/other.py#dispatch",
+      "kind": "function",
+      "exported": true,
+      "line": 1
+    },
+    {
+      "id": "odd dir/labels.py#label",
+      "kind": "function",
+      "exported": true,
+      "line": 1
+    }
   ],
   "edges": [],
   "entries": [],
@@ -18,7 +38,11 @@
   "scenarios": [
     {
       "name": "change the nested handler body",
-      "change": { "file": "tests/test_route.py", "symbol": "test_deco.<locals>.handler", "changeType": "body" },
+      "change": {
+        "file": "tests/test_route.py",
+        "symbol": "test_deco.<locals>.handler",
+        "changeType": "body"
+      },
       "affected": [],
       "tests": []
     }
