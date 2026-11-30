@@ -79,6 +79,12 @@ const CASES = {
     hunk: { oldStart: 3, oldLines: 1, newStart: 3, newLines: 1 },
     expect: { id: "method.py#C.m", symbol: "C.m", kind: "method", changeType: "body", line: 2, exported: true, hunks: [[3, 3]] },
   },
+  "overload.py": {
+    old: "import typing as t\nclass B:\n    @t.overload\n    def g(self, k: str) -> str: ...\n    def g(self, k: t.Any) -> t.Any:\n        return k\n",
+    next: "import typing as t\nclass B:\n    @t.overload\n    def g(self, k: str) -> str: ...\n    def g(self, k: t.Any) -> t.Any:\n        return k or \"\"\n",
+    hunk: { oldStart: 6, oldLines: 1, newStart: 6, newLines: 1 },
+    expect: { id: "overload.py#B.g", symbol: "B.g", kind: "method", changeType: "body", line: 5, exported: true, hunks: [[6, 6]] },
+  },
 };
 
 const files = {};

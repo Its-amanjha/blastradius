@@ -14,7 +14,7 @@ import { compareStrings } from "../../core/paths.js";
 import { isTestFile } from "./modules.js";
 import type { FileFacts, PyDecl } from "./facts.js";
 import { historicalSources, loadFacts, oldSourcePath } from "./facts.js";
-import { nodeKindOf } from "./project.js";
+import { nodeKindOf, isStub } from "./project.js";
 import type { PythonToolchain } from "./toolchain.js";
 
 type Range = [number, number];
@@ -71,7 +71,7 @@ function collectByQualname(
       : [hunk.newStart, hunk.newLines > 0 ? hunk.newStart + hunk.newLines - 1 : hunk.newStart];
     const refSpan = deletionOnly ? innermost(oldSpans, range) : innermost(newSpans, range);
     const counterpart = refSpan
-      ? (deletionOnly ? newSpans : oldSpans).find((span) => span.qualname === refSpan.qualname) ?? null
+      ? pickCounterpart(deletionOnly ? newSpans : oldSpans, refSpan)
       : null;
     const oldSpan = deletionOnly ? refSpan : counterpart;
     const newSpan = deletionOnly ? counterpart : refSpan;
@@ -79,6 +79,22 @@ function collectByQualname(
     add(key, range, oldSpan, newSpan);
   }
   return byKey;
+}
+
+/**
+ * The same declaration on the other revision. `@t.overload` stubs and the implementation share a
+ * qualname, so the stub must not be compared with the implementation: prefer the same shape (a
+ * declaration with a body against one with a body) and then the nearest line.
+ */
+function pickCounterpart(spans: DeclSpan[], ref: DeclSpan): DeclSpan | null {
+  const same = spans.filter((span) => span.qualname === ref.qualname);
+  if (same.length === 0) return null;
+  const refBody = !isStub(ref.decl);
+  const matching = same.filter((span) => !isStub(span.decl) === refBody);
+  const pool = matching.length > 0 ? matching : same;
+  return pool.reduce((best, span) =>
+    Math.abs(span.start - ref.start) < Math.abs(best.start - ref.start) ? span : best,
+  );
 }
 
 function classify(

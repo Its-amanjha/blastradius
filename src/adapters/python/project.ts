@@ -167,8 +167,11 @@ export class Project {
         const id: NodeId = `${file}#${decl.qualname}`;
         const kind = this.kindOf(decl, testFile);
         const exported = !decl.name.startsWith("_") && !testFile && !isConftest(file);
+        const previous = map.get(decl.qualname);
+        if (previous && (!isStub(previous.decl) || isStub(decl))) continue;
         map.set(decl.qualname, { id, file, decl, kind, exported });
-        if (!this.nodes.has(id)) {
+        const node = this.nodes.get(id);
+        if (!node) {
           this.nodes.set(id, {
             id,
             kind,
@@ -181,6 +184,13 @@ export class Project {
             isTest: kind === "test",
             granularity: "symbol",
           });
+        } else {
+          // `@t.overload` stubs share the qualname: the symbol is the declaration with the body.
+          node.line = decl.line;
+          node.endLine = decl.endLine;
+          node.kind = kind;
+          node.exported = exported;
+          node.isTest = kind === "test";
         }
       }
     }
@@ -191,7 +201,6 @@ export class Project {
   private kindOf(decl: PyDecl, testFile: boolean): NodeKind {
     return nodeKindOf(decl, testFile);
   }
-
   decl(file: string, qualname: string): DeclInfo | null {
     return this.declsOf(file).get(qualname) ?? null;
   }
@@ -424,6 +433,11 @@ export class Project {
     );
     return { nodes, edges, unverified };
   }
+}
+
+/** An `@t.overload` stub: a `def` whose body is only `...` (one line, or `endLine` at the def). */
+export function isStub(decl: PyDecl): boolean {
+  return decl.endLine <= decl.line;
 }
 
 function rank(c: Confidence): number {
