@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Adapter, AdapterContext, FileDiff, FileRef, TestSelector } from "./adapter.js";
@@ -56,7 +56,9 @@ export async function analyze(opts: AnalyzeOptions, adapters?: readonly Adapter[
 export async function analyzeGraph(opts: AnalyzeOptions, adapters?: readonly Adapter[]):
   Promise<{ report: Report; graph: Graph }> {
   const start = performance.now();
-  const requested = path.resolve(opts.root);
+  // Real path: macOS temp folders are symlinks (/var -> /private/var) and Windows has 8.3 short
+  // names (RUNNER~1). Git and the TypeScript compiler report real paths, so the root must match.
+  const requested = realRoot(path.resolve(opts.root));
   const ref = opts.mode.kind === "changed" ? opts.mode.ref : undefined;
   if (ref?.startsWith("-")) throw new Error("The comparison ref must be a Git revision.");
   const git = createGitRunner();
@@ -410,4 +412,12 @@ function clean(text: string, root: string): string {
     .replace(/(^|[\s("'=])[A-Za-z]:[\\/][^"'<>|;\r\n]*?\.exe\b/gi, "$1<path>")
     .replace(/(^|[\s("'=])(?:[A-Za-z]:[\\/]|[\\/]{2}|\/)[^\s"'<>|]+/g, "$1<path>")
     .replace(/\s+/g, " ").trim();
+}
+
+function realRoot(dir: string): string {
+  try {
+    return realpathSync.native(dir);
+  } catch {
+    return dir;
+  }
 }

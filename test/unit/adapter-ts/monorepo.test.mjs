@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -8,7 +8,7 @@ import { discover } from "../../../dist/core/discover.js";
 
 for (const scheme of ["pnpm with project references", "npm with nearest configs", "custom referenced config"]) {
   test(`monorepo uses per-project aliases and resolves workspace exports (${scheme})`, async t => {
-    const root = mkdtempSync(path.join(os.tmpdir(), "br monorepo symbols "));
+    const root = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "br monorepo symbols ")));
     t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
     cpSync("test/fixtures/ts-monorepo", root, { recursive: true });
     if (scheme.startsWith("npm")) {
