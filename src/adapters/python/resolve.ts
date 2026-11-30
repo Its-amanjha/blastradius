@@ -154,11 +154,14 @@ function resolveCalls(
 
     const resolved = resolveCallee(project, file, call.scope, callee);
     if (resolved) {
+      // Calling a class instantiates it, so the edge belongs to `__init__` (a signature change
+      // there is a breaking change at every construction site).
+      const target = instantiationTarget(project, resolved);
       emit({
         from,
-        to: `${resolved.file}#${resolved.qualname}`,
+        to: `${target.file}#${target.qualname}`,
         kind: "calls",
-        confidence: resolved.confidence,
+        confidence: target.confidence,
         file,
         line: call.line,
       });
@@ -213,6 +216,14 @@ function resolveReferences(
       line: call.line,
     });
   }
+}
+
+/** A call whose callee is a class is an instantiation: the target is `Class.__init__`. */
+function instantiationTarget(project: Project, resolved: ResolvedName): ResolvedName {
+  const info = project.decl(resolved.file, resolved.qualname);
+  if (!info || info.decl.kind !== "class") return resolved;
+  const init = project.decl(resolved.file, `${resolved.qualname}.__init__`);
+  return init ? { file: resolved.file, qualname: init.decl.qualname, confidence: resolved.confidence } : resolved;
 }
 
 function dynamicMessage(facts: FileFacts, call: PyCall): string {
