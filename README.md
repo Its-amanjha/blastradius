@@ -106,7 +106,7 @@ Safety: blastradius never executes the code it analyses, never runs `go mod down
 call sets `GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-mod=readonly`), and never touches the network.
 Your test runner is invoked only when you run `br test` or pass `--runner-assist`.
 
-Data formats: [`docs/CONTRACTS.md`](docs/CONTRACTS.md).
+Using it in hooks and CI: [`docs/usage.md`](docs/usage.md). Data formats: [`docs/CONTRACTS.md`](docs/CONTRACTS.md).
 
 ## Status
 

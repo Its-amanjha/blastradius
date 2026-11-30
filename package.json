@@ -23,7 +23,8 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "npm run build && node scripts/run-tests.mjs"
+    "test": "npm run build && node scripts/run-tests.mjs",
+    "package-check": "node scripts/package-check.mjs"
   },
   "devDependencies": {
     "@types/node": "20.19.43",

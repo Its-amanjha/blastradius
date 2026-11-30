@@ -70,3 +70,22 @@ jobs:
           "BLASTRADIUS_PYTHON=$(Join-Path $nowhere 'python.exe')" >> $env:GITHUB_ENV
       - run: npm ci
       - run: npm test
+
+  # The installed package must work: pack, install into a temp prefix, run it on all three languages.
+  package:
+    name: installed package works
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+      - run: npm ci
+      - run: npm run package-check
