@@ -1,0 +1,35 @@
+{
+  "fixture": "py-regress-super-init",
+  "language": "python",
+  "covers": [
+    "C3: `super().__init__()` is a call to the base class method, not to the overriding method it sits in",
+    "regression: `super().__init__()` resolved to `Sub.__init__` itself (a self-loop), so `Sub.__init__` was not a dependent of `Base.__init__`",
+    "real-cost evidence: aiohttp payload subclasses call their base `__init__` the same way, so a change to the base initialiser reached none of them"
+  ],
+  "nodes": [
+    { "id": "shop/base.py#Base", "kind": "class", "exported": true, "line": 1 },
+    { "id": "shop/base.py#Base.__init__", "kind": "method", "exported": true, "line": 2 },
+    { "id": "shop/base.py#Base.render", "kind": "method", "exported": true, "line": 5 },
+    { "id": "shop/sub.py#Sub", "kind": "class", "exported": true, "line": 4 },
+    { "id": "shop/sub.py#Sub.__init__", "kind": "method", "exported": true, "line": 5 },
+    { "id": "odd dir/labels.py#label", "kind": "function", "exported": true, "line": 1 }
+  ],
+  "edges": [
+    { "from": "shop/sub.py#Sub", "to": "shop/base.py#Base", "kind": "extends",
+      "confidence": "resolved", "file": "shop/sub.py", "line": 4 },
+    { "from": "shop/sub.py#Sub.__init__", "to": "shop/base.py#Base.__init__", "kind": "calls",
+      "confidence": "resolved", "file": "shop/sub.py", "line": 6 }
+  ],
+  "entries": [],
+  "unverified": [],
+  "scenarios": [
+    {
+      "name": "change Base.__init__ body",
+      "change": { "file": "shop/base.py", "symbol": "Base.__init__", "changeType": "body" },
+      "affected": [
+        { "id": "shop/sub.py#Sub.__init__", "distance": 1, "risk": "med", "confidence": "resolved" }
+      ],
+      "tests": []
+    }
+  ]
+}

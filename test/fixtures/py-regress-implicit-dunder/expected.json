@@ -1,0 +1,32 @@
+{
+  "fixture": "py-regress-implicit-dunder",
+  "language": "python",
+  "covers": [
+    "C6.5: a `references`/`calls` edge for syntax that invokes a dunder (`obj[key]` invokes `Store.__getitem__`)",
+    "regression: a body change to `__getitem__` reported 0 dependents and nothing in `Can't prove`, though `_default[key]` in the same file runs it",
+    "the backend is a statically known class (`_default = Store()`), so an `inferred` edge is enough; `Can't prove` at shop/store.py:10 would also be honest, but silence is not"
+  ],
+  "nodes": [
+    { "id": "shop/store.py#Store", "kind": "class", "exported": true, "line": 1 },
+    { "id": "shop/store.py#Store.__init__", "kind": "method", "exported": true, "line": 2 },
+    { "id": "shop/store.py#Store.__getitem__", "kind": "method", "exported": true, "line": 5 },
+    { "id": "shop/store.py#read_default", "kind": "function", "exported": true, "line": 9 },
+    { "id": "odd dir/labels.py#label", "kind": "function", "exported": true, "line": 1 }
+  ],
+  "edges": [
+    { "from": "shop/store.py#read_default", "to": "shop/store.py#Store.__getitem__", "kind": "calls",
+      "confidence": "inferred", "file": "shop/store.py", "line": 10 }
+  ],
+  "entries": [],
+  "unverified": [],
+  "scenarios": [
+    {
+      "name": "change Store.__getitem__ body",
+      "change": { "file": "shop/store.py", "symbol": "Store.__getitem__", "changeType": "body" },
+      "affected": [
+        { "id": "shop/store.py#read_default", "distance": 1, "risk": "med", "confidence": "inferred" }
+      ],
+      "tests": []
+    }
+  ]
+}

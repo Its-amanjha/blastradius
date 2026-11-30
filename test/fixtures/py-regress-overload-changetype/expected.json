@@ -1,0 +1,25 @@
+{
+  "fixture": "py-regress-overload-changetype",
+  "language": "python",
+  "covers": [
+    "C3: `signature` compares one declaration with the same declaration on the other side, and `@t.overload` stubs share the implementation's qualname",
+    "regression: a body-only edit inside an overloaded method was reported as `changeType: \"signature\"` (`Headers.__getitem__` in werkzeug, `CombinedMultiDict.getlist`), because the old side matched the first overload stub",
+    "change type is shown in the output and orders items inside a risk tier, so a false `signature` change mislabels a body edit as a breaking change"
+  ],
+  "nodes": [
+    { "id": "shop/api.py#Box", "kind": "class", "exported": true, "line": 4 },
+    { "id": "shop/api.py#Box.get", "kind": "method", "exported": true, "line": 9 },
+    { "id": "odd dir/labels.py#label", "kind": "function", "exported": true, "line": 1 }
+  ],
+  "edges": [],
+  "entries": [],
+  "unverified": [],
+  "scenarios": [
+    {
+      "name": "body-only edit inside an overloaded method",
+      "change": { "file": "shop/api.py", "symbol": "Box.get", "changeType": "body" },
+      "affected": [],
+      "tests": []
+    }
+  ]
+}

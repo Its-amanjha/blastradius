@@ -1,0 +1,29 @@
+{
+  "fixture": "py-regress-unknown-receiver",
+  "language": "python",
+  "covers": [
+    "a method call on a value whose type is not tracked (`box.total()` with `box: Box`) must not be dropped silently",
+    "regression: such a call produced no edge and no `Can't prove` item at all",
+    "either resolution is acceptable for the fixture: a `report -> Box.total` edge (parameter annotation) or one `unverified` entry at shop/report.py:5. The honest bucket is the minimum"
+  ],
+  "nodes": [
+    { "id": "shop/box.py#Box", "kind": "class", "exported": true, "line": 1 },
+    { "id": "shop/box.py#Box.__init__", "kind": "method", "exported": true, "line": 2 },
+    { "id": "shop/box.py#Box.total", "kind": "method", "exported": true, "line": 5 },
+    { "id": "shop/report.py#report", "kind": "function", "exported": true, "line": 4 },
+    { "id": "odd dir/labels.py#label", "kind": "function", "exported": true, "line": 1 }
+  ],
+  "edges": [],
+  "entries": [],
+  "unverified": [
+    { "file": "shop/report.py", "line": 5, "reasonContains": "receiver" }
+  ],
+  "scenarios": [
+    {
+      "name": "change Box.total body",
+      "change": { "file": "shop/box.py", "symbol": "Box.total", "changeType": "body" },
+      "affected": [],
+      "tests": []
+    }
+  ]
+}

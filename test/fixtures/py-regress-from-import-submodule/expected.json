@@ -1,0 +1,37 @@
+{
+  "fixture": "py-regress-from-import-submodule",
+  "language": "python",
+  "covers": [
+    "C3/C6: `from shop import pricing` binds the submodule `shop/pricing.py`, so `pricing.rate()` is a resolved call edge",
+    "a test written as `from shop import api` then `api.total()` is a dependent of `shop/api.py` and must be selected",
+    "regression: the submodule form lost every call made through the bound name (silently, not even in `Can't prove`)",
+    "C2: deliberate syntax error in broken.py",
+    "C2: directory name with a space, odd dir/"
+  ],
+  "nodes": [
+    { "id": "shop/pricing.py#rate", "kind": "function", "exported": true, "line": 1 },
+    { "id": "shop/api.py#total", "kind": "function", "exported": true, "line": 4 },
+    { "id": "tests/test_api.py#test_total", "kind": "test", "exported": false, "line": 4 },
+    { "id": "odd dir/labels.py#label", "kind": "function", "exported": true, "line": 1 }
+  ],
+  "edges": [
+    { "from": "shop/api.py#total", "to": "shop/pricing.py#rate", "kind": "calls",
+      "confidence": "resolved", "file": "shop/api.py", "line": 5 },
+    { "from": "tests/test_api.py#test_total", "to": "shop/api.py#total", "kind": "calls",
+      "confidence": "resolved", "file": "tests/test_api.py", "line": 5 }
+  ],
+  "entries": [],
+  "unverified": [],
+  "scenarios": [
+    {
+      "name": "change rate body",
+      "change": { "file": "shop/pricing.py", "symbol": "rate", "changeType": "body" },
+      "affected": [
+        { "id": "shop/api.py#total", "distance": 1, "risk": "med", "confidence": "resolved" }
+      ],
+      "tests": [
+        { "file": "tests/test_api.py", "confidence": "resolved" }
+      ]
+    }
+  ]
+}

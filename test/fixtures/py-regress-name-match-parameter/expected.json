@@ -1,0 +1,33 @@
+{
+  "fixture": "py-regress-name-match-parameter",
+  "language": "python",
+  "covers": [
+    "C6.3: a name-match edge is a guess about a *free* name, never about a parameter, local variable or a name bound by an import",
+    "regression: `app(environ, start)` inside `call(app, ...)` produced a name-match edge to the unrelated project function `pkg/entry.py#app`, and `patch(...)` (bound by `from unittest.mock import patch`) produced one to `pkg/util.py#patch`",
+    "real-cost evidence: a redirect change in werkzeug pulled in `serving.py`, `test.py` and four unrelated test files this way; a `ClientSession._request` signature change selected `tests/test_resolver.py`, which only calls `unittest.mock.patch`"
+  ],
+  "nodes": [
+    { "id": "pkg/entry.py#app", "kind": "function", "exported": true, "line": 1 },
+    { "id": "pkg/mw.py#call", "kind": "function", "exported": true, "line": 1 },
+    { "id": "pkg/util.py#patch", "kind": "function", "exported": true, "line": 1 },
+    { "id": "tests/test_mock.py#test_patch", "kind": "test", "exported": false, "line": 4 },
+    { "id": "odd dir/labels.py#label", "kind": "function", "exported": true, "line": 1 }
+  ],
+  "edges": [],
+  "entries": [],
+  "unverified": [],
+  "scenarios": [
+    {
+      "name": "change app body: the bare `app(...)` call in pkg/mw.py calls a parameter",
+      "change": { "file": "pkg/entry.py", "symbol": "app", "changeType": "body" },
+      "affected": [],
+      "tests": []
+    },
+    {
+      "name": "change patch body: the `patch(...)` call in the test is unittest.mock.patch",
+      "change": { "file": "pkg/util.py", "symbol": "patch", "changeType": "body" },
+      "affected": [],
+      "tests": []
+    }
+  ]
+}

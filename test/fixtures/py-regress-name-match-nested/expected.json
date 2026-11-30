@@ -1,0 +1,26 @@
+{
+  "fixture": "py-regress-name-match-nested",
+  "language": "python",
+  "covers": [
+    "C6.3: a nested declaration (`test_deco.<locals>.handler`) can never be referenced by that bare name from another file, so it must not receive name-match edges",
+    "regression: every bare `handler(...)` call in the project was attached to the nested function, so editing a decorator handler inside a test reported 18 affected symbols in 11 files (aiohttp: `client.py#_request`, `web_app.py#_handle`, ...) and selected 8 unrelated test files",
+    "nothing here is a proven dependency: the answer is an empty blast radius"
+  ],
+  "nodes": [
+    { "id": "tests/test_route.py#test_deco", "kind": "function", "exported": false, "line": 1 },
+    { "id": "tests/test_route.py#test_deco.<locals>.handler", "kind": "function", "exported": false, "line": 2 },
+    { "id": "pkg/other.py#dispatch", "kind": "function", "exported": true, "line": 1 },
+    { "id": "odd dir/labels.py#label", "kind": "function", "exported": true, "line": 1 }
+  ],
+  "edges": [],
+  "entries": [],
+  "unverified": [],
+  "scenarios": [
+    {
+      "name": "change the nested handler body",
+      "change": { "file": "tests/test_route.py", "symbol": "test_deco.<locals>.handler", "changeType": "body" },
+      "affected": [],
+      "tests": []
+    }
+  ]
+}

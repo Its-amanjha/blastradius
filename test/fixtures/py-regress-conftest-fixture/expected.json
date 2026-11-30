@@ -1,0 +1,43 @@
+{
+  "fixture": "py-regress-conftest-fixture",
+  "language": "python",
+  "covers": [
+    "C6 / PRD §7.3: a test argument name matched to a `conftest.py` fixture is an `inferred` edge, in both directions (fixture calls a subject function, test takes the fixture)",
+    "regression: changing the fixture itself reported 0 dependents and 0 tests, because a test file that only takes a conftest fixture never becomes an analysis candidate",
+    "real-cost evidence: `tests/conftest.py::ssl_ctx` in aiohttp - a fixture used by several test files - selected nothing"
+  ],
+  "nodes": [
+    { "id": "shop/calc.py#total", "kind": "function", "exported": true, "line": 1 },
+    { "id": "tests/conftest.py#calc", "kind": "function", "exported": false, "line": 6 },
+    { "id": "tests/test_calc.py#test_calc", "kind": "test", "exported": false, "line": 1 },
+    { "id": "odd dir/labels.py#label", "kind": "function", "exported": true, "line": 1 }
+  ],
+  "edges": [
+    { "from": "tests/test_calc.py#test_calc", "to": "tests/conftest.py#calc", "kind": "calls",
+      "confidence": "inferred", "file": "tests/test_calc.py", "line": 1 },
+    { "from": "tests/conftest.py#calc", "to": "shop/calc.py#total", "kind": "calls",
+      "confidence": "resolved", "file": "tests/conftest.py", "line": 7 }
+  ],
+  "entries": [],
+  "unverified": [],
+  "scenarios": [
+    {
+      "name": "change the conftest fixture body",
+      "change": { "file": "tests/conftest.py", "symbol": "calc", "changeType": "body" },
+      "affected": [],
+      "tests": [
+        { "file": "tests/test_calc.py", "confidence": "inferred" }
+      ]
+    },
+    {
+      "name": "change the fixture's subject function",
+      "change": { "file": "shop/calc.py", "symbol": "total", "changeType": "body" },
+      "affected": [
+        { "id": "tests/conftest.py#calc", "distance": 1, "risk": "med", "confidence": "resolved" }
+      ],
+      "tests": [
+        { "file": "tests/test_calc.py", "confidence": "inferred" }
+      ]
+    }
+  ]
+}
