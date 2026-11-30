@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { argvFor, displayFor, displayHead } from "../../../dist/runners/plan.js";
@@ -92,7 +92,9 @@ test("a lockfile's package manager is shown only if it is on PATH; otherwise npx
     const bin = path.join(root, "bin");
     mkdirSync(bin);
     const fake = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
-    writeFileSync(path.join(bin, fake), process.platform === "win32" ? "@echo off\r\n" : "#!/bin/sh\n");
+    const fakePath = path.join(bin, fake);
+    writeFileSync(fakePath, process.platform === "win32" ? "@echo off\r\n" : "#!/bin/sh\n");
+    if (process.platform !== "win32") chmodSync(fakePath, 0o755);
     process.env.PATH = bin;
     const present = await new Detector(root, false, () => {}).place(file);
     assert.equal(present.pm, "pnpm");

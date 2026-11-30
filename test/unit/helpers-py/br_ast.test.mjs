@@ -15,7 +15,7 @@ const helper = fileURLToPath(new URL("../../../helpers/py/br_ast.py", import.met
  */
 function resolvePython() {
   const candidates = [];
-  if (process.env.BLASTRADIUS_PYTHON) candidates.push([process.env.BLASTADIUS_PYTHON, []]);
+  if (process.env.BLASTRADIUS_PYTHON) candidates.push([process.env.BLASTRADIUS_PYTHON, []]);
   if (process.platform === "win32") candidates.push(["py", ["-3"]]);
   candidates.push(["python", []]);
   candidates.push(["python3", []]);

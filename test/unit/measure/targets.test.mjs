@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import os from "node:os";
+import path from "node:path";
 import { TARGETS, resolveTargets, rootFromArgs } from "../../../scripts/measure/targets.mjs";
 
 test("targets carry a full commit SHA and unique names", () => {
@@ -25,16 +27,15 @@ test("Go target has no proxy variables and offline module settings", () => {
 });
 
 test("root comes from an argument first, then the environment", () => {
-  assert.equal(rootFromArgs(["--root", "C:\\scratch"], { BLASTRADIUS_M9_ROOT: "D:\\other" }), "C:\\scratch");
-  assert.equal(rootFromArgs([], { BLASTRADIUS_M9_ROOT: "D:\\other" }), "D:\\other");
+  const scratch = path.join(os.tmpdir(), "blastradius-targets-scratch");
+  const other = path.join(os.tmpdir(), "blastradius-targets-other");
+  assert.equal(rootFromArgs(["--root", scratch], { BLASTRADIUS_M9_ROOT: other }), path.resolve(scratch));
+  assert.equal(rootFromArgs([], { BLASTRADIUS_M9_ROOT: other }), path.resolve(other));
 });
 
 test("resolveTargets returns absolute clone paths", () => {
-  const resolved = resolveTargets("C:\\scratch", ["echo"]);
+  const scratch = path.join(os.tmpdir(), "blastradius-targets-scratch");
+  const resolved = resolveTargets(scratch, ["echo"]);
   assert.equal(resolved.length, 1);
-  assert.equal(resolved[0].clonePath, pathJoin("C:\\scratch", "echo"));
+  assert.equal(resolved[0].clonePath, path.join(path.resolve(scratch), "echo"));
 });
-
-function pathJoin(a, b) {
-  return `${a.replace(/\\$/, "")}\\${b}`;
-}

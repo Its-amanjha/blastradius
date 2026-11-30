@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
@@ -19,6 +19,11 @@ function temp(prefix) {
   const dir = mkdtempSync(path.join(tmpdir(), prefix));
   return dir;
 }
+
+// One shared cache for all tests that need brgo: a fresh module-level cache per test
+// would rebuild the helper several times and makes the suite slow and flaky.
+const SHARED_CACHE = temp("brgo-shared ");
+after(() => rmSync(SHARED_CACHE, { recursive: true, force: true }));
 
 function goFiles(dir, out = [], root = dir) {
   for (const name of readdirSync(dir).sort()) {
@@ -67,9 +72,9 @@ test("brgo is built once, named by source hash + Go version, and reused", () => 
   }
 });
 
-test("cold module cache: graph is still produced, warn appears, cache stays empty", async () => {
+test("cold module cache: graph is still produced, warn appears, cache stays empty", async (t) => {
   const root = temp("brgo-cold ");
-  const cacheDir = temp("brgo-cache ");
+  const cacheDir = SHARED_CACHE;
   const moduleCache = path.join(root, "empty-gomodcache");
   try {
     cpSync(HELPER_TESTDATA, root, { recursive: true });
@@ -81,6 +86,10 @@ test("cold module cache: graph is still produced, warn appears, cache stays empt
       LOCALAPPDATA: cacheDir,
       GOMODCACHE: moduleCache,
     };
+    if (!resolveGo(env).toolchain) {
+      t.skip("go toolchain unavailable in this environment");
+      return;
+    }
     const adapter = createGoAdapter(env, { cacheDir });
     const files = goFiles(root);
     const messages = warnings();
@@ -97,18 +106,26 @@ test("cold module cache: graph is still produced, warn appears, cache stays empt
     assert.deepEqual(readdirSync(moduleCache), [], "GOMODCACHE must stay empty");
   } finally {
     rmSync(root, { recursive: true, force: true });
-    rmSync(cacheDir, { recursive: true, force: true });
   }
 });
 
-test("degraded mode: fresh env with no go, empty PATH and bogus ProgramFiles never throws", async () => {
+test("degraded mode: fresh env with no go, empty PATH and bogus ProgramFiles never throws", async (t) => {
   const root = path.join(FIXTURES, "go-basic");
+  const nowhere = path.join(tmpdir(), "blastradius-no-go");
   const env = {
     SystemRoot: process.env.SystemRoot ?? "",
     PATH: "",
-    ProgramFiles: "Z:\\nowhere",
-    BLASTRADIUS_GO: "Z:\\nowhere\\go.exe",
+    ProgramFiles: path.join(nowhere, "ProgramFiles"),
+    BLASTRADIUS_GO: path.join(nowhere, process.platform === "win32" ? "go.exe" : "go"),
   };
+  // Standard Go locations are compiled into the resolver on macOS/Linux; if one of them
+  // holds a Go toolchain, absence cannot be forced from the environment. Decide by probing,
+  // not by platform, so the same test is honest everywhere.
+  const found = resolveGo(env).toolchain;
+  if (found) {
+    t.skip(`a Go toolchain is installed in a standard location (${found.exe}); absence cannot be forced`);
+    return;
+  }
   const adapter = createGoAdapter(env, { cacheDir: temp("brgo-degraded ") });
   const files = goFiles(root);
   const messages = warnings();
@@ -127,7 +144,7 @@ test("degraded mode: fresh env with no go, empty PATH and bogus ProgramFiles nev
 
 test("speed: go-checkout go list, brgo first build, reuse and analysis", async (t) => {
   const root = path.join(FIXTURES, "go-checkout");
-  const cacheDir = temp("brgo-speed-checkout ");
+  const cacheDir = SHARED_CACHE;
   try {
     const toolchain = resolveGo().toolchain;
     assert.ok(toolchain);
@@ -147,7 +164,7 @@ test("speed: go-checkout go list, brgo first build, reuse and analysis", async (
     t.diagnostic(`go-checkout analysis: ${ms.toFixed(1)}ms, ${module.nodes.length} nodes, ${symbol.nodes.length} symbols, ${symbol.edges.length} edges`);
     assert.ok(symbol.nodes.some((node) => node.id === "internal/cart/cart.go#Total"));
   } finally {
-    rmSync(cacheDir, { recursive: true, force: true });
+    // cacheDir is shared by all Go tests in this file and removed in after().
   }
 });
 
@@ -156,7 +173,7 @@ test("both go list and the adapter stay read-only on a real repo (echo)", async 
     t.skip("echo fixture is not present on this machine");
     return;
   }
-  const cacheDir = temp("brgo-speed ");
+  const cacheDir = SHARED_CACHE;
   try {
     const toolchain = resolveGo().toolchain;
     assert.ok(toolchain);
@@ -179,6 +196,6 @@ test("both go list and the adapter stay read-only on a real repo (echo)", async 
     assert.ok(module.nodes.length > 0);
     assert.ok(files.length > 50);
   } finally {
-    rmSync(cacheDir, { recursive: true, force: true });
+    // cacheDir is shared by all Go tests in this file and removed in after().
   }
 });

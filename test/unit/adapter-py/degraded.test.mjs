@@ -6,6 +6,8 @@
 
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { pythonAdapter } from "../../../dist/adapters/python/index.js";
 import { makeContext, pythonFiles, removeDir, tempDir, writeTree } from "./harness.mjs";
 
@@ -26,7 +28,7 @@ const files = pythonFiles(root);
 
 async function withoutPython(body) {
   const saved = { py: process.env.BLASTRADIUS_PYTHON, path: process.env.PATH };
-  process.env.BLASTRADIUS_PYTHON = "C:/definitely/not/here/python.exe";
+  process.env.BLASTRADIUS_PYTHON = path.join(tmpdir(), "blastradius-no-python", process.platform === "win32" ? "python.exe" : "python");
   process.env.PATH = "";
   try {
     return await body();

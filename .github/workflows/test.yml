@@ -1,0 +1,72 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# Every Go command in this repo is offline: all three variables are always set together.
+env:
+  GOTOOLCHAIN: local
+  GOPROXY: 'off'
+  GOFLAGS: -mod=readonly
+
+jobs:
+  # Full suite on every supported OS at the minimum Node version and a current LTS.
+  matrix:
+    name: suite (${{ matrix.os }}, Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+        node: ['20', '22']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+      - run: npm ci
+      - run: npx tsc -p tsconfig.json --noEmit
+      - run: npm test
+      - run: python -I -S -m unittest discover -s helpers/py/tests
+      - name: Go helper vet and tests
+        working-directory: helpers/go
+        run: |
+          go vet ./...
+          go test ./...
+
+  # Same Node suite with Go and Python deliberately unavailable: no setup-python or
+  # setup-go, and PATH trimmed to the directories holding node/npm and git.
+  degraded:
+    name: suite without Go or Python
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Hide Go and Python
+        shell: pwsh
+        run: |
+          $nodeDir = Split-Path -Parent (Get-Command node).Source
+          $gitDir = Split-Path -Parent (Get-Command git).Source
+          $systemDir = Join-Path $env:SystemRoot 'System32'
+          $nowhere = Join-Path $env:RUNNER_TEMP 'no-toolchains'
+          "PATH=$nodeDir;$gitDir;$systemDir" >> $env:GITHUB_ENV
+          "ProgramFiles=$(Join-Path $nowhere 'Program Files')" >> $env:GITHUB_ENV
+          "BLASTRADIUS_GO=$(Join-Path $nowhere 'go.exe')" >> $env:GITHUB_ENV
+          "BLASTRADIUS_PYTHON=$(Join-Path $nowhere 'python.exe')" >> $env:GITHUB_ENV
+      - run: npm ci
+      - run: npm test

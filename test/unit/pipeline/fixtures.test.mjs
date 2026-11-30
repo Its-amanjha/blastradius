@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import Ajv2020 from "ajv/dist/2020.js";
 import { run, runCommand, which } from "../../../dist/core/proc.js";
+import { resolveGo } from "../../../dist/adapters/go/toolchain.js";
+import { resolvePython } from "../../../dist/adapters/python/toolchain.js";
 import { adapters } from "../../../dist/registry.js";
 
 const cli = fileURLToPath(new URL("../../../dist/cli.js", import.meta.url));
@@ -117,8 +119,14 @@ test("missing toolchains degrade and preserve the changed files", t => {
   };
   const report = jsonResult(run(process.execPath, [cli, "changed", "--json"], { cwd: root, env, timeoutMs: 60000 }));
   assert.deepEqual(report.changedFiles, ["sample.go", "sample.py"]);
-  assert.ok(report.warnings.some(warning => warning.startsWith("python:")));
-  assert.ok(report.warnings.some(warning => warning.startsWith("go:")));
+  // Standard Go install locations are not controlled by this env on macOS/Linux; assert the
+  // degradation warning only when the toolchain really could not be found.
+  if (!resolvePython(env).toolchain) {
+    assert.ok(report.warnings.some(warning => warning.startsWith("python:")));
+  }
+  if (!resolveGo(env).toolchain) {
+    assert.ok(report.warnings.some(warning => warning.startsWith("go:")));
+  }
 });
 
 test("map works outside Git and changed reports a clear error", t => {
