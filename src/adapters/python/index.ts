@@ -6,7 +6,7 @@ import { changedSymbolsFor } from "./changes.js";
 import { degradedModuleGraph, degradedResolveUses, sortDegraded } from "./degraded.js";
 import { collectEntries, readProjectMeta } from "./entries.js";
 import { historicalSources, loadFacts, type PyImport } from "./facts.js";
-import { isTestFile, ModuleIndex, type ModuleInfo } from "./modules.js";
+import { dirOf, isConftest, isTestFile, ModuleIndex, type ModuleInfo } from "./modules.js";
 import { Project } from "./project.js";
 import { guessFromOtherFiles, makeTargets, resolveSymbols } from "./resolve.js";
 import { resolvePython } from "./toolchain.js";
@@ -55,6 +55,27 @@ function remember(ctx: AdapterContext, index: ModuleIndex, files: FileRef[]): vo
   const refs = projects.get(ctx)?.refs ?? new Map<string, FileRef>();
   for (const ref of files) refs.set(ref.path, ref);
   projects.set(ctx, { index, refs });
+}
+
+/**
+ * Test files that can take a fixture from one of the candidate `conftest.py` files: everything at
+ * or below that directory, since pytest resolves a fixture in the same or a parent directory.
+ */
+function conftestConsumers(candidates: FileRef[], refs: Map<string, FileRef>): FileRef[] {
+  const seen = new Set(candidates.map((ref) => ref.path));
+  const extra: FileRef[] = [];
+  for (const ref of candidates) {
+    if (!isConftest(ref.path)) continue;
+    const dir = dirOf(ref.path);
+    const prefix = dir === "" ? "" : `${dir}/`;
+    for (const other of refs.values()) {
+      if (seen.has(other.path) || !isTestFile(other.path)) continue;
+      if (prefix !== "" && !other.path.startsWith(prefix)) continue;
+      seen.add(other.path);
+      extra.push(other);
+    }
+  }
+  return extra;
 }
 
 export const pythonAdapter: Adapter = {
@@ -185,16 +206,20 @@ export const pythonAdapter: Adapter = {
     remember(ctx, index, candidates);
 
     const project = new Project(index, refs, toolchain, ctx);
-    project.prepare(candidates);
+    // A `conftest.py` is wired to its tests by pytest, not by an import, so the tests that take
+    // its fixtures are not importers of the changed file. Add them: a fixture change must select
+    // the tests that take it.
+    const scope = [...candidates, ...conftestConsumers(candidates, refs)];
+    project.prepare(scope);
 
     // No targets means "everything" (e.g. `br map`). The edge filter stays off (empty ids), but
     // name-match guessing still needs names to look for: use every declared symbol.
     if (targets.length === 0) {
-      const declared = candidates.flatMap((f) => [...project.declsOf(f.path).keys()].map((q) => `${f.path}#${q}`));
+      const declared = scope.flatMap((f) => [...project.declsOf(f.path).keys()].map((q) => `${f.path}#${q}`));
       targetSet.byName = makeTargets(declared).byName;
     }
 
-    resolveSymbols(project, candidates, { targets: targetSet, fixtures: true });
+    resolveSymbols(project, scope, { targets: targetSet, fixtures: true });
 
     // Guesses come from files that do not import the target, i.e. outside the candidates.
     if (targets.length > 0) {

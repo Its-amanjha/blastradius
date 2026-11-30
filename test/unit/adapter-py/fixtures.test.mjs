@@ -137,3 +137,21 @@ test("py-checkout: an unresolved bare call is a name-match guess; a duplicate de
   const guesses = edgeRows(graph).filter((e) => e.to === "shop/cart.py#calculate_total" && e.confidence === "name-match");
   assert.deepEqual(guesses.map((e) => e.from), ["shop/legacy/report.py#legacy_report"]);
 });
+
+test("py-regress-conftest-fixture: a changed fixture reaches the tests that take it", { skip }, async () => {
+  const root = fixturePath("py-regress-conftest-fixture");
+  const cacheDir = tempDir("br-py-conftest-");
+  cleanups.push(cacheDir);
+  const files = pythonFiles(root);
+  const ctx = makeContext(root, cacheDir);
+  await pythonAdapter.moduleGraph(files, ctx);
+  // What the pipeline passes when the fixture itself changed: the conftest is a candidate, the
+  // test file that takes the fixture imports nothing and is not.
+  const conftest = files.filter((file) => file.path === "tests/conftest.py");
+  const graph = await pythonAdapter.resolveUses(["tests/conftest.py#calc"], conftest, ctx);
+  const edges = edgeRows(graph).filter((edge) => edge.to === "tests/conftest.py#calc");
+  assert.deepEqual(
+    edges.map((edge) => [edge.from, edge.confidence]),
+    [["tests/test_calc.py#test_calc", "inferred"]],
+  );
+});
