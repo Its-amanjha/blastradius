@@ -112,7 +112,7 @@ Data formats: [`docs/CONTRACTS.md`](docs/CONTRACTS.md).
 |---|---|
 | M0 CLI skeleton (`--version`, `--help`, `doctor`) | ✅ done |
 | M1 Core: discovery, git diff, graph, traversal | ✅ done |
-| M2 TypeScript adapter | ✅ done: compiler-API graph, entries, change detection. Cold start on 1,795 files is 5.6 s, above target; speed-up pending |
+| M2 TypeScript adapter | ✅ done: compiler-API graph, entries, change detection, monorepos (workspaces, project references, nested tsconfigs) |
 | M3 Python adapter | ✅ done: imports, calls, pytest fixtures, routes/tasks/CLI entry points, change detection, degraded mode without Python |
 | M4 Go adapter | ✅ done: package and symbol graph, offline (cold module cache works), degraded mode without Go |
 | M5 `br changed` | 🔨 works end to end for TypeScript, Python and Go. Warm runs reuse cached analysis: date-fns warm 5.2 s (was 47 s). 2 s target pending |
