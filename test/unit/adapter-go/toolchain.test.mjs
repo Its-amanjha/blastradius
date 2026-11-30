@@ -1,6 +1,6 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -14,6 +14,8 @@ const FIXTURES = path.join(REPO, "test", "fixtures");
 const HELPER_TESTDATA = path.join(REPO, "helpers", "go", "testdata", "service");
 // Optional real-repo speed check: set BLASTRADIUS_M9_ROOT to the folder holding the echo clone.
 const ECHO = path.join(process.env.BLASTRADIUS_M9_ROOT ?? path.join(REPO, ".no-m9-root"), "echo");
+// These tests need a working Go compiler; BLASTRADIUS_GO is authoritative in the degraded job.
+const goSkip = resolveGo().toolchain ? false : "go toolchain unavailable";
 
 function temp(prefix) {
   const dir = mkdtempSync(path.join(tmpdir(), prefix));
@@ -65,7 +67,7 @@ test("brgo input contains in-module packages only; external imports stay stubs",
   assert.equal(input.importPath, "example.com/basic/internal/api");
 });
 
-test("brgo is built once, named by source hash + Go version, and reused", () => {
+test("brgo is built once, named by source hash + Go version, and reused", { skip: goSkip }, () => {
   const cacheDir = temp("brgo-cache ");
   try {
     const toolchain = resolveGo().toolchain;
@@ -84,8 +86,8 @@ test("brgo is built once, named by source hash + Go version, and reused", () => 
   }
 });
 
-test("cold module cache: graph is still produced, warn appears, cache stays empty", async (t) => {
-  const root = temp("brgo-cold ");
+test("cold module cache: graph is still produced, warn appears, cache stays empty", { skip: goSkip }, async (t) => {
+  const root = realpathSync(temp("brgo-cold "));
   const cacheDir = SHARED_CACHE;
   const moduleCache = path.join(root, "empty-gomodcache");
   try {
@@ -98,10 +100,20 @@ test("cold module cache: graph is still produced, warn appears, cache stays empt
       LOCALAPPDATA: cacheDir,
       GOMODCACHE: moduleCache,
     };
-    if (!resolveGo(env).toolchain) {
+    const toolchain = resolveGo(env).toolchain;
+    if (!toolchain) {
       t.skip("go toolchain unavailable in this environment");
       return;
     }
+    const listed = goList(root, toolchain, env);
+    t.diagnostic(`cold go list: ok=${listed.ok} ms=${listed.ms.toFixed(1)} packages=${JSON.stringify(
+      listed.packages.map((pkg) => ({
+        importPath: pkg.ImportPath,
+        dir: pkg.Dir,
+        goFiles: pkg.GoFiles ?? [],
+        error: pkg.Error?.Err ?? null,
+      })),
+    )}`);
     const adapter = createGoAdapter(env, { cacheDir });
     const files = goFiles(root);
     const messages = warnings();
@@ -154,7 +166,7 @@ test("degraded mode: fresh env with no go, empty PATH and bogus ProgramFiles nev
   assert.match(caps.degradedReason, /go unavailable/);
 });
 
-test("speed: go-checkout go list, brgo first build, reuse and analysis", async (t) => {
+test("speed: go-checkout go list, brgo first build, reuse and analysis", { skip: goSkip }, async (t) => {
   const root = path.join(FIXTURES, "go-checkout");
   const cacheDir = SHARED_CACHE;
   try {
@@ -180,7 +192,7 @@ test("speed: go-checkout go list, brgo first build, reuse and analysis", async (
   }
 });
 
-test("both go list and the adapter stay read-only on a real repo (echo)", async (t) => {
+test("both go list and the adapter stay read-only on a real repo (echo)", { skip: goSkip }, async (t) => {
   if (!statSync(ECHO, { throwIfNoEntry: false })?.isDirectory()) {
     t.skip("echo fixture is not present on this machine");
     return;

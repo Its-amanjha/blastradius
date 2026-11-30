@@ -205,12 +205,36 @@ function moduleGraphFromList(
   return { nodes, edges, unverified: [] };
 }
 
+/** Files excluded by a build tag are not part of any package inventory. */
+function ignoredByBuildTag(root: string, file: string): boolean {
+  try {
+    const head = readFileSync(path.join(root, ...file.split("/")), "utf8").slice(0, 2048);
+    return /\/\/\s*go:build\s+[^\n]*\bignore\b/.test(head) || /\/\/\s*\+build\s+[^\n]*\bignore\b/.test(head);
+  } catch {
+    return false;
+  }
+}
+
+/** A package inventory derived from known files when `go list` omits it (Go 1.22 + cold cache). */
+function inventoryPackage(root: string, module: GoModule, dir: string, files: string[]): GoListPackage {
+  return {
+    Dir: dir === "." ? root : path.join(root, ...dir.split("/")),
+    ImportPath: dir === "." ? module.path : `${module.path}/${dir}`,
+    Name: dir === "." ? (module.path.split("/").pop() ?? "main") : (path.posix.basename(dir) || "main"),
+    GoFiles: files.filter((file) => !file.endsWith("_test.go")).map((file) => path.posix.basename(file)),
+    TestGoFiles: files.filter((file) => file.endsWith("_test.go")).map((file) => path.posix.basename(file)),
+    XTestGoFiles: [],
+    Imports: [],
+  };
+}
+
 /** Packages containing targets/candidates, plus their in-module dependencies for lenient type checking. */
 function relevantPackages(
   targets: readonly string[],
   candidates: readonly FileRef[],
   packages: GoListPackage[],
   module: GoModule,
+  root: string,
 ): GoListPackage[] {
   const wantedDirs = new Set<string>();
   for (const target of targets) {
@@ -221,6 +245,21 @@ function relevantPackages(
   for (const candidate of candidates) wantedDirs.add(path.posix.dirname(candidate.path));
   const byDir = new Map<string, GoListPackage>();
   for (const pkg of packages) byDir.set(importDir(pkg, module), pkg);
+  // An empty module cache can make `go list -e` omit an in-module package entirely.
+  // Fill those gaps from the discovered file inventory so brgo still sees the package.
+  const inventory = new Map<string, string[]>();
+  const addFile = (file: string): void => {
+    if (!file.endsWith(".go") || ignoredByBuildTag(root, file)) return;
+    const dir = path.posix.dirname(file);
+    const list = inventory.get(dir) ?? [];
+    list.push(file);
+    inventory.set(dir, list);
+  };
+  for (const candidate of candidates) addFile(candidate.path);
+  for (const target of targets) addFile(target.split("#")[0] ?? "");
+  for (const [dir, files] of inventory) {
+    if (!byDir.has(dir)) byDir.set(dir, inventoryPackage(root, module, dir, files));
+  }
   const moduleImports = new Set(byDir.keys());
   const out = new Map<string, GoListPackage>();
   const visit = (dir: string): void => {
@@ -411,7 +450,7 @@ export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: G
     const listed = listedFor(ctx, toolchain);
     const module = listed.module;
     if (!listed.ok || !module || listed.packages.length === 0) return emptyGraph();
-    const packages = relevantPackages(targets, candidates, listed.packages, module);
+    const packages = relevantPackages(targets, candidates, listed.packages, module, ctx.root);
     if (packages.length === 0) return emptyGraph();
     const run = state(ctx);
     const hash = helperHash(ctx);
@@ -476,7 +515,11 @@ export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: G
       if (!toolchain) return degradedGoGraph(ctx.root, goFiles, ctx.warn);
       const listed = listedFor(ctx, toolchain, goFiles);
       if (!listed.ok || !listed.module || listed.packages.length === 0) {
-        return degradedGoGraph(ctx.root, goFiles, ctx.warn);
+        const graph = degradedGoGraph(ctx.root, goFiles, ctx.warn);
+        // Go is present but its inventory is empty (cold cache / old toolchain): keep the
+        // graph and still report the reason instead of blaming a missing toolchain.
+        ctx.warn("module cache cold; external packages not analysed");
+        return graph;
       }
       if (listed.packages.some(pkg => pkg.Error !== undefined) ||
         hasMissingExternal(listed.packages, listed.module, ctx.root, env)) {

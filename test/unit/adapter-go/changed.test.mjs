@@ -4,6 +4,10 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { createGoAdapter } from "../../../dist/adapters/go/index.js";
+import { resolveGo } from "../../../dist/adapters/go/toolchain.js";
+
+// changedSymbols needs the real helper; the degraded CI job sets BLASTRADIUS_GO to a missing path.
+const goSkip = resolveGo().toolchain ? false : "go toolchain unavailable";
 
 async function runCase(name, input) {
   const root = mkdtempSync(path.join(tmpdir(), `brgo-changed-${name} `));
@@ -84,7 +88,7 @@ const cases = [
 ];
 
 for (const entry of cases) {
-  test(`changedSymbols: ${entry.name}`, async () => {
+  test(`changedSymbols: ${entry.name}`, { skip: goSkip }, async () => {
     const got = await runCase(entry.name, entry);
     for (const [field, value] of Object.entries(entry.expect)) {
       assert.deepEqual(got[field], value, `${field}`);

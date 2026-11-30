@@ -5,8 +5,11 @@ import path from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { createGoAdapter } from "../../../dist/adapters/go/index.js";
+import { resolveGo } from "../../../dist/adapters/go/toolchain.js";
 
 const FIXTURES = fileURLToPath(new URL("../../fixtures", import.meta.url));
+// The degraded CI job sets BLASTRADIUS_GO to a missing path; these fixtures need a real compiler.
+const goSkip = resolveGo().toolchain ? false : "go toolchain unavailable";
 const CACHE = mkdtempSync(path.join(tmpdir(), "blastradius-wp14-fixtures "));
 after(() => rmSync(CACHE, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 
@@ -49,7 +52,7 @@ async function graphFor(name) {
 }
 
 for (const name of ["go-basic", "go-checkout"]) {
-  test(`${name}: nodes, edges, entries and unverified match expected.json exactly`, async () => {
+  test(`${name}: nodes, edges, entries and unverified match expected.json exactly`, { skip: goSkip }, async () => {
     const { nodes, edges, entries, unverified, expected, warnings } = await graphFor(name);
     assert.deepEqual(warnings, [], "toolchain fixtures must not degrade");
 
@@ -85,7 +88,7 @@ for (const name of ["go-basic", "go-checkout"]) {
     }
   });
 
-  test(`${name}: package imports edge uses the first production file that imports it`, async () => {
+  test(`${name}: package imports edge uses the first production file that imports it`, { skip: goSkip }, async () => {
     const { edges, expected } = await graphFor(name);
     for (const want of expected.edges.filter((edge) => edge.kind === "imports")) {
       const got = edges.get(edgeKey({ ...want, from: want.from, to: want.to }));
@@ -97,7 +100,7 @@ for (const name of ["go-basic", "go-checkout"]) {
   });
 }
 
-test("both granularities: package nodes coexist with symbol nodes and never rename a package as a function", async () => {
+test("both granularities: package nodes coexist with symbol nodes and never rename a package as a function", { skip: goSkip }, async () => {
   const { nodes } = await graphFor("go-checkout");
   assert.equal(nodes.get("pkg:internal/cart").kind, "package");
   assert.equal(nodes.get("internal/cart/cart.go#Total").kind, "function");
