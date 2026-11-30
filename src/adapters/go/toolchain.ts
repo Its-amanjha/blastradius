@@ -50,9 +50,14 @@ function exists(p: string): boolean {
 export function resolveGo(env: NodeJS.ProcessEnv = process.env): GoResolution {
   const notes: string[] = [];
   const candidates: Array<{ exe: string; onPath: boolean; label: string }> = [];
+  // BLASTRADIUS_GO is authoritative (like BLASTRADIUS_PYTHON): when set, it is the only
+  // candidate. A missing path means "Go unavailable", with no fallback to PATH or standard
+  // install folders. That's how users and CI force degraded mode on every OS.
   if (env.BLASTRADIUS_GO) candidates.push({ exe: env.BLASTRADIUS_GO, onPath: false, label: "BLASTRADIUS_GO" });
-  const onPath = which("go", env.PATH);
-  if (onPath) candidates.push({ exe: onPath, onPath: true, label: "PATH" });
+  const onPath = env.BLASTRADIUS_GO ? null : which("go", env.PATH);
+  if (env.BLASTRADIUS_GO) {
+    // no further candidates
+  } else if (onPath) candidates.push({ exe: onPath, onPath: true, label: "PATH" });
   else {
     notes.push("go: not on PATH");
     for (const loc of standardLocations(env)) if (exists(loc)) candidates.push({ exe: loc, onPath: false, label: loc });

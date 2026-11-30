@@ -1,5 +1,7 @@
 # blastradius
 
+[![test](https://github.com/Its-amanjha/blastradius/actions/workflows/test.yml/badge.svg)](https://github.com/Its-amanjha/blastradius/actions/workflows/test.yml)
+
 **It tells you what you broke.**
 
 `blastradius` is a command-line tool for the moment after you edit code and before you commit.

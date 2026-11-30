@@ -199,3 +199,9 @@ test("both go list and the adapter stay read-only on a real repo (echo)", async 
     // cacheDir is shared by all Go tests in this file and removed in after().
   }
 });
+
+test("BLASTRADIUS_GO is authoritative: a missing path means Go is unavailable, with no fallback", () => {
+  const r = resolveGo({ ...process.env, BLASTRADIUS_GO: path.join(tmpdir(), "no-such-dir", "go-missing") });
+  assert.equal(r.toolchain, null);
+  assert.ok(r.notes.some((n) => n.startsWith("BLASTRADIUS_GO")), JSON.stringify(r.notes));
+});
