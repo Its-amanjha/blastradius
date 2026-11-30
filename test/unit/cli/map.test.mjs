@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { br, fixture, names } from "./helpers.mjs";
+import { br, fixture, names, toolchainSkip } from "./helpers.mjs";
 
 for (const name of names) {
-  test(`map --json lists every ${name} node and edge`, (t) => {
+  test(`map --json lists every ${name} node and edge`, { skip: await toolchainSkip(name) }, (t) => {
     const { root, key } = fixture(t, name);
     const result = br(root, "map", "--json");
     assert.equal(result.status, 0, result.stderr || result.error);

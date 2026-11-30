@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { affectedKeys, br, fixture, names, validate } from "./helpers.mjs";
+import { affectedKeys, br, fixture, names, validate, toolchainSkip } from "./helpers.mjs";
 
 for (const name of names) {
-  test(`uses resolves ${name} from file#symbol and file:line`, (t) => {
+  test(`uses resolves ${name} from file#symbol and file:line`, { skip: await toolchainSkip(name) }, (t) => {
     const { root, scenario, line } = fixture(t, name);
     const expected = scenario.affected.map((item) => [item.id, item.distance, item.risk]).sort();
     const targets = [

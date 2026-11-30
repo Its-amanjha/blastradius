@@ -98,6 +98,9 @@ test("cold module cache: graph is still produced, warn appears, cache stays empt
       PATH: process.env.PATH ?? "",
       TMP: process.env.TMP ?? tmpdir(),
       LOCALAPPDATA: cacheDir,
+      // Linux/macOS: Go needs HOME (or GOCACHE) for its build cache, or every go build fails.
+      HOME: process.env.HOME ?? tmpdir(),
+      GOCACHE: path.join(cacheDir, "go-build"),
       GOMODCACHE: moduleCache,
     };
     const toolchain = resolveGo(env).toolchain;
@@ -122,7 +125,8 @@ test("cold module cache: graph is still produced, warn appears, cache stays empt
     const symbol = await adapter.resolveUses(["main.go#handler"], files, ctx);
     assert.ok(module.nodes.length > 0, "package graph must survive a cold module cache");
     assert.ok(module.nodes.some((node) => node.kind === "package"));
-    assert.ok(symbol.nodes.some((node) => node.id === "cart/cart.go#Total"));
+    assert.ok(symbol.nodes.some((node) => node.id === "cart/cart.go#Total"),
+      `cart/cart.go#Total missing; nodes=${JSON.stringify(symbol.nodes.map((n) => n.id))} warnings=${JSON.stringify(messages.list)}`);
     assert.ok(
       messages.list.includes("module cache cold; external packages not analysed"),
       `expected cold-cache warning, got ${JSON.stringify(messages.list)}`,

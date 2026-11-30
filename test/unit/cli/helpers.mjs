@@ -44,3 +44,16 @@ export function fixture(t, name) {
 export function affectedKeys(report) {
   return report.affected.map((item) => [item.id, item.distance, item.risk]).sort();
 }
+
+/** Fixtures in a language whose toolchain is absent are skipped (degraded mode has no symbols). */
+export async function toolchainSkip(name) {
+  if (name.startsWith("py-")) {
+    const { resolvePython } = await import("../../../dist/adapters/python/toolchain.js");
+    return resolvePython().toolchain ? false : "python toolchain unavailable";
+  }
+  if (name.startsWith("go-")) {
+    const { resolveGo } = await import("../../../dist/adapters/go/toolchain.js");
+    return resolveGo().toolchain ? false : "go toolchain unavailable";
+  }
+  return false;
+}
