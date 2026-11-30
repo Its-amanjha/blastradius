@@ -5,7 +5,7 @@ import type { Adapter, AdapterContext, FileDiff, FileRef, TestSelector } from ".
 import { Cache } from "./cache.js";
 import { FileStamps } from "./file-stamps.js";
 import { createGitRunner, headSha, isDirty, listFiles, repository, showFiles, workingChanges } from "./git.js";
-import type { ChangedSymbol, Graph, GraphEdge, GraphNode, Report, TestCandidate, TestEntry } from "./model.js";
+import type { ChangedSymbol, Graph, GraphEdge, GraphNode, Report, TestCandidate, TestEntry, Unverified } from "./model.js";
 import { compareStrings, toPosix } from "./paths.js";
 
 export type AnalyzeMode = { kind: "changed"; ref: string } | { kind: "uses"; target: string } | { kind: "map" };
@@ -265,6 +265,7 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters?: readonly Ada
   const depth = opts.maxDepth ?? 3;
   const changedFiles = [...new Set(opts.mode.kind === "changed" ? diffs.map(diff => diff.file) :
     changed.map(node => node.file))].filter(validFile).sort(compareStrings);
+  const changedNodes = changed.filter(node => validFile(node.file));
   const inventory = full ? await declarations(active, ctx, cache, safely) : [];
   const seeds = full ? inventory : changed;
   for (const symbol of seeds) {
@@ -354,16 +355,58 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters?: readonly Ada
   const report: Report = {
     tool: "blastradius", version, source: { root, sha: state ? state.sha : repo ? headSha(root, git) : null,
       dirty, ref: opts.mode.kind === "changed" ? opts.mode.ref : "HEAD", languages },
-    changedFiles, changed: changed.filter(node => validFile(node.file)),
+    changedFiles, changed: changedNodes,
     affected: ranked.affected.filter(node => nodes.has(node.id) && validFile(node.file)),
-    tests: selected.tests.filter(test => validFile(test.file)), unverified: graph.unverified.map(site =>
-      ({ ...site, reason: clean(site.reason, root) })),
+    tests: selected.tests.filter(test => validFile(test.file)), unverified: [],
     warnings: [...warnings].sort(compareStrings),
     stats: { files: discovery.totalFiles, symbols: graph.nodes.filter(node => node.granularity === "symbol").length,
       links: graph.edges.length, ms: Math.round(performance.now() - start),
       testsTotal: selected.testsTotal, testsTotalSource: selected.testsTotalSource },
   };
+  // `unverified` is narrowed last: it depends on what the run actually reached.
+  report.unverified = filterUnverified(report, graph).map(({ file, line, reason, language }) =>
+    ({ file, line, reason: clean(reason, root), language }));
   return { report, graph };
+}
+
+/**
+ * "Can't prove" answers one question: where could this change reach that the analysis could
+ * not follow? A site is kept when it sits inside a declaration the change touched (changed or
+ * affected) — for a dynamic site, that is the function the call is written in — or when an
+ * adapter names the declarations the site could reach and the run reached one of them (a
+ * dynamic dispatch whose implementation changed). Everything else is unrelated noise.
+ */
+export function filterUnverified(report: Report, graph: Graph): Unverified[] {
+  const nodes = new Map(graph.nodes.map(node => [node.id, node]));
+  const scope = new Set([...report.changed.map(item => item.id), ...report.affected.map(item => item.id)]);
+  const ranges = new Map<string, Array<[number, number]>>();
+  const whole = new Set<string>();
+  const cover = (file: string, line: number, endLine?: number): void => {
+    const list = ranges.get(file) ?? [];
+    list.push([line, Math.max(line, endLine ?? line)]);
+    ranges.set(file, list);
+  };
+  for (const item of [...report.changed, ...report.affected]) {
+    const node = nodes.get(item.id);
+    if (item.id === item.file || node && node.granularity !== "symbol") {
+      // A whole-file or package-level item covers every site in its file.
+      whole.add(item.file);
+      continue;
+    }
+    if (node) cover(node.file, node.line, node.endLine);
+    else cover(item.file, item.line, item.line);
+  }
+  const reached = (site: Unverified): readonly string[] =>
+    (site as Unverified & { reaches?: readonly string[] }).reaches ?? [];
+  return graph.unverified.filter(site => {
+    if (reached(site).some(id => scope.has(id))) return true;
+    if (whole.has(site.file)) return true;
+    if (!ranges.has(site.file)) return false;
+    // A site with no line speaks for the whole file; one with a line must sit in a
+    // declaration the change touched.
+    if (site.line === undefined) return true;
+    return (ranges.get(site.file) ?? []).some(([start, end]) => site.line! >= start && site.line! <= end);
+  });
 }
 
 function fileChange(language: string, file: string, line: number): ChangedSymbol {

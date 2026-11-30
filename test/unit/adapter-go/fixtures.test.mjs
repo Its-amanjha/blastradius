@@ -58,6 +58,7 @@ for (const name of [
   "go-basic",
   "go-checkout",
   "go-regress-deleted-func",
+  "go-regress-noise",
   "go-regress-type-in-signature",
   "go-regress-two-hunk-change",
   "go-regress-test-registration",

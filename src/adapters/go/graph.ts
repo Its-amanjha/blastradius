@@ -6,9 +6,10 @@
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import type { Graph, GraphEdge, GraphNode, NodeKind, Unverified } from "../../core/model.js";
+import type { Graph, GraphEdge, GraphNode, NodeKind } from "../../core/model.js";
 import { compareStrings } from "../../core/paths.js";
 import type { BrgoDeclaration, BrgoReference, BrgoResponse } from "./brgo.js";
+import { attachDispatch, type DispatchSite } from "./dispatch.js";
 import { importDir, packageId } from "./list.js";
 import type { GoListPackage, GoModule } from "./list.js";
 
@@ -52,6 +53,17 @@ function sourceText(root: string, file: string, sources: Record<string, string> 
   }
 }
 
+/** Read each file at most once per call (one read per file, however many declarations name it). */
+function sourceReader(root: string, sources: Record<string, string> | undefined): (file: string) => string | undefined {
+  const cache = new Map<string, string | undefined>();
+  return (file: string): string | undefined => {
+    if (cache.has(file)) return cache.get(file);
+    const text = sourceText(root, file, sources);
+    cache.set(file, text);
+    return text;
+  };
+}
+
 export interface BrgoGraphResult extends Graph {
   /** Ids of packages that own at least one emitted symbol node (C6.7). */
   symbolPackages: string[];
@@ -67,9 +79,10 @@ export function brgoGraph(
 ): BrgoGraphResult {
   const nodes: GraphNode[] = [];
   const edges: GraphEdge[] = [];
-  const unverified: Unverified[] = [];
+  const unverified: DispatchSite[] = [];
   const byId = new Map<string, GraphNode>();
   const symbolDirs = new Set<string>();
+  const text = sourceReader(root, sources);
 
   function addNode(value: GraphNode): GraphNode {
     const previous = byId.get(value.id);
@@ -101,7 +114,7 @@ export function brgoGraph(
       symbolDirs.add(dir);
       addNode({
         id: decl.id,
-        kind: declarationKind(decl, sourceText(root, decl.file, sources)),
+        kind: declarationKind(decl, text(decl.file)),
         name: decl.name,
         language: "go",
         file: decl.file,
@@ -145,6 +158,9 @@ export function brgoGraph(
       });
     }
   }
+  // Interface calls name the in-module types whose method set they could reach, so the
+  // report can keep the sites a change could actually dispatch to.
+  attachDispatch(unverified, nodes, text);
 
   // mainFunc: `func main` is an entry point.
   const mainIds = new Set(response.packages.map((result) => result.mainFunc).filter((id): id is string => id !== null));

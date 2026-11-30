@@ -1,0 +1,104 @@
+{
+  "fixture": "go-regress-noise",
+  "language": "go",
+  "covers": [
+    "M6 regression: \"Can't prove\" lists only the dynamic sites this change could reach",
+    "a change to a type keeps the interface call sites that type can be dispatched to, even when the calling function is not a dependent",
+    "the twenty unrelated interface calls in the same run are dropped, so the bucket stays short enough to read",
+    "C2 extension: scenarios[].unverified lists the exact \"Can't prove\" entries the report must keep"
+  ],
+  "nodes": [
+    { "id": "app/jobs.go", "kind": "file", "file": "app/jobs.go", "line": 1, "granularity": "file" },
+    { "id": "app/jobs.go#Pinger", "kind": "interface", "file": "app/jobs.go", "line": 19, "endLine": 21, "exported": true, "granularity": "symbol" },
+    { "id": "app/jobs.go#Runner", "kind": "interface", "file": "app/jobs.go", "line": 15, "endLine": 17, "exported": true, "granularity": "symbol" },
+    { "id": "app/jobs.go#Sink", "kind": "interface", "file": "app/jobs.go", "line": 7, "endLine": 9, "exported": true, "granularity": "symbol" },
+    { "id": "app/jobs.go#Source", "kind": "interface", "file": "app/jobs.go", "line": 11, "endLine": 13, "exported": true, "granularity": "symbol" },
+    { "id": "app/jobs.go#job01", "kind": "function", "file": "app/jobs.go", "line": 23, "endLine": 23, "exported": false, "granularity": "symbol" },
+    { "id": "app/jobs.go#job02", "kind": "function", "file": "app/jobs.go", "line": 25, "endLine": 25, "exported": false, "granularity": "symbol" },
+    { "id": "app/jobs.go#job03", "kind": "function", "file": "app/jobs.go", "line": 27, "endLine": 27, "exported": false, "granularity": "symbol" },
+    { "id": "app/jobs.go#job04", "kind": "function", "file": "app/jobs.go", "line": 29, "endLine": 29, "exported": false, "granularity": "symbol" },
+    { "id": "app/jobs.go#job05", "kind": "function", "file": "app/jobs.go", "line": 31, "endLine": 31, "exported": false, "granularity": "symbol" },
+    { "id": "app/jobs.go#job06", "kind": "function", "file": "app/jobs.go", "line": 33, "endLine": 36, "exported": false, "granularity": "symbol" },
+    { "id": "app/jobs.go#job07", "kind": "function", "file": "app/jobs.go", "line": 38, "endLine": 41, "exported": false, "granularity": "symbol" },
+    { "id": "app/jobs.go#job08", "kind": "function", "file": "app/jobs.go", "line": 43, "endLine": 46, "exported": false, "granularity": "symbol" },
+    { "id": "app/jobs.go#job09", "kind": "function", "file": "app/jobs.go", "line": 48, "endLine": 51, "exported": false, "granularity": "symbol" },
+    { "id": "app/jobs.go#job10", "kind": "function", "file": "app/jobs.go", "line": 53, "endLine": 56, "exported": false, "granularity": "symbol" },
+    { "id": "app/jobs.go#job11", "kind": "function", "file": "app/jobs.go", "line": 58, "endLine": 58, "exported": false, "granularity": "symbol" },
+    { "id": "app/jobs.go#job12", "kind": "function", "file": "app/jobs.go", "line": 60, "endLine": 60, "exported": false, "granularity": "symbol" },
+    { "id": "app/jobs.go#job13", "kind": "function", "file": "app/jobs.go", "line": 62, "endLine": 62, "exported": false, "granularity": "symbol" },
+    { "id": "app/jobs.go#job14", "kind": "function", "file": "app/jobs.go", "line": 64, "endLine": 64, "exported": false, "granularity": "symbol" },
+    { "id": "app/jobs.go#job15", "kind": "function", "file": "app/jobs.go", "line": 66, "endLine": 66, "exported": false, "granularity": "symbol" },
+    { "id": "app/jobs.go#job16", "kind": "function", "file": "app/jobs.go", "line": 68, "endLine": 68, "exported": false, "granularity": "symbol" },
+    { "id": "app/jobs.go#job17", "kind": "function", "file": "app/jobs.go", "line": 70, "endLine": 70, "exported": false, "granularity": "symbol" },
+    { "id": "app/jobs.go#job18", "kind": "function", "file": "app/jobs.go", "line": 72, "endLine": 72, "exported": false, "granularity": "symbol" },
+    { "id": "app/jobs.go#job19", "kind": "function", "file": "app/jobs.go", "line": 74, "endLine": 74, "exported": false, "granularity": "symbol" },
+    { "id": "app/jobs.go#job20", "kind": "function", "file": "app/jobs.go", "line": 76, "endLine": 76, "exported": false, "granularity": "symbol" },
+    { "id": "app/main.go", "kind": "file", "file": "app/main.go", "line": 1, "granularity": "file" },
+    { "id": "app/main.go#dispatch", "kind": "function", "file": "app/main.go", "line": 11, "endLine": 13, "exported": false, "granularity": "symbol" },
+    { "id": "app/main.go#main", "kind": "function", "file": "app/main.go", "line": 15, "endLine": 19, "exported": false, "granularity": "symbol" },
+    { "id": "core/core.go", "kind": "file", "file": "core/core.go", "line": 1, "granularity": "file" },
+    { "id": "core/core.go#Cart", "kind": "type", "file": "core/core.go", "line": 12, "endLine": 12, "exported": true, "granularity": "symbol" },
+    { "id": "core/core.go#Cart.Total", "kind": "method", "file": "core/core.go", "line": 15, "endLine": 21, "exported": true, "granularity": "symbol" },
+    { "id": "core/core.go#Cart.Write", "kind": "method", "file": "core/core.go", "line": 24, "endLine": 27, "exported": true, "granularity": "symbol" },
+    { "id": "core/core.go#Item", "kind": "type", "file": "core/core.go", "line": 4, "endLine": 4, "exported": true, "granularity": "symbol" },
+    { "id": "core/core.go#Writer", "kind": "interface", "file": "core/core.go", "line": 7, "endLine": 9, "exported": true, "granularity": "symbol" },
+    { "id": "pkg:app", "kind": "package", "file": "app", "line": 1, "granularity": "package" },
+    { "id": "pkg:core", "kind": "package", "file": "core", "line": 1, "granularity": "package" }
+  ],
+  "edges": [
+    { "from": "pkg:app", "to": "pkg:core", "kind": "imports", "confidence": "resolved", "file": "app/jobs.go", "line": 3 },
+    { "from": "app/jobs.go#job01", "to": "core/core.go#Item", "kind": "references", "confidence": "resolved", "file": "app/jobs.go", "line": 23 },
+    { "from": "app/jobs.go#job02", "to": "core/core.go#Item", "kind": "references", "confidence": "resolved", "file": "app/jobs.go", "line": 25 },
+    { "from": "app/jobs.go#job03", "to": "core/core.go#Item", "kind": "references", "confidence": "resolved", "file": "app/jobs.go", "line": 27 },
+    { "from": "app/jobs.go#job04", "to": "core/core.go#Item", "kind": "references", "confidence": "resolved", "file": "app/jobs.go", "line": 29 },
+    { "from": "app/jobs.go#job05", "to": "core/core.go#Item", "kind": "references", "confidence": "resolved", "file": "app/jobs.go", "line": 31 },
+    { "from": "app/main.go#dispatch", "to": "core/core.go#Item", "kind": "references", "confidence": "resolved", "file": "app/main.go", "line": 12 },
+    { "from": "app/main.go#main", "to": "app/main.go#dispatch", "kind": "calls", "confidence": "resolved", "file": "app/main.go", "line": 17 },
+    { "from": "app/main.go#main", "to": "core/core.go#Cart", "kind": "references", "confidence": "resolved", "file": "app/main.go", "line": 16 },
+    { "from": "app/main.go#main", "to": "core/core.go#Cart.Total", "kind": "calls", "confidence": "resolved", "file": "app/main.go", "line": 18 }
+  ],
+  "entries": [
+    { "id": "app/main.go#main", "kind": "main", "label": "func main", "file": "app/main.go", "line": 15 },
+    { "id": "pkg:app", "kind": "main", "label": "package main", "file": "app/main.go", "line": 15 }
+  ],
+  "unverified": [
+    { "file": "app/jobs.go", "line": 23, "reasonContains": "interface method call" },
+    { "file": "app/jobs.go", "line": 25, "reasonContains": "interface method call" },
+    { "file": "app/jobs.go", "line": 27, "reasonContains": "interface method call" },
+    { "file": "app/jobs.go", "line": 29, "reasonContains": "interface method call" },
+    { "file": "app/jobs.go", "line": 31, "reasonContains": "interface method call" },
+    { "file": "app/jobs.go", "line": 34, "reasonContains": "interface method call" },
+    { "file": "app/jobs.go", "line": 39, "reasonContains": "interface method call" },
+    { "file": "app/jobs.go", "line": 44, "reasonContains": "interface method call" },
+    { "file": "app/jobs.go", "line": 49, "reasonContains": "interface method call" },
+    { "file": "app/jobs.go", "line": 54, "reasonContains": "interface method call" },
+    { "file": "app/jobs.go", "line": 58, "reasonContains": "interface method call" },
+    { "file": "app/jobs.go", "line": 60, "reasonContains": "interface method call" },
+    { "file": "app/jobs.go", "line": 62, "reasonContains": "interface method call" },
+    { "file": "app/jobs.go", "line": 64, "reasonContains": "interface method call" },
+    { "file": "app/jobs.go", "line": 66, "reasonContains": "interface method call" },
+    { "file": "app/jobs.go", "line": 68, "reasonContains": "interface method call" },
+    { "file": "app/jobs.go", "line": 70, "reasonContains": "interface method call" },
+    { "file": "app/jobs.go", "line": 72, "reasonContains": "interface method call" },
+    { "file": "app/jobs.go", "line": 74, "reasonContains": "interface method call" },
+    { "file": "app/jobs.go", "line": 76, "reasonContains": "interface method call" },
+    { "file": "app/main.go", "line": 12, "reasonContains": "interface method call" }
+  ],
+  "scenarios": [
+    {
+      "name": "change Total inside the cart and keep only the reachable interface call",
+      "change": { "file": "core/core.go", "symbol": "Cart.Total", "changeType": "body" },
+      "changed": [
+        { "id": "core/core.go#Cart.Total", "file": "core/core.go", "line": 15, "kind": "method", "changeType": "body", "occurrences": 1 }
+      ],
+      "affected": [
+        { "id": "pkg:app", "parent": "core/core.go#Cart.Total", "distance": 1, "risk": "high", "confidence": "resolved", "why": "package of the affected symbol main", "via": ["func main"], "viaAt": { "file": "app/main.go", "line": 15 } },
+        { "id": "app/main.go#main", "parent": "core/core.go#Cart.Total", "distance": 1, "risk": "high", "confidence": "resolved", "why": "calls Total", "via": ["func main"], "viaAt": { "file": "app/main.go", "line": 15 } }
+      ],
+      "tests": [],
+      "unverified": [
+        { "file": "app/main.go", "line": 12, "reasonContains": "interface method call" }
+      ]
+    }
+  ]
+}
