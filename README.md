@@ -60,7 +60,7 @@ Requirements: Node ≥ 20 and git. Python 3 and Go are optional; without them, t
 in a reduced-precision mode.
 
 ```bash
-npm install -g blastradius   # or: npx blastradius changed
+npm install -g @its-amanjha/blastradius   # installs the br and blastradius commands
 ```
 
 The npm package is coming soon; until then, from source:

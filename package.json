@@ -1,5 +1,5 @@
 {
-  "name": "blastradius",
+  "name": "@its-amanjha/blastradius",
   "version": "0.9.0",
   "description": "Tells you what your change affected: ranked dependents, the tests to run, and what it could not prove.",
   "license": "MIT",
@@ -20,6 +20,9 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Its-amanjha/blastradius.git"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "type": "module",
   "bin": {
