@@ -1,0 +1,184 @@
+{
+  "fixture": "py-regress-self-attribute",
+  "language": "python",
+  "covers": [
+    "`self.router = UrlDispatcher()` in a method, then `self.router.add_get(...)` in another method of the same class, is an `inferred` edge to `UrlDispatcher.add_get`",
+    "the binding is found through a base class (`Base.__init__` binds it, `App.setup` uses it)",
+    "regression: an attribute receiver produced no edge and no `Can't prove` line at all",
+    "never a guess: an attribute bound from a factory call or inside a branch stays unresolved and is listed under `Can't prove`"
+  ],
+  "nodes": [
+    {
+      "id": "odd dir/labels.py#label",
+      "kind": "function",
+      "exported": true,
+      "line": 4
+    },
+    {
+      "id": "shop/router.py#App",
+      "kind": "class",
+      "exported": true,
+      "line": 21
+    },
+    {
+      "id": "shop/router.py#App.setup",
+      "kind": "method",
+      "exported": true,
+      "line": 24
+    },
+    {
+      "id": "shop/router.py#Base",
+      "kind": "class",
+      "exported": true,
+      "line": 14
+    },
+    {
+      "id": "shop/router.py#Base.__init__",
+      "kind": "method",
+      "exported": false,
+      "line": 17
+    },
+    {
+      "id": "shop/router.py#Branchy",
+      "kind": "class",
+      "exported": true,
+      "line": 44
+    },
+    {
+      "id": "shop/router.py#Branchy.__init__",
+      "kind": "method",
+      "exported": false,
+      "line": 47
+    },
+    {
+      "id": "shop/router.py#Branchy.setup",
+      "kind": "method",
+      "exported": true,
+      "line": 53
+    },
+    {
+      "id": "shop/router.py#Loose",
+      "kind": "class",
+      "exported": true,
+      "line": 33
+    },
+    {
+      "id": "shop/router.py#Loose.__init__",
+      "kind": "method",
+      "exported": false,
+      "line": 36
+    },
+    {
+      "id": "shop/router.py#Loose.setup",
+      "kind": "method",
+      "exported": true,
+      "line": 39
+    },
+    {
+      "id": "shop/router.py#UrlDispatcher",
+      "kind": "class",
+      "exported": true,
+      "line": 4
+    },
+    {
+      "id": "shop/router.py#UrlDispatcher.__init__",
+      "kind": "method",
+      "exported": false,
+      "line": 7
+    },
+    {
+      "id": "shop/router.py#UrlDispatcher.add_get",
+      "kind": "method",
+      "exported": true,
+      "line": 10
+    },
+    {
+      "id": "shop/router.py#make_router",
+      "kind": "function",
+      "exported": true,
+      "line": 29
+    }
+  ],
+  "edges": [
+    {
+      "from": "shop/router.py#App",
+      "to": "shop/router.py#Base",
+      "kind": "extends",
+      "confidence": "resolved",
+      "file": "shop/router.py",
+      "line": 21
+    },
+    {
+      "from": "shop/router.py#App.setup",
+      "to": "shop/router.py#UrlDispatcher.add_get",
+      "kind": "calls",
+      "confidence": "inferred",
+      "file": "shop/router.py",
+      "line": 25
+    },
+    {
+      "from": "shop/router.py#Base.__init__",
+      "to": "shop/router.py#UrlDispatcher.__init__",
+      "kind": "calls",
+      "confidence": "resolved",
+      "file": "shop/router.py",
+      "line": 18
+    },
+    {
+      "from": "shop/router.py#Branchy.__init__",
+      "to": "shop/router.py#UrlDispatcher.__init__",
+      "kind": "calls",
+      "confidence": "resolved",
+      "file": "shop/router.py",
+      "line": 49
+    },
+    {
+      "from": "shop/router.py#Loose.__init__",
+      "to": "shop/router.py#make_router",
+      "kind": "calls",
+      "confidence": "resolved",
+      "file": "shop/router.py",
+      "line": 37
+    },
+    {
+      "from": "shop/router.py#make_router",
+      "to": "shop/router.py#UrlDispatcher.__init__",
+      "kind": "calls",
+      "confidence": "resolved",
+      "file": "shop/router.py",
+      "line": 30
+    }
+  ],
+  "entries": [],
+  "unverified": [
+    {
+      "file": "shop/router.py",
+      "line": 40,
+      "reasonContains": "receiver"
+    },
+    {
+      "file": "shop/router.py",
+      "line": 54,
+      "reasonContains": "receiver"
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "change UrlDispatcher.add_get body",
+      "change": {
+        "file": "shop/router.py",
+        "symbol": "UrlDispatcher.add_get",
+        "changeType": "body"
+      },
+      "affected": [
+        {
+          "id": "shop/router.py#App.setup",
+          "distance": 1,
+          "risk": "med",
+          "confidence": "inferred"
+        }
+      ],
+      "tests": []
+    }
+  ]
+}

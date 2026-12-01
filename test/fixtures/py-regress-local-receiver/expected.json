@@ -1,0 +1,178 @@
+{
+  "fixture": "py-regress-local-receiver",
+  "language": "python",
+  "covers": [
+    "`obj = Resp(...)` then `obj.set_cookie(...)` in the same function is an `inferred` edge to `Resp.set_cookie`",
+    "regression: a call on a function-local receiver produced no edge and no `Can't prove` line at all",
+    "never a guess: a receiver bound in a branch, or bound to anything that is not a direct class call, stays unresolved and is listed under `Can't prove`",
+    "a single conditional binding is still provable: `obj = Resp(...)` inside a `try:` is the only value the name can hold"
+  ],
+  "nodes": [
+    {
+      "id": "odd dir/labels.py#label",
+      "kind": "function",
+      "exported": true,
+      "line": 4
+    },
+    {
+      "id": "shop/branchy.py#pick",
+      "kind": "function",
+      "exported": true,
+      "line": 7
+    },
+    {
+      "id": "shop/branchy.py#rebuilt",
+      "kind": "function",
+      "exported": true,
+      "line": 16
+    },
+    {
+      "id": "shop/deep.py#rescue",
+      "kind": "function",
+      "exported": true,
+      "line": 6
+    },
+    {
+      "id": "shop/factory.py#make_resp",
+      "kind": "function",
+      "exported": true,
+      "line": 6
+    },
+    {
+      "id": "shop/handler.py#handle",
+      "kind": "function",
+      "exported": true,
+      "line": 6
+    },
+    {
+      "id": "shop/resp.py#Resp",
+      "kind": "class",
+      "exported": true,
+      "line": 4
+    },
+    {
+      "id": "shop/resp.py#Resp.__init__",
+      "kind": "method",
+      "exported": false,
+      "line": 7
+    },
+    {
+      "id": "shop/resp.py#Resp.send",
+      "kind": "method",
+      "exported": true,
+      "line": 13
+    },
+    {
+      "id": "shop/resp.py#Resp.set_cookie",
+      "kind": "method",
+      "exported": true,
+      "line": 10
+    }
+  ],
+  "edges": [
+    {
+      "from": "shop/branchy.py#pick",
+      "to": "shop/resp.py#Resp.__init__",
+      "kind": "calls",
+      "confidence": "resolved",
+      "file": "shop/branchy.py",
+      "line": 9
+    },
+    {
+      "from": "shop/branchy.py#rebuilt",
+      "to": "shop/factory.py#make_resp",
+      "kind": "calls",
+      "confidence": "resolved",
+      "file": "shop/branchy.py",
+      "line": 18
+    },
+    {
+      "from": "shop/branchy.py#rebuilt",
+      "to": "shop/resp.py#Resp.__init__",
+      "kind": "calls",
+      "confidence": "resolved",
+      "file": "shop/branchy.py",
+      "line": 17
+    },
+    {
+      "from": "shop/deep.py#rescue",
+      "to": "shop/resp.py#Resp.__init__",
+      "kind": "calls",
+      "confidence": "resolved",
+      "file": "shop/deep.py",
+      "line": 8
+    },
+    {
+      "from": "shop/deep.py#rescue",
+      "to": "shop/resp.py#Resp.send",
+      "kind": "calls",
+      "confidence": "inferred",
+      "file": "shop/deep.py",
+      "line": 11
+    },
+    {
+      "from": "shop/factory.py#make_resp",
+      "to": "shop/resp.py#Resp.__init__",
+      "kind": "calls",
+      "confidence": "resolved",
+      "file": "shop/factory.py",
+      "line": 7
+    },
+    {
+      "from": "shop/handler.py#handle",
+      "to": "shop/resp.py#Resp.__init__",
+      "kind": "calls",
+      "confidence": "resolved",
+      "file": "shop/handler.py",
+      "line": 7
+    },
+    {
+      "from": "shop/handler.py#handle",
+      "to": "shop/resp.py#Resp.send",
+      "kind": "calls",
+      "confidence": "inferred",
+      "file": "shop/handler.py",
+      "line": 9
+    },
+    {
+      "from": "shop/handler.py#handle",
+      "to": "shop/resp.py#Resp.set_cookie",
+      "kind": "calls",
+      "confidence": "inferred",
+      "file": "shop/handler.py",
+      "line": 8
+    }
+  ],
+  "entries": [],
+  "unverified": [
+    {
+      "file": "shop/branchy.py",
+      "line": 12,
+      "reasonContains": "receiver"
+    },
+    {
+      "file": "shop/branchy.py",
+      "line": 19,
+      "reasonContains": "receiver"
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "change Resp.set_cookie body",
+      "change": {
+        "file": "shop/resp.py",
+        "symbol": "Resp.set_cookie",
+        "changeType": "body"
+      },
+      "affected": [
+        {
+          "id": "shop/handler.py#handle",
+          "distance": 1,
+          "risk": "med",
+          "confidence": "inferred"
+        }
+      ],
+      "tests": []
+    }
+  ]
+}
