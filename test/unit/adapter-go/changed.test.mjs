@@ -66,7 +66,7 @@ const cases = [
     status: "deleted",
     line: 3,
     before: "package changed\n\nfunc Gone() int { return 0 }\n",
-    expect: { id: "gone.go#Gone", symbol: "Gone", kind: "function", changeType: "removed", exported: true, hunks: [[3, 3]] },
+    expect: { id: "gone.go#Gone", symbol: "Gone", kind: "function", changeType: "deleted", exported: true, hunks: [[3, 3]] },
   },
   {
     name: "method",
@@ -123,7 +123,7 @@ test("deleted function inside a modified file maps to oldText and is reported as
     const ctx = { root, cacheDir, runnerGateOpen: false, warn: () => {} };
     const out = await adapter.changedSymbols([{ file, status: "modified", hunks, oldText }], ctx);
     assert.deepEqual(out.map((item) => ({ id: item.id, symbol: item.symbol, line: item.line, changeType: item.changeType })), [
-      { id: "calc/calc.go#mul", symbol: "mul", line: 8, changeType: "removed" },
+      { id: "calc/calc.go#mul", symbol: "mul", line: 8, changeType: "deleted" },
     ]);
   } finally {
     rmSync(root, { recursive: true, force: true });

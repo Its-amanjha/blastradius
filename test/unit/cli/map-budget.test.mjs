@@ -9,7 +9,7 @@ import { test } from "node:test";
 const generator = fileURLToPath(new URL("../../fixtures/robust-map-scale/generate.mjs", import.meta.url));
 const cli = fileURLToPath(new URL("../../../dist/cli.js", import.meta.url));
 
-test("map retains completed results and names every skipped file when limited", t => {
+test("map retains completed results and says how many files it skipped when limited", t => {
   const root = mkdtempSync(path.join(os.tmpdir(), "br-scale-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const run = (script, args, env = process.env) => spawnSync(process.execPath, [script, ...args],
@@ -21,10 +21,11 @@ test("map retains completed results and names every skipped file when limited", 
   assert.equal(limited.stderr, "");
   const graph = JSON.parse(limited.stdout);
   assert.equal(graph.warnings.length, 1);
-  assert.match(graph.warnings[0], /^Partial analysis \(file limit\)\. Skipped 22 files:/);
+  assert.match(graph.warnings[0], /^Partial analysis \(file limit\): 22 files were not analysed, so dependents may be missing\./);
+  assert.match(graph.warnings[0], /, and 12 more\.$/, "the warning names 10 files and counts the rest");
   const skipped = new Set([...graph.warnings[0].matchAll(/"(src\/m\d+\.ts)"/g)].map(([, file]) => file));
   const completed = new Set(graph.nodes.map(node => node.file));
-  assert.equal(skipped.size, 22);
+  assert.equal(skipped.size, 10);
   assert.equal(completed.size, 8);
   assert.equal([...completed].filter(file => skipped.has(file)).length, 0);
   assert.ok(graph.nodes.some(node => node.id === "src/m0.ts#f0"));

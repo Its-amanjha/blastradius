@@ -47,7 +47,7 @@ export function changedSymbols(diffs: FileDiff[], ctx: AdapterContext): ChangedS
         const next = after.get(selectedNode.id);
         const node = next?.node ?? { ...selectedNode, file: diff.file };
         const changeType = node.granularity === "file" ? "body" :
-          !next ? "removed" : !previous ? (diff.oldText === undefined &&
+          !next ? "deleted" : !previous ? (diff.oldText === undefined &&
             ["modified", "renamed"].includes(diff.status) ? "body" : "added") :
           previous.header !== next.header ? "signature" : "body";
         const change = result.get(node.id) ?? { id: node.id, file: node.file, line: node.line,

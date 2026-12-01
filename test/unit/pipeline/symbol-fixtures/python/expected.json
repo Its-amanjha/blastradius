@@ -6,7 +6,7 @@
       "change": {
         "file": "pricing.py",
         "id": "pricing.py#total",
-        "changeType": "removed"
+        "changeType": "deleted"
       },
       "edit": {
         "from": "def total():\n    return 1\n\n",
@@ -16,7 +16,7 @@
         {
           "id": "pricing.py#total",
           "kind": "function",
-          "changeType": "removed"
+          "changeType": "deleted"
         }
       ],
       "affected": [
@@ -37,7 +37,7 @@
       "change": {
         "file": "pricing.py",
         "id": "pricing.py#Receipt.format",
-        "changeType": "removed"
+        "changeType": "deleted"
       },
       "edit": {
         "from": "format(",
@@ -47,7 +47,7 @@
         {
           "id": "pricing.py#Receipt.format",
           "kind": "method",
-          "changeType": "removed"
+          "changeType": "deleted"
         },
         {
           "id": "pricing.py#Receipt.render",

@@ -21,7 +21,7 @@ test("changedSymbols attributes changes to declarations and files", async t => {
     ["body", functionCode, functionCode.replace("+ 1", "+ 2"), "modified", 2, 1, 2, 1, "total", "function", "body"],
     ["signature", functionCode, functionCode.replace("x: number", "x: string"), "modified", 1, 1, 1, 1, "total", "function", "signature"],
     ["added", "", functionCode, "added", 0, 0, 1, 3, "total", "function", "added"],
-    ["deleted", functionCode, "", "deleted", 1, 3, 0, 0, "total", "function", "removed"],
+    ["deleted", functionCode, "", "deleted", 1, 3, 0, 0, "total", "function", "deleted"],
     ["module", "const total = 1;\n", "const total = 2;\n", "modified", 1, 1, 1, 1, "", "file", "body"],
     ["pure deletion", functionCode.replace("  return", "  console.log(x);\n  return"), functionCode,
       "modified", 2, 1, 1, 0, "total", "function", "body"],

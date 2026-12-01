@@ -19,7 +19,7 @@
   "entries": [],
   "unverified": [],
   "expectedChanged": [
-    { "id": "src/lib/pricing.ts#calculateTotal", "symbol": "calculateTotal", "kind": "function", "changeType": "removed" }
+    { "id": "src/lib/pricing.ts#calculateTotal", "symbol": "calculateTotal", "kind": "function", "changeType": "deleted" }
   ],
   "scenarios": [
     {
@@ -29,7 +29,7 @@
         "file": "src/lib/pricing.ts",
         "line": 1,
         "symbol": "calculateTotal",
-        "changeType": "removed"
+        "changeType": "deleted"
       },
       "affected": [
         { "id": "src/api/orders.ts#placeOrder", "parent": "src/lib/pricing.ts#calculateTotal", "distance": 1, "risk": "med", "confidence": "resolved", "why": "calls calculateTotal" }

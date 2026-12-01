@@ -26,10 +26,11 @@ export class AnalysisBudget {
 
   configure(mode: "changed" | "uses" | "map", count: number, limits: AnalysisLimits): void {
     this.files = count;
+    // Defaults guard against hangs and runaway memory; they are not speed targets.
     const large = count >= 10_000;
-    const normal = mode === "map" ? (large ? 75_000 : 90_000) : mode === "changed" && large ? 23_000 : Infinity;
+    const normal = mode === "uses" && !large ? Infinity : 180_000;
     this.deadline = this.start + (limits.milliseconds ?? normal);
-    this.rssBytes = (limits.rssMiB ?? (mode === "map" || large ? 1152 : Infinity)) * MiB;
+    this.rssBytes = (limits.rssMiB ?? (mode === "map" || large ? 1536 : Infinity)) * MiB;
     this.emit();
   }
 
@@ -65,7 +66,10 @@ export class AnalysisBudget {
 
   warning(): string | undefined {
     if (!this.partial) return undefined;
-    return `Partial analysis (${this.reason}). Skipped ${this.skipped.size} files: ${[...this.skipped].sort().map(file => JSON.stringify(file)).join(", ")}.`;
+    const files = [...this.skipped].sort();
+    const shown = files.slice(0, 10).map(file => JSON.stringify(file)).join(", ");
+    const more = files.length > 10 ? `, and ${files.length - 10} more` : "";
+    return `Partial analysis (${this.reason}): ${files.length} files were not analysed, so dependents may be missing. Skipped: ${shown}${more}.`;
   }
 
   close(): void { if (this.timer) clearInterval(this.timer); }

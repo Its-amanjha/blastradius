@@ -634,7 +634,7 @@ export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: G
       const currentById = new Set(current.map(decl => decl.id));
 
       const out = new Map<string, ChangedSymbol>();
-      const strength: Record<ChangedSymbol["changeType"], number> = { body: 1, signature: 2, added: 3, deleted: 4, removed: 4 };
+      const strength: Record<ChangedSymbol["changeType"], number> = { body: 1, signature: 2, added: 3, deleted: 4 };
       for (const diff of diffs) {
         const file = diff.status === "deleted" ? (diff.oldFile ?? diff.file) : diff.file;
         const hunks = diff.hunks.length > 0
@@ -658,7 +658,7 @@ export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: G
             if (oldSide && hunk.newLines && currentById.has(decl.id)) continue;
             let changeType: ChangedSymbol["changeType"];
             if (diff.status === "added") changeType = "added";
-            else if (diff.status === "deleted" || removed && !currentById.has(decl.id)) changeType = "removed";
+            else if (diff.status === "deleted" || removed && !currentById.has(decl.id)) changeType = "deleted";
             else if (!previousBySignature.has(decl.id)) changeType = "added";
             else if (previousBySignature.get(decl.id) !== decl.signature) changeType = "signature";
             else changeType = "body";

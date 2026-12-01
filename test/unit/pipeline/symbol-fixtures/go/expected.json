@@ -6,7 +6,7 @@
       "change": {
         "file": "pricing.go",
         "id": "pricing.go#Total",
-        "changeType": "removed"
+        "changeType": "deleted"
       },
       "edit": {
         "from": "func Total() int { return 1 }\n\n",
@@ -16,7 +16,7 @@
         {
           "id": "pricing.go#Total",
           "kind": "function",
-          "changeType": "removed"
+          "changeType": "deleted"
         }
       ],
       "affected": [
@@ -37,7 +37,7 @@
       "change": {
         "file": "pricing.go",
         "id": "pricing.go#Receipt.Format",
-        "changeType": "removed"
+        "changeType": "deleted"
       },
       "edit": {
         "from": "Format(",
@@ -47,7 +47,7 @@
         {
           "id": "pricing.go#Receipt.Format",
           "kind": "method",
-          "changeType": "removed"
+          "changeType": "deleted"
         },
         {
           "id": "pricing.go#Receipt.Render",

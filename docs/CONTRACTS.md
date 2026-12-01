@@ -50,7 +50,7 @@ venv, no module downloads). Next to the project files sits `expected.json`:
 Rules:
 - `nodes` / `edges` list **every symbol-level node and edge between project files**. That is
   the exact graph. Do not list stdlib or third-party nodes.
-- A symbol absent after the edit has `changeType: "removed"`; legacy reports may use `deleted`.
+- A symbol absent after the edit (deleted, or the old name of a rename) has `changeType: "deleted"`.
 - `unverified` lists every expected `Can't prove` item. `reasonContains` is a case-insensitive
   substring.
 - `scenarios` drive M5–M7 later. Risk: an entry point within ≤ 2 proven hops gives

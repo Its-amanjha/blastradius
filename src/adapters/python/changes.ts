@@ -109,10 +109,10 @@ function classify(
   oldSpan: DeclSpan | null,
   newSpan: DeclSpan | null,
 ): ChangeType {
-  if (diff.status === "deleted") return "removed";
+  if (diff.status === "deleted") return "deleted";
   if (key === "") return diff.status === "added" ? "added" : "body";
   if (!oldSpan) return "added";
-  if (!newSpan) return "removed";
+  if (!newSpan) return "deleted";
   const oldDecl = oldSpan.decl;
   const newDecl = newSpan.decl;
   if (oldDecl.signature !== newDecl.signature) return "signature";

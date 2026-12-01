@@ -223,8 +223,8 @@ async function analyzeWithinBudget(opts: AnalyzeOptions, adapters: readonly Adap
   limit.configure(opts.mode.kind, projectFiles.paths.length, opts.limits ?? {});
   const large = projectFiles.paths.length >= 10_000;
   if (large && !narrowDiff) cache.set("git-size@1", "worktree", root, "large");
-  const maxFiles = opts.limits?.files ?? (large ? opts.mode.kind === "changed" ? 1500 :
-    opts.mode.kind === "map" ? 10_000 : undefined : undefined);
+  // No default ceiling: a complete answer beats a fast partial one. BLASTRADIUS_MAX_FILES opts in.
+  const maxFiles = opts.limits?.files;
   if (maxFiles !== undefined && claimed.length > maxFiles) {
     const touched = new Set(diffs.map(diff => diff.file));
     if (opts.limits?.files === undefined) claimed = prioritizedFiles(claimed, touched);
@@ -338,7 +338,7 @@ async function analyzeWithinBudget(opts: AnalyzeOptions, adapters: readonly Adap
   // Keep caches separate: the same absolute path can now name two different sources.
   const historical = new Map<Adapter, { ctx: AdapterContext; files: FileRef[] }>();
   for (const { adapter, files } of active) {
-    if (!changed.some(symbol => symbol.language === adapter.id && symbol.changeType === "removed")) continue;
+    if (!changed.some(symbol => symbol.language === adapter.id && symbol.changeType === "deleted")) continue;
     const owned = diffs.filter(diff => canClaim(adapter, diff.file));
     const historicalSources = Object.fromEntries(owned.flatMap(diff => diff.oldText === undefined
       ? [] : [[diff.oldFile ?? diff.file, diff.oldText]]));
