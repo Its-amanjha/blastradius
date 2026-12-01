@@ -117,7 +117,7 @@ anything, and ignores a map recorded for different file contents (one warning li
 installs nothing: it needs coverage.py and pytest, Go, or Vitest (with `@vitest/coverage-v8`)
 or Jest already installed. It costs one full test run (aiohttp: 8.5 minutes).
 
-Using it in hooks and CI: [`docs/usage.md`](docs/usage.md). Data formats: [`docs/CONTRACTS.md`](docs/CONTRACTS.md).
+Using it in hooks and CI: [`docs/usage.md`](docs/usage.md). Error messages and fixes: [Troubleshooting](docs/usage.md#troubleshooting). Data formats: [`docs/CONTRACTS.md`](docs/CONTRACTS.md).
 
 ### What "Can't prove" means, per language
 
