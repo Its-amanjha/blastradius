@@ -110,8 +110,9 @@ function renderAffected(entries: AffectedEntry[], color: boolean, top: number): 
   const limit = top >= 0 ? Math.min(entries.length, top) : entries.length;
   const shown = entries.slice(0, limit);
   const riskWidth = Math.max(0, ...shown.map((e) => e.risk.length)) + 2;
-  const symbolWidth = Math.min(Math.max(0, ...shown.map((e) => symbolName(e).length)) + 2, 32);
-  const whyRoom = 18;
+  const symbolWidth = Math.min(Math.max(0, ...shown.map((e) => symbolName(e).length)) + 2, 28);
+  // The reason is the point of the line: give it up to 34 columns before paths get the rest.
+  const whyRoom = Math.min(Math.max(0, ...shown.map((e) => e.why.length)), 34);
   const fileWidth = Math.min(
     Math.max(0, ...shown.map((e) => location(e).length)) + 2,
     Math.max(16, WIDTH - 2 - riskWidth - symbolWidth - whyRoom),
@@ -132,9 +133,16 @@ function renderAffected(entries: AffectedEntry[], color: boolean, top: number): 
     );
     const via = entry.via[0];
     if (via !== undefined) {
-      const at = entry.viaAt ? `  ${entry.viaAt.file}:${entry.viaAt.line}` : "";
       const prefix = `${" ".repeat(2 + riskWidth)}reached by `;
-      lines.push(prefix + head(`${via}${at}`, Math.max(1, WIDTH - prefix.length)));
+      const room = Math.max(1, WIDTH - prefix.length);
+      if (entry.viaAt === undefined) {
+        lines.push(prefix + head(via, room));
+      } else {
+        // Shorten the location from its start so file and line stay visible.
+        const at = `${entry.viaAt.file}:${entry.viaAt.line}`;
+        const atText = tail(at, Math.min(at.length, Math.max(12, room - via.length - 2)));
+        lines.push(prefix + head(via, Math.max(1, room - atText.length - 2)) + "  " + atText);
+      }
     }
   }
   const more = entries.length - limit;
@@ -203,7 +211,11 @@ export function renderText(report: Report, opts: TextOptions): string {
     const limit = opts.top >= 0 ? Math.min(report.unverified.length, opts.top) : report.unverified.length;
     const shown = report.unverified.slice(0, limit);
     const locations = shown.map((u) => (u.line === undefined ? u.file : `${u.file}:${u.line}`));
-    const width = Math.min(Math.max(0, ...locations.map((loc) => loc.length)) + 2, 58);
+    const reasonRoom = Math.min(Math.max(0, ...shown.map((u) => u.reason.length)), 48);
+    const width = Math.min(
+      Math.max(0, ...locations.map((loc) => loc.length)) + 2,
+      Math.max(24, WIDTH - 2 - reasonRoom),
+    );
     shown.forEach((item, i) => {
       lines.push("  " + cell(locations[i] ?? "", width, true) + head(item.reason, WIDTH - 2 - width));
     });

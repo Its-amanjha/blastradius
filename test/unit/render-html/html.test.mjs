@@ -117,7 +117,50 @@ test("report strings are escaped in text and attribute context (XSS)", () => {
   );
 });
 
-test("the chart caps at 60 affected nodes and states how many are hidden", () => {
+function generated(count, distance, offset = 0) {
+  return Array.from({ length: count }, (_, i) => {
+    const index = i + offset;
+    const id = `src/generated/n${String(index).padStart(3, "0")}.ts#sym${String(index).padStart(3, "0")}`;
+    return {
+      id,
+      parent: "src/lib/cart.ts#calculateTotal",
+      symbol: `sym${String(index).padStart(3, "0")}`,
+      file: `src/generated/n${String(index).padStart(3, "0")}.ts`,
+      line: index + 1,
+      kind: "function",
+      language: "typescript",
+      granularity: "symbol",
+      distance,
+      risk: "high",
+      confidence: "resolved",
+      why: "calls calculateTotal",
+      via: [],
+    };
+  });
+}
+
+test("the chart caps each ring at 12 nodes and labels the ring with its real size", () => {
+  const report = readReport("ts");
+  report.affected = [...generated(25, 1), ...generated(50, 2, 100)];
+  const html = renderHtml(report);
+  assert.equal((html.match(/<g class="node /g) ?? []).length, 25, "12 per ring plus the changed centre");
+  assert.match(html, /1 HOP AWAY · 12 OF 25/);
+  assert.match(html, /2 HOPS AWAY · 12 OF 50/);
+  assert.ok(html.includes("Showing 24 of 75 affected nodes — 51 hidden"), "hidden-node notice missing");
+});
+
+test("the chart never draws more than 60 affected nodes in total", () => {
+  const report = readReport("ts");
+  report.affected = [1, 2, 3, 4, 5, 6].flatMap((d) => generated(12, d, d * 100));
+  const html = renderHtml(report);
+  assert.equal((html.match(/<g class="node /g) ?? []).length, 61, "60 affected nodes plus the changed centre");
+  assert.ok(html.includes("Showing 60 of 72 affected nodes — 12 hidden"), "hidden-node notice missing");
+  assert.match(html, /class="chart-scroll dense"/, "dense chart must scroll");
+  assert.match(html, /<svg class="chart"[^>]*style="min-width:\d+px"/, "dense chart must keep a readable natural width");
+  assert.match(html, /scroll to pan/, "dense chart must explain how to navigate");
+});
+
+test("a crowded ring is capped and explained", () => {
   const report = readReport("ts");
   report.affected = Array.from({ length: 80 }, (_, index) => {
     const id = `src/generated/n${String(index).padStart(2, "0")}.ts#sym${String(index).padStart(2, "0")}`;
@@ -140,17 +183,16 @@ test("the chart caps at 60 affected nodes and states how many are hidden", () =>
 
   const html = renderHtml(report);
   assert.ok(
-    html.includes("Showing 60 of 80 affected nodes — 20 hidden"),
+    html.includes("Showing 12 of 80 affected nodes — 68 hidden"),
     "hidden-node notice missing",
   );
   assert.equal(
     (html.match(/<g class="node /g) ?? []).length,
-    61,
-    "expected 60 affected nodes plus the changed centre",
+    13,
+    "expected 12 affected nodes plus the changed centre",
   );
-  assert.match(html, /class="chart-scroll dense"/, "dense chart must scroll");
-  assert.match(html, /<svg class="chart"[^>]*style="min-width:\d+px"/, "dense chart must keep a readable natural width");
-  assert.match(html, /scroll to pan/, "dense chart must explain how to navigate");
+  assert.match(html, /1 HOP AWAY · 12 OF 80/);
+  assert.doesNotMatch(html, /class="chart-scroll dense"/, "a capped ring fits without scrolling");
 });
 
 test("light/dark themes, narrow layout and copy buttons are present", () => {

@@ -12,6 +12,8 @@ import { compareAffected, symbolLabel } from "./format.js";
  */
 
 const MAX_NODES = 60;
+/** Nodes per ring. A wider ring grows past any screen and its labels stop being readable. */
+const MAX_PER_RING = 12;
 const NODE_W = 156;
 const NODE_H = 44;
 const CHANGED_W = 184;
@@ -48,6 +50,11 @@ export interface ChartResult {
   dense: boolean;
 }
 
+/** The ring an entry is drawn on: its hop distance, at least 1. */
+function ringOf(entry: AffectedEntry): number {
+  return Math.max(1, Math.floor(entry.distance));
+}
+
 function round(value: number): number {
   return Math.round(value * 10) / 10;
 }
@@ -59,7 +66,8 @@ function truncate(value: string, max: number): string {
 /**
  * Picks the nodes to draw: affected entries in risk order, together with the
  * ancestor chain each one needs, so every drawn node can be connected to its
- * parent. Stops at MAX_NODES; the rest are reported as hidden.
+ * parent. Stops at MAX_NODES in total and MAX_PER_RING per ring; the rest are
+ * reported as hidden.
  */
 function selectAffected(report: Report): AffectedEntry[] {
   const changedIds = new Set(report.changed.map((entry) => entry.id));
@@ -71,6 +79,7 @@ function selectAffected(report: Report): AffectedEntry[] {
 
   const chosen: AffectedEntry[] = [];
   const chosenIds = new Set<string>();
+  const perRing = new Map<number, number>();
 
   for (const entry of sorted) {
     if (chosenIds.has(entry.id) || changedIds.has(entry.id)) continue;
@@ -91,10 +100,18 @@ function selectAffected(report: Report): AffectedEntry[] {
     }
 
     if (chosen.length + chain.length > MAX_NODES) continue;
+    const extra = new Map<number, number>();
+    for (const node of chain) extra.set(ringOf(node), (extra.get(ringOf(node)) ?? 0) + 1);
+    let fits = true;
+    for (const [ring, count] of extra) {
+      if ((perRing.get(ring) ?? 0) + count > MAX_PER_RING) fits = false;
+    }
+    if (!fits) continue;
     for (const node of chain) {
       if (chosenIds.has(node.id)) continue;
       chosenIds.add(node.id);
       chosen.push(node);
+      perRing.set(ringOf(node), (perRing.get(ringOf(node)) ?? 0) + 1);
     }
   }
 
@@ -157,9 +174,18 @@ export function renderChart(report: Report): ChartResult {
     });
   }
 
+  const changedIds = new Set(report.changed.map((entry) => entry.id));
+  const ringTotals = new Map<number, number>();
+  const counted = new Set<string>();
+  for (const entry of report.affected) {
+    if (changedIds.has(entry.id) || counted.has(entry.id)) continue;
+    counted.add(entry.id);
+    ringTotals.set(ringOf(entry), (ringTotals.get(ringOf(entry)) ?? 0) + 1);
+  }
+
   const groups = new Map<number, AffectedEntry[]>();
   for (const entry of selected) {
-    const distance = Math.max(1, Math.floor(entry.distance));
+    const distance = ringOf(entry);
     const list = groups.get(distance);
     if (list === undefined) groups.set(distance, [entry]);
     else list.push(entry);
@@ -173,9 +199,22 @@ export function renderChart(report: Report): ChartResult {
       ? 120
       : ((centres.length - 1) / 2) * CENTRE_SPACING + 130;
 
+  // Angle of each placed node, so the next ring can sit its nodes near their parent
+  // instead of drawing edges across the whole chart.
+  const angleOf = new Map<string, number>();
+  const TAU = 2 * Math.PI;
   for (const distance of distances) {
-    const list = groups.get(distance);
-    if (list === undefined || list.length === 0) continue;
+    const unsorted = groups.get(distance);
+    if (unsorted === undefined || unsorted.length === 0) continue;
+    const list = unsorted
+      .map((entry, index) => ({ entry, index, at: angleOf.get(entry.parent) }))
+      .sort((a, b) => {
+        if (a.at === undefined || b.at === undefined) {
+          return a.at === b.at ? a.index - b.index : a.at === undefined ? -1 : 1;
+        }
+        return a.at - b.at || a.index - b.index;
+      })
+      .map((item) => item.entry);
     const count = list.length;
     const needed = (count * (NODE_W + 24)) / (2 * Math.PI);
     const radius = Math.max(
@@ -185,10 +224,14 @@ export function renderChart(report: Report): ChartResult {
     );
     // Small rings start horizontally so the chart stays wide rather than tall.
     // Rings of four or more straddle the top, leaving room for the ring label.
-    const start = count >= 4 ? -Math.PI / 2 + Math.PI / count : 0;
+    let start = count >= 4 ? -Math.PI / 2 + Math.PI / count : 0;
+    // On outer rings, rotate so the first node lines up with its parent.
+    const firstParent = angleOf.get(list[0]?.parent ?? "");
+    if (firstParent !== undefined) start = firstParent;
 
     list.forEach((entry, index) => {
-      const angle = start + (2 * Math.PI * index) / count;
+      const angle = start + (TAU * index) / count;
+      angleOf.set(entry.id, ((angle % TAU) + TAU) % TAU);
       nodes.push({
         id: entry.id,
         label: symbolLabel(entry.symbol, entry.kind),
@@ -204,8 +247,11 @@ export function renderChart(report: Report): ChartResult {
       });
     });
 
+    const ringTotal = ringTotals.get(distance) ?? count;
     ringLabels.push({
-      text: `${distance} HOP${distance === 1 ? "" : "S"} AWAY`,
+      text:
+        `${distance} HOP${distance === 1 ? "" : "S"} AWAY` +
+        (ringTotal > count ? ` · ${count} OF ${ringTotal}` : ""),
       y: -(radius + 12),
     });
     previousRadius = radius;
