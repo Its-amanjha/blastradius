@@ -1,0 +1,8 @@
+{
+  "name": "fixture-ts-regress-renamed-symbol",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "vitest": "^3.0.0"
+  }
+}

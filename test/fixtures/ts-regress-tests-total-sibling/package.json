@@ -1,0 +1,6 @@
+{
+  "name": "fixture-tests-total-sibling",
+  "private": true,
+  "type": "module",
+  "devDependencies": { "vitest": "^3.0.0" }
+}

@@ -1,0 +1,41 @@
+{
+  "fixture": "ts-regress-tests-total-sibling",
+  "language": "typescript",
+  "covers": [
+    "C2 extension: scenario.testsTotal / testsTotalSource assert the denominator of 'Tests to run: X of Y'",
+    "a test file named `test.ts` next to the source it tests is a test file: the TypeScript adapter's isTestFile already matches it, so the runner denominator must match it too",
+    "regression seen on a real library that uses the sibling-test convention: `Tests to run: 27 of 5` and `Tests to run: 249 of 5`, because only `*.test.ts` / `*.spec.ts` / `__tests__/` are counted (253 `src/**/test.ts` files were not), and after a whole-file change even `Tests to run: 249 of 5`",
+    "C2: the run survives a syntax-error file (src/broken.ts) and a directory whose name contains a space (src/odd dir/)"
+  ],
+  "nodes": [
+    { "id": "src/addDays/index.ts#addDays", "kind": "function", "file": "src/addDays/index.ts", "line": 1, "endLine": 5, "exported": true },
+    { "id": "src/addDays/test.ts", "kind": "test", "file": "src/addDays/test.ts", "line": 1, "isTest": true },
+    { "id": "src/odd dir/note.ts#note", "kind": "function", "file": "src/odd dir/note.ts", "line": 1, "endLine": 3, "exported": true }
+  ],
+  "edges": [
+    { "from": "src/addDays/test.ts", "to": "src/addDays/index.ts#addDays", "kind": "tests", "confidence": "resolved", "file": "src/addDays/test.ts", "line": 1 }
+  ],
+  "entries": [],
+  "unverified": [],
+  "expectedChanged": [
+    { "id": "src/addDays/index.ts#addDays", "symbol": "addDays", "kind": "function", "changeType": "body" }
+  ],
+  "scenarios": [
+    {
+      "name": "change the addDays body",
+      "change": {
+        "id": "src/addDays/index.ts#addDays",
+        "file": "src/addDays/index.ts",
+        "line": 3,
+        "symbol": "addDays",
+        "changeType": "body"
+      },
+      "testsTotal": 1,
+      "testsTotalSource": "glob",
+      "affected": [],
+      "tests": [
+        { "file": "src/addDays/test.ts", "confidence": "resolved", "reason": "tests addDays" }
+      ]
+    }
+  ]
+}

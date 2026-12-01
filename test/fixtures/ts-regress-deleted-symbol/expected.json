@@ -1,0 +1,42 @@
+{
+  "fixture": "ts-regress-deleted-symbol",
+  "language": "typescript",
+  "covers": [
+    "a deleted exported function still has dependents: the callers that no longer compile are the blast radius",
+    "regression seen on a real library: deleting `startOfDay` (7 importing modules, 1 test) reported `affected: []`, `tests: []` and the text output `Blast radius: 0 symbols across 0 files`, because the deleted declaration no longer exists in the current program and the call sites stop resolving",
+    "C2: the run survives a syntax-error file (src/broken.ts) and a directory whose name contains a space (src/odd dir/)"
+  ],
+  "nodes": [
+    { "id": "src/api/orders.test.ts", "kind": "test", "file": "src/api/orders.test.ts", "line": 1, "isTest": true },
+    { "id": "src/api/orders.ts#placeOrder", "kind": "function", "file": "src/api/orders.ts", "line": 3, "endLine": 5, "exported": true },
+    { "id": "src/lib/pricing.ts#calculateTotal", "kind": "function", "file": "src/lib/pricing.ts", "line": 1, "endLine": 3, "exported": true },
+    { "id": "src/odd dir/note.ts#note", "kind": "function", "file": "src/odd dir/note.ts", "line": 1, "endLine": 3, "exported": true }
+  ],
+  "edges": [
+    { "from": "src/api/orders.test.ts", "to": "src/api/orders.ts#placeOrder", "kind": "tests", "confidence": "resolved", "file": "src/api/orders.test.ts", "line": 1 },
+    { "from": "src/api/orders.ts#placeOrder", "to": "src/lib/pricing.ts#calculateTotal", "kind": "calls", "confidence": "resolved", "file": "src/api/orders.ts", "line": 4 }
+  ],
+  "entries": [],
+  "unverified": [],
+  "expectedChanged": [
+    { "id": "src/lib/pricing.ts#calculateTotal", "symbol": "calculateTotal", "kind": "function", "changeType": "deleted" }
+  ],
+  "scenarios": [
+    {
+      "name": "delete the exported function",
+      "change": {
+        "id": "src/lib/pricing.ts#calculateTotal",
+        "file": "src/lib/pricing.ts",
+        "line": 1,
+        "symbol": "calculateTotal",
+        "changeType": "deleted"
+      },
+      "affected": [
+        { "id": "src/api/orders.ts#placeOrder", "parent": "src/lib/pricing.ts#calculateTotal", "distance": 1, "risk": "med", "confidence": "resolved", "why": "calls calculateTotal" }
+      ],
+      "tests": [
+        { "file": "src/api/orders.test.ts", "confidence": "resolved", "reason": "calls placeOrder" }
+      ]
+    }
+  ]
+}

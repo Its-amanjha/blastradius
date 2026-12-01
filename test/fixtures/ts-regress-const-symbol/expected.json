@@ -1,0 +1,50 @@
+{
+  "fixture": "ts-regress-const-symbol",
+  "language": "typescript",
+  "covers": [
+    "an exported const declaration is a symbol of its own (kind `variable`), so a change to its initializer is attributed to it",
+    "regression seen on a real library: `export const millisecondsInDay = 86400000` -> `86400001` was reported as `changed: [{id: 'pkgs/core/src/constants/index.ts', kind: 'file', symbol: 'index.ts'}]` and the blast radius became every file that imports the module (1,390 files, 249 test files) instead of the two files that read the constant",
+    "same for other non-function const initializers (`export const addDays = convertToFP(fn, 2)`, locale objects): the edit is reported against the whole file, and the symbol itself never appears in `changed`",
+    "the reverse of the regression: a file that reads a *different* constant from the same module is not a dependent",
+    "C2: the run survives a syntax-error file (src/broken.ts) and a directory whose name contains a space (src/odd dir/)"
+  ],
+  "nodes": [
+    { "id": "src/constants.ts#retryLimit", "kind": "variable", "file": "src/constants.ts", "line": 1, "endLine": 1, "exported": true },
+    { "id": "src/constants.ts#timeoutMs", "kind": "variable", "file": "src/constants.ts", "line": 2, "endLine": 2, "exported": true },
+    { "id": "src/delay.ts#delayMs", "kind": "function", "file": "src/delay.ts", "line": 3, "endLine": 5, "exported": true },
+    { "id": "src/handler.ts#handle", "kind": "function", "file": "src/handler.ts", "line": 3, "endLine": 5, "exported": true },
+    { "id": "src/limiter.test.ts", "kind": "test", "file": "src/limiter.test.ts", "line": 1, "isTest": true },
+    { "id": "src/limiter.ts#attempt", "kind": "function", "file": "src/limiter.ts", "line": 3, "endLine": 5, "exported": true },
+    { "id": "src/odd dir/note.ts#note", "kind": "function", "file": "src/odd dir/note.ts", "line": 1, "endLine": 3, "exported": true }
+  ],
+  "edges": [
+    { "from": "src/delay.ts#delayMs", "to": "src/constants.ts#timeoutMs", "kind": "references", "confidence": "resolved", "file": "src/delay.ts", "line": 4 },
+    { "from": "src/handler.ts#handle", "to": "src/limiter.ts#attempt", "kind": "calls", "confidence": "resolved", "file": "src/handler.ts", "line": 4 },
+    { "from": "src/limiter.test.ts", "to": "src/limiter.ts#attempt", "kind": "tests", "confidence": "resolved", "file": "src/limiter.test.ts", "line": 1 },
+    { "from": "src/limiter.ts#attempt", "to": "src/constants.ts#retryLimit", "kind": "references", "confidence": "resolved", "file": "src/limiter.ts", "line": 4 }
+  ],
+  "entries": [],
+  "unverified": [],
+  "expectedChanged": [
+    { "id": "src/constants.ts#retryLimit", "symbol": "retryLimit", "kind": "variable", "changeType": "body" }
+  ],
+  "scenarios": [
+    {
+      "name": "change the value of an exported const",
+      "change": {
+        "id": "src/constants.ts#retryLimit",
+        "file": "src/constants.ts",
+        "line": 1,
+        "symbol": "retryLimit",
+        "changeType": "body"
+      },
+      "affected": [
+        { "id": "src/limiter.ts#attempt", "parent": "src/constants.ts#retryLimit", "distance": 1, "risk": "med", "confidence": "resolved", "why": "references retryLimit" },
+        { "id": "src/handler.ts#handle", "parent": "src/limiter.ts#attempt", "distance": 2, "risk": "med", "confidence": "resolved", "why": "calls attempt" }
+      ],
+      "tests": [
+        { "file": "src/limiter.test.ts", "confidence": "resolved", "reason": "tests attempt" }
+      ]
+    }
+  ]
+}
