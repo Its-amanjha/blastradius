@@ -1,0 +1,156 @@
+{
+  "fixture": "py-regress-subscript-receiver",
+  "language": "python",
+  "covers": [
+    "`handlers[key].run()` and `items[0].stop()` resolve at `inferred` when the container's element type is provable",
+    "provable means: an annotation (`dict[str, Handler]`, `list[Item]`), a literal of calls (`{\"a\": Handler()}`, `[Handler()]`), or an annotated attribute (`self.table`)",
+    "regression: a call through a subscript produced no edge and no `Can't prove` line at all",
+    "never a guess: a container whose elements name two classes (`MIXED`) or which has no type fact at all stays unresolved and is listed under `Can't prove`"
+  ],
+  "nodes": [
+    {
+      "id": "odd dir/labels.py#label",
+      "kind": "function",
+      "exported": true,
+      "line": 4
+    },
+    {
+      "id": "shop/annotated.py#annotated",
+      "kind": "function",
+      "exported": true,
+      "line": 8
+    },
+    {
+      "id": "shop/handlers.py#Handler",
+      "kind": "class",
+      "exported": true,
+      "line": 4
+    },
+    {
+      "id": "shop/handlers.py#Handler.run",
+      "kind": "method",
+      "exported": true,
+      "line": 7
+    },
+    {
+      "id": "shop/handlers.py#Item",
+      "kind": "class",
+      "exported": true,
+      "line": 11
+    },
+    {
+      "id": "shop/handlers.py#Item.stop",
+      "kind": "method",
+      "exported": true,
+      "line": 14
+    },
+    {
+      "id": "shop/literal.py#literal",
+      "kind": "function",
+      "exported": true,
+      "line": 9
+    },
+    {
+      "id": "shop/literal.py#unknown",
+      "kind": "function",
+      "exported": true,
+      "line": 16
+    },
+    {
+      "id": "shop/selfattr.py#Registry",
+      "kind": "class",
+      "exported": true,
+      "line": 6
+    },
+    {
+      "id": "shop/selfattr.py#Registry.__init__",
+      "kind": "method",
+      "exported": false,
+      "line": 9
+    },
+    {
+      "id": "shop/selfattr.py#Registry.dispatch",
+      "kind": "method",
+      "exported": true,
+      "line": 12
+    }
+  ],
+  "edges": [
+    {
+      "from": "shop/annotated.py#annotated",
+      "to": "shop/handlers.py#Handler.run",
+      "kind": "calls",
+      "confidence": "inferred",
+      "file": "shop/annotated.py",
+      "line": 10
+    },
+    {
+      "from": "shop/annotated.py#annotated",
+      "to": "shop/handlers.py#Item.stop",
+      "kind": "calls",
+      "confidence": "inferred",
+      "file": "shop/annotated.py",
+      "line": 11
+    },
+    {
+      "from": "shop/literal.py#literal",
+      "to": "shop/handlers.py#Handler.run",
+      "kind": "calls",
+      "confidence": "inferred",
+      "file": "shop/literal.py",
+      "line": 11
+    },
+    {
+      "from": "shop/selfattr.py#Registry.dispatch",
+      "to": "shop/handlers.py#Handler.run",
+      "kind": "calls",
+      "confidence": "inferred",
+      "file": "shop/selfattr.py",
+      "line": 13
+    }
+  ],
+  "entries": [],
+  "unverified": [
+    {
+      "file": "shop/literal.py",
+      "line": 12,
+      "reasonContains": "subscript of unknown type"
+    },
+    {
+      "file": "shop/literal.py",
+      "line": 18,
+      "reasonContains": "subscript of unknown type"
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "change Handler.run body",
+      "change": {
+        "file": "shop/handlers.py",
+        "symbol": "Handler.run",
+        "changeType": "body"
+      },
+      "affected": [
+        {
+          "id": "shop/annotated.py#annotated",
+          "distance": 1,
+          "risk": "med",
+          "confidence": "inferred"
+        },
+        {
+          "id": "shop/literal.py#literal",
+          "distance": 1,
+          "risk": "med",
+          "confidence": "inferred"
+        },
+        {
+          "id": "shop/selfattr.py#Registry.dispatch",
+          "distance": 1,
+          "risk": "med",
+          "confidence": "inferred"
+        }
+      ],
+      "tests": []
+    }
+  ]
+}

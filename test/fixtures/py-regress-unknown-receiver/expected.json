@@ -4,7 +4,7 @@
   "covers": [
     "a method call on a value whose type is not tracked (`box.total()` with `box: Box`) must not be dropped silently",
     "regression: such a call produced no edge and no `Can't prove` item at all",
-    "either resolution is acceptable for the fixture: a `report -> Box.total` edge (parameter annotation) or one `unverified` entry at shop/report.py:5. The honest bucket is the minimum"
+    "answer key updated (WP-45): the type is written in the source, so the link is now an `inferred` edge to `Box.total` instead of one `Can't prove` entry. The key's earlier note accepted either answer and called the bucket the minimum, never the maximum"
   ],
   "nodes": [
     {
@@ -38,15 +38,18 @@
       "line": 1
     }
   ],
-  "edges": [],
-  "entries": [],
-  "unverified": [
+  "edges": [
     {
+      "from": "shop/report.py#report",
+      "to": "shop/box.py#Box.total",
+      "kind": "calls",
+      "confidence": "inferred",
       "file": "shop/report.py",
-      "line": 5,
-      "reasonContains": "receiver"
+      "line": 5
     }
   ],
+  "entries": [],
+  "unverified": [],
   "scenarios": [
     {
       "name": "change Box.total body",
@@ -55,7 +58,14 @@
         "symbol": "Box.total",
         "changeType": "body"
       },
-      "affected": [],
+      "affected": [
+        {
+          "id": "shop/report.py#report",
+          "distance": 1,
+          "risk": "med",
+          "confidence": "inferred"
+        }
+      ],
       "tests": []
     }
   ]

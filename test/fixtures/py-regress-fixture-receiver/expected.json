@@ -1,0 +1,226 @@
+{
+  "fixture": "py-regress-fixture-receiver",
+  "language": "python",
+  "covers": [
+    "a test parameter named after a pytest fixture takes the type that fixture produces, at `inferred`",
+    "provable means: `return Client(...)`, `yield Session(...)`, or a return annotation (`-> Client`)",
+    "a fixture that only passes another fixture through is followed (`chained(typed)`)",
+    "regression: `client.get(...)` in a test produced no edge, so a whole fixture-driven suite was invisible",
+    "a parametrised fixture stays unprovable: the call is not an edge and the site is listed, as before"
+  ],
+  "nodes": [
+    {
+      "id": "odd dir/labels.py#label",
+      "kind": "function",
+      "exported": true,
+      "line": 4
+    },
+    {
+      "id": "shop/client.py#Client",
+      "kind": "class",
+      "exported": true,
+      "line": 4
+    },
+    {
+      "id": "shop/client.py#Client.get",
+      "kind": "method",
+      "exported": true,
+      "line": 7
+    },
+    {
+      "id": "shop/client.py#Session",
+      "kind": "class",
+      "exported": true,
+      "line": 11
+    },
+    {
+      "id": "shop/client.py#Session.post",
+      "kind": "method",
+      "exported": true,
+      "line": 14
+    },
+    {
+      "id": "tests/conftest.py#chained",
+      "kind": "function",
+      "exported": false,
+      "line": 27
+    },
+    {
+      "id": "tests/conftest.py#client",
+      "kind": "function",
+      "exported": false,
+      "line": 9
+    },
+    {
+      "id": "tests/conftest.py#parametrised",
+      "kind": "function",
+      "exported": false,
+      "line": 33
+    },
+    {
+      "id": "tests/conftest.py#session",
+      "kind": "function",
+      "exported": false,
+      "line": 15
+    },
+    {
+      "id": "tests/conftest.py#typed",
+      "kind": "function",
+      "exported": false,
+      "line": 21
+    },
+    {
+      "id": "tests/test_client.py#test_chained",
+      "kind": "test",
+      "exported": false,
+      "line": 19
+    },
+    {
+      "id": "tests/test_client.py#test_client_get",
+      "kind": "test",
+      "exported": false,
+      "line": 4
+    },
+    {
+      "id": "tests/test_client.py#test_parametrised",
+      "kind": "test",
+      "exported": false,
+      "line": 24
+    },
+    {
+      "id": "tests/test_client.py#test_session_post",
+      "kind": "test",
+      "exported": false,
+      "line": 9
+    },
+    {
+      "id": "tests/test_client.py#test_typed",
+      "kind": "test",
+      "exported": false,
+      "line": 14
+    }
+  ],
+  "edges": [
+    {
+      "from": "tests/conftest.py#chained",
+      "to": "tests/conftest.py#typed",
+      "kind": "calls",
+      "confidence": "inferred",
+      "file": "tests/conftest.py",
+      "line": 27
+    },
+    {
+      "from": "tests/conftest.py#client",
+      "to": "shop/client.py#Client",
+      "kind": "calls",
+      "confidence": "resolved",
+      "file": "tests/conftest.py",
+      "line": 11
+    },
+    {
+      "from": "tests/conftest.py#parametrised",
+      "to": "shop/client.py#Client",
+      "kind": "calls",
+      "confidence": "resolved",
+      "file": "tests/conftest.py",
+      "line": 35
+    },
+    {
+      "from": "tests/conftest.py#session",
+      "to": "shop/client.py#Session",
+      "kind": "calls",
+      "confidence": "resolved",
+      "file": "tests/conftest.py",
+      "line": 17
+    },
+    {
+      "from": "tests/test_client.py#test_chained",
+      "to": "shop/client.py#Client.get",
+      "kind": "calls",
+      "confidence": "inferred",
+      "file": "tests/test_client.py",
+      "line": 21
+    },
+    {
+      "from": "tests/test_client.py#test_chained",
+      "to": "tests/conftest.py#chained",
+      "kind": "calls",
+      "confidence": "inferred",
+      "file": "tests/test_client.py",
+      "line": 19
+    },
+    {
+      "from": "tests/test_client.py#test_client_get",
+      "to": "shop/client.py#Client.get",
+      "kind": "calls",
+      "confidence": "inferred",
+      "file": "tests/test_client.py",
+      "line": 6
+    },
+    {
+      "from": "tests/test_client.py#test_client_get",
+      "to": "tests/conftest.py#client",
+      "kind": "calls",
+      "confidence": "inferred",
+      "file": "tests/test_client.py",
+      "line": 4
+    },
+    {
+      "from": "tests/test_client.py#test_session_post",
+      "to": "shop/client.py#Session.post",
+      "kind": "calls",
+      "confidence": "inferred",
+      "file": "tests/test_client.py",
+      "line": 11
+    },
+    {
+      "from": "tests/test_client.py#test_session_post",
+      "to": "tests/conftest.py#session",
+      "kind": "calls",
+      "confidence": "inferred",
+      "file": "tests/test_client.py",
+      "line": 9
+    },
+    {
+      "from": "tests/test_client.py#test_typed",
+      "to": "shop/client.py#Client.get",
+      "kind": "calls",
+      "confidence": "inferred",
+      "file": "tests/test_client.py",
+      "line": 16
+    },
+    {
+      "from": "tests/test_client.py#test_typed",
+      "to": "tests/conftest.py#typed",
+      "kind": "calls",
+      "confidence": "inferred",
+      "file": "tests/test_client.py",
+      "line": 14
+    }
+  ],
+  "entries": [],
+  "unverified": [
+    {
+      "file": "tests/test_client.py",
+      "line": 24,
+      "reasonContains": "parametrised"
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "change Client.get body",
+      "change": {
+        "file": "shop/client.py",
+        "symbol": "Client.get",
+        "changeType": "body"
+      },
+      "affected": [],
+      "tests": [
+        {
+          "file": "tests/test_client.py",
+          "confidence": "inferred"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,174 @@
+{
+  "fixture": "py-regress-loop-receiver",
+  "language": "python",
+  "covers": [
+    "`for item in items: item.stop()` resolves at `inferred` when the iterable's element type is provable",
+    "provable means: the annotated parameter (`list[Item]`), the literal (`[Handler(), Handler()]`), `.items()`/`.values()` on an annotated mapping, `enumerate(...)` and `zip(...)`",
+    "iterating a mapping yields its **keys**, so the same loop cannot be mistaken for its values",
+    "regression: a call on a loop variable produced no edge and no `Can't prove` line at all",
+    "nothing types `rows`, so `row.stop()` in `over_unknown` stays unresolved rather than guessed"
+  ],
+  "nodes": [
+    {
+      "id": "odd dir/labels.py#label",
+      "kind": "function",
+      "exported": true,
+      "line": 4
+    },
+    {
+      "id": "shop/handlers.py#Handler",
+      "kind": "class",
+      "exported": true,
+      "line": 4
+    },
+    {
+      "id": "shop/handlers.py#Handler.run",
+      "kind": "method",
+      "exported": true,
+      "line": 7
+    },
+    {
+      "id": "shop/handlers.py#Item",
+      "kind": "class",
+      "exported": true,
+      "line": 11
+    },
+    {
+      "id": "shop/handlers.py#Item.stop",
+      "kind": "method",
+      "exported": true,
+      "line": 14
+    },
+    {
+      "id": "shop/loops.py#over_enumerate",
+      "kind": "function",
+      "exported": true,
+      "line": 40
+    },
+    {
+      "id": "shop/loops.py#over_literal",
+      "kind": "function",
+      "exported": true,
+      "line": 16
+    },
+    {
+      "id": "shop/loops.py#over_mapping",
+      "kind": "function",
+      "exported": true,
+      "line": 24
+    },
+    {
+      "id": "shop/loops.py#over_unknown",
+      "kind": "function",
+      "exported": true,
+      "line": 52
+    },
+    {
+      "id": "shop/loops.py#over_values",
+      "kind": "function",
+      "exported": true,
+      "line": 34
+    },
+    {
+      "id": "shop/loops.py#over_zip",
+      "kind": "function",
+      "exported": true,
+      "line": 46
+    },
+    {
+      "id": "shop/loops.py#walk",
+      "kind": "function",
+      "exported": true,
+      "line": 8
+    }
+  ],
+  "edges": [
+    {
+      "from": "shop/loops.py#over_enumerate",
+      "to": "shop/handlers.py#Item.stop",
+      "kind": "calls",
+      "confidence": "inferred",
+      "file": "shop/loops.py",
+      "line": 43
+    },
+    {
+      "from": "shop/loops.py#over_literal",
+      "to": "shop/handlers.py#Handler.run",
+      "kind": "calls",
+      "confidence": "inferred",
+      "file": "shop/loops.py",
+      "line": 20
+    },
+    {
+      "from": "shop/loops.py#over_mapping",
+      "to": "shop/handlers.py#Handler.run",
+      "kind": "calls",
+      "confidence": "inferred",
+      "file": "shop/loops.py",
+      "line": 28
+    },
+    {
+      "from": "shop/loops.py#over_values",
+      "to": "shop/handlers.py#Handler.run",
+      "kind": "calls",
+      "confidence": "inferred",
+      "file": "shop/loops.py",
+      "line": 37
+    },
+    {
+      "from": "shop/loops.py#over_zip",
+      "to": "shop/handlers.py#Handler.run",
+      "kind": "calls",
+      "confidence": "inferred",
+      "file": "shop/loops.py",
+      "line": 49
+    },
+    {
+      "from": "shop/loops.py#walk",
+      "to": "shop/handlers.py#Item.stop",
+      "kind": "calls",
+      "confidence": "inferred",
+      "file": "shop/loops.py",
+      "line": 12
+    }
+  ],
+  "entries": [],
+  "unverified": [],
+  "scenarios": [
+    {
+      "name": "change Handler.run body",
+      "change": {
+        "file": "shop/handlers.py",
+        "symbol": "Handler.run",
+        "changeType": "body"
+      },
+      "affected": [
+        {
+          "id": "shop/loops.py#over_literal",
+          "distance": 1,
+          "risk": "med",
+          "confidence": "inferred"
+        },
+        {
+          "id": "shop/loops.py#over_mapping",
+          "distance": 1,
+          "risk": "med",
+          "confidence": "inferred"
+        },
+        {
+          "id": "shop/loops.py#over_values",
+          "distance": 1,
+          "risk": "med",
+          "confidence": "inferred"
+        },
+        {
+          "id": "shop/loops.py#over_zip",
+          "distance": 1,
+          "risk": "med",
+          "confidence": "inferred"
+        }
+      ],
+      "tests": []
+    }
+  ]
+}
