@@ -11,7 +11,7 @@ import { hashFile } from "../../core/discover.js";
 import { weaker } from "../../core/graph.js";
 import type { Confidence, GraphEdge, GraphNode, NodeId, NodeKind, Unverified } from "../../core/model.js";
 import { compareStrings } from "../../core/paths.js";
-import type { FileFacts, PyDecl, PyImport, PyLocalAssign } from "./facts.js";
+import type { FileFacts, PyContainer, PyDecl, PyImport, PyLocalAssign, PyLoop } from "./facts.js";
 import { loadFacts } from "./facts.js";
 import { ModuleIndex, isConftest, isTestFile, type ModuleResolution } from "./modules.js";
 import type { PythonToolchain } from "./toolchain.js";
@@ -410,6 +410,72 @@ export class Project {
     for (const base of info.decl.bases) {
       const resolved = this.resolveName(file, base);
       if (resolved) out.push(resolved);
+    }
+    return out;
+  }
+
+  /** Annotation texts that apply to `name` written in `scope`, in source order. */
+  annotationTexts(file: string, scope: string, name: string): string[] {
+    const facts = this.factsOf(file);
+    if (!facts || facts.error !== null) return [];
+    return facts.annotations
+      .filter((annotation) => annotation.scope === scope && annotation.name === name)
+      .map((annotation) => annotation.text);
+  }
+
+  /** Literal collections of calls bound to `name` in `scope`. */
+  containersOf(file: string, scope: string, name: string): PyContainer[] {
+    const facts = this.factsOf(file);
+    if (!facts || facts.error !== null) return [];
+    return facts.containers.filter((container) => container.scope === scope && container.name === name);
+  }
+
+  /** `for` bindings of `name` in `scope`, counting only loops that start at or before `line`. */
+  loopBindings(file: string, scope: string, name: string, line = Number.MAX_SAFE_INTEGER): PyLoop[] {
+    const facts = this.factsOf(file);
+    if (!facts || facts.error !== null) return [];
+    return facts.loops.filter((loop) => loop.scope === scope && loop.name === name && loop.line <= line);
+  }
+
+  /** `classQual` and every base class of it the project can see, nearest first. */
+  classLineage(file: string, classQual: string, depth = 0): Array<{ file: string; qualname: string }> {
+    if (depth > 6) return [];
+    const out = [{ file, qualname: classQual }];
+    for (const base of this.baseClasses(file, classQual)) {
+      out.push(...this.classLineage(base.file, base.qualname, depth + 1));
+    }
+    return out;
+  }
+
+  /**
+   * Annotation texts for `self.<attr>`, from an annotated attribute in any method of the class (or
+   * a base) and from an annotated class-body attribute with the same name.
+   */
+  selfAttributeAnnotations(file: string, classQual: string, attr: string): string[] {
+    const name = `self.${attr}`;
+    const out: string[] = [];
+    for (const owner of this.classLineage(file, classQual)) {
+      const facts = this.factsOf(owner.file);
+      if (!facts || facts.error !== null) continue;
+      for (const annotation of facts.annotations) {
+        if (annotation.name === name && ownerScope(annotation.scope) === owner.qualname) out.push(annotation.text);
+        else if (annotation.name === attr && annotation.scope === owner.qualname) out.push(annotation.text);
+      }
+    }
+    return out;
+  }
+
+  /** Literal collections of calls bound to `self.<attr>` anywhere in the class hierarchy. */
+  selfAttributeContainers(file: string, classQual: string, attr: string): PyContainer[] {
+    const name = `self.${attr}`;
+    const out: PyContainer[] = [];
+    for (const owner of this.classLineage(file, classQual)) {
+      const facts = this.factsOf(owner.file);
+      if (!facts || facts.error !== null) continue;
+      for (const container of facts.containers) {
+        if (container.name === name && ownerScope(container.scope) === owner.qualname) out.push(container);
+        else if (container.name === attr && container.scope === owner.qualname) out.push(container);
+      }
     }
     return out;
   }

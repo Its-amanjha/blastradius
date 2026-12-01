@@ -10,9 +10,10 @@
 
 import type { FileRef } from "../../core/adapter.js";
 import type { Confidence, GraphEdge, NodeId } from "../../core/model.js";
-import type { FileFacts, PyCall, PyDynamic } from "./facts.js";
+import type { FileFacts, PyCall, PyContainer, PyDynamic, PyLoop } from "./facts.js";
 import { dirOf, isConftest, isTestFile } from "./modules.js";
-import { classOfScope, fixtureDecorator, isFixtureDecl, isTaskDecl, Project, type ResolvedName } from "./project.js";
+import { classOfScope, fixtureDecorator, isFixtureDecl, isTaskDecl, ownerScope, Project, type ResolvedName } from "./project.js";
+import { containerType, plainType } from "./types.js";
 
 export interface Targets {
   ids: Set<NodeId>;
@@ -300,6 +301,24 @@ function resolveCalls(
     const from = nodeIdOf(project, file, call.scope);
     const callee = call.callee;
 
+    if (call.viaSubscript) {
+      // `headers[key].lower()`: the receiver is one element of a container, never a name.
+      const element = resolveSubscriptCall(project, file, call);
+      if (element) {
+        emit({
+          from,
+          to: `${element.file}#${element.qualname}`,
+          kind: "calls",
+          confidence: "inferred",
+          file,
+          line: call.line,
+        });
+      } else if (!isTestFile(file) && !isConftest(file)) {
+        project.addUnverified(file, call.line, `call on a subscript of unknown type (${subscriptText(call)})`);
+      }
+      resolveReferences(project, file, call, true, emit);
+      continue;
+    }
     if (callee === null) {
       project.addUnverified(file, call.line, dynamicMessage(facts, call));
       continue;
@@ -587,7 +606,8 @@ function resolveCallee(
     // `Class.method()` / `function.attribute` -- only class members resolve here.
     const member = decls.get(callee);
     if (member) return { file, qualname: member.decl.qualname, confidence: "resolved" };
-    return null;
+    // A parameter or a local binding can shadow a module-level name of the same spelling (a test
+    // whose `router` parameter hides the `router` fixture function): keep going instead of stopping.
   }
   if (classQual) {
     const sibling = decls.get(`${classQual}.${head}`);
@@ -606,6 +626,8 @@ function resolveCallee(
 
   const bound = resolveBoundReceiver(project, file, scope, callee, line);
   if (bound) return bound;
+  const typed = resolveTypedReceiver(project, file, scope, callee, line);
+  if (typed) return typed;
   return project.resolveName(file, callee);
 }
 
@@ -787,19 +809,266 @@ function taskDispatchReason(project: Project, file: string, callee: string): str
 }
 
 // ---------------------------------------------------------------------------
+// Typed receivers: annotations, literal containers, loop targets and fixtures
+//
+// Every link below is `inferred`: the class comes from something written in the source (an
+// annotation, a literal of calls, a `for` iterable of a known element type, a fixture's product),
+// never from a name that merely looks alike. When two sources disagree, nothing is returned.
+// ---------------------------------------------------------------------------
+
+/** Distinct class when exactly one is proven, else null (none, or a conflict). */
+function single(classes: Array<ResolvedName | null>): ResolvedName | null {
+  const byId = new Map<string, ResolvedName>();
+  for (const cls of classes) {
+    if (!cls) continue;
+    byId.set(`${cls.file}#${cls.qualname}`, cls);
+  }
+  return byId.size === 1 ? [...byId.values()][0]! : null;
+}
+
+/** The distinct class of one element of `dotted`, or null. */
+function elementClass(
+  project: Project,
+  file: string,
+  scope: string,
+  dotted: string,
+  line: number,
+  role: "iterate" | "key" | "value",
+): ResolvedName | null {
+  const found: Array<ResolvedName | null> = [];
+  for (const lookup of typeLookups(project, file, scope, dotted)) {
+    for (const text of project.annotationTexts(lookup.file, lookup.scope, lookup.name)) {
+      const type = containerType(text);
+      if (!type) continue;
+      const wanted = role === "key" ? type.key : type.element;
+      if (role === "key" && type.kind !== "mapping") continue;
+      if (role === "iterate" && type.kind === "mapping") {
+        found.push(wanted === null ? null : classNamed(project, lookup.file, wanted));
+        continue;
+      }
+      found.push(wanted === null ? null : classNamed(project, lookup.file, wanted));
+    }
+    for (const container of project.containersOf(lookup.file, lookup.scope, lookup.name)) {
+      found.push(literalElementClass(project, lookup.file, container, role));
+    }
+  }
+  return single(found);
+}
+
+/** Every element of a literal like `{"a": A(), "b": A()}` is one class, or nothing. */
+function literalElementClass(
+  project: Project,
+  file: string,
+  container: PyContainer,
+  role: "iterate" | "key" | "value",
+): ResolvedName | null {
+  // Iterating a dict or reading `.keys()` yields its keys, and a literal's keys are not calls.
+  if (container.kind === "dict" && role !== "value") return null;
+  return single(container.elements.map((text) => classNamed(project, file, text)));
+}
+
+/**
+ * The class a value expression holds: a local binding, an annotation (a parameter, a local, a
+ * `self.<attr>` or a class attribute with the same name), a `for` target, or the product of the
+ * pytest fixture a test parameter names.
+ */
+function valueClass(
+  project: Project,
+  file: string,
+  scope: string,
+  dotted: string,
+  line: number,
+): ResolvedName | null {
+  const segments = dotted.split(".");
+  const head = segments[0]!;
+  const classQual = classOfScope(scope, project.declsOf(file));
+
+  if (head === "self" || head === "cls") {
+    if (!classQual || segments.length < 2) return null;
+    return chainThroughAttributes(project, file, classQual, segments.slice(1));
+  }
+  if (head === "super") return null;
+
+  if (segments.length === 1) {
+    // A written annotation (`box: Box`) is a type fact, so the call is `inferred`; a receiver
+    // with no such fact (a literal, an attribute read, a third-party call) stays unproven.
+    const sources: Array<ResolvedName | null> = [
+      localReceiverClass(project, file, scope, head, line),
+      loopClass(project, file, scope, head, line),
+      annotationClass(project, file, scope, head),
+    ];
+    if (isTestFile(file) || isConftest(file)) {
+      sources.push(parameterProductClass(project, file, scope, head, 0));
+    }
+    return single(sources);
+  }
+
+  // `obj.attr.member`: the head's class first, then the attributes it exposes.
+  const owner = valueClass(project, file, scope, head, line);
+  if (!owner) return null;
+  return chainThroughAttributes(project, owner.file, owner.qualname, segments.slice(1), owner.file);
+}
+
+/** Walk `attr.attr` from an owner class through `self.<attr>` bindings and one-line properties. */
+function chainThroughAttributes(
+  project: Project,
+  file: string,
+  classQual: string,
+  attrs: string[],
+  walkFrom = file,
+): ResolvedName | null {
+  let current: ResolvedName | null = { file: walkFrom, qualname: classQual, confidence: "inferred" };
+  for (const attr of attrs) {
+    if (!current) return null;
+    current = selfAttributeClass(project, current.file, current.qualname, attr);
+  }
+  return current;
+}
+
+/** A plain (non-container) annotation for the name: one class, or nothing. */
+function annotationClass(project: Project, file: string, scope: string, name: string): ResolvedName | null {
+  const found: Array<ResolvedName | null> = [];
+  for (const lookup of typeLookups(project, file, scope, name)) {
+    for (const text of project.annotationTexts(lookup.file, lookup.scope, lookup.name)) {
+      const type = plainType(text);
+      if (type === null) continue;
+      found.push(classNamed(project, lookup.file, type));
+    }
+  }
+  return single(found);
+}
+
+/** The element class of the iterable a `for` target walks, or nothing. */
+function loopClass(project: Project, file: string, scope: string, name: string, line: number): ResolvedName | null {
+  const loops: PyLoop[] = project.loopBindings(file, scope, name, line);
+  if (loops.length === 0) return null;
+  return single(
+    loops.map((loop) =>
+      elementClass(project, file, loop.scope, loop.iterable, loop.line, loop.role === "element" ? "iterate" : loop.role),
+    ),
+  );
+}
+
+/**
+ * Where a type fact may be written for `dotted`: the enclosing scope, the class hierarchy for a
+ * `self.<attr>`, and the module for a plain name.
+ */
+function typeLookups(
+  project: Project,
+  file: string,
+  scope: string,
+  dotted: string,
+): Array<{ file: string; scope: string; name: string }> {
+  const out = [{ file, scope, name: dotted }];
+  if (dotted.startsWith("self.") || dotted.startsWith("cls.")) {
+    const rest = dotted.slice(dotted.indexOf(".") + 1);
+    const classQual = classOfScope(scope, project.declsOf(file));
+    if (classQual) {
+      for (const owner of project.classLineage(file, classQual)) {
+        out.push({ file: owner.file, scope: owner.qualname, name: rest });
+        for (const info of project.declsOf(owner.file).values()) {
+          if (info.decl.kind === "class" || ownerScope(info.decl.qualname) !== owner.qualname) continue;
+          out.push({ file: owner.file, scope: info.decl.qualname, name: dotted });
+        }
+      }
+    }
+    return out;
+  }
+  if (!dotted.includes(".")) out.push({ file, scope: "<module>", name: dotted });
+  return out;
+}
+
+/**
+ * The class the pytest fixture named `name` produces, read from its `return`/`yield` or its return
+ * annotation. A fixture that returns another fixture's parameter follows the chain, three levels
+ * deep at most. An overridden or parametrised fixture gives nothing, as before.
+ */
+function parameterProductClass(
+  project: Project,
+  file: string,
+  scope: string,
+  name: string,
+  depth: number,
+): ResolvedName | null {
+  if (depth > 3) return null;
+  const owner = project.declsOf(file).get(scope);
+  if (!owner || owner.decl.kind === "class" || !owner.decl.params.includes(name)) return null;
+  const hit = findFixture(project, file, name);
+  if (hit === null || hit.kind !== "found") return null;
+  const decl = project.decl(hit.file, hit.qualname)?.decl;
+  if (!decl) return null;
+  if (decl.returnAnnotation) {
+    // The annotation is authoritative: it is read as written, and nothing is guessed when it
+    // names a type the project does not declare.
+    const text = plainType(decl.returnAnnotation);
+    return text === null ? null : classNamed(project, hit.file, text);
+  }
+  const found: Array<ResolvedName | null> = [];
+  for (const product of [...(decl.returns ?? []), ...(decl.yields ?? [])]) {
+    const cls = classNamed(project, hit.file, product);
+    if (cls) {
+      found.push(cls);
+      continue;
+    }
+    if (decl.params.includes(product)) {
+      const inner = parameterProductClass(project, hit.file, hit.qualname, product, depth + 1);
+      if (!inner) return null;
+      found.push(inner);
+      continue;
+    }
+    return null; // the fixture produces something this analysis cannot name
+  }
+  return single(found);
+}
+
+/** `BASE[INDEX].member(...)` where the container's element class is provable. */
+function resolveSubscriptCall(project: Project, file: string, call: PyCall): ResolvedName | null {
+  const via = call.viaSubscript;
+  if (!via || via.members.length !== 1) return null;
+  const element = elementClass(project, file, call.scope, via.base, call.line, "value");
+  if (!element) return null;
+  const member = findInHierarchy(project, element.file, element.qualname, via.members[0]!);
+  return member ? { ...member, confidence: "inferred" } : null;
+}
+
+/** Readable text of a subscript receiver, for the `Can't prove` line. */
+function subscriptText(call: PyCall): string {
+  const via = call.viaSubscript!;
+  return `${via.base}[…].${via.members.join(".")}`;
+}
+
+/** `name.member()` / `self.attr.member()` where the receiver's class comes from a type fact. */
+function resolveTypedReceiver(
+  project: Project,
+  file: string,
+  scope: string,
+  callee: string,
+  line: number,
+): ResolvedName | null {
+  const segments = callee.split(".");
+  if (segments.length < 2) return null;
+  const owner = valueClass(project, file, scope, segments.slice(0, -1).join("."), line);
+  if (!owner) return null;
+  const member = findInHierarchy(project, owner.file, owner.qualname, segments[segments.length - 1]!);
+  return member ? { ...member, confidence: "inferred" } : null;
+}
+
+// ---------------------------------------------------------------------------
 // pytest fixtures (CONTRACTS C6)
 // ---------------------------------------------------------------------------
 
 function fixtureLevels(project: Project, file: string): string[] {
-  const levels = [file];
+  // A conftest is its own fixture level, so the walk must not list it twice: a duplicate looks
+  // like an override and would turn every fixture-to-fixture reference into "Can't prove".
+  const levels = new Set<string>([file]);
   let dir = dirOf(file);
   for (;;) {
     const conftest = dir === "" ? "conftest.py" : `${dir}/conftest.py`;
-    if (project.index.get(conftest)) levels.push(conftest);
+    if (project.index.get(conftest)) levels.add(conftest);
     if (dir === "") break;
     dir = dirOf(dir);
   }
-  return levels;
+  return [...levels];
 }
 
 function resolveFixtures(project: Project, candidates: FileRef[], emit: (edge: GraphEdge) => void): void {
@@ -815,12 +1084,15 @@ function resolveFixtures(project: Project, candidates: FileRef[], emit: (edge: G
     }
   }
 
-  const seen = new Set<string>();
+  // `done` blocks re-processing, `queued` blocks re-enqueueing. A fixture that takes another
+  // fixture has to reach the queue even though it was already recorded when it was first found.
+  const done = new Set<string>();
+  const queued = new Set<string>();
   while (queue.length > 0) {
     const test = queue.shift()!;
     const key = `${test.file}#${test.qualname}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    if (done.has(key)) continue;
+    done.add(key);
     for (const param of test.params) {
       if (param === "self" || param === "cls" || param === "request") continue;
       const found = findFixture(project, test.file, param);
@@ -841,8 +1113,8 @@ function resolveFixtures(project: Project, candidates: FileRef[], emit: (edge: G
         file: test.file,
         line: test.line,
       });
-      if (!seen.has(found.id)) {
-        seen.add(found.id);
+      if (!queued.has(found.id)) {
+        queued.add(found.id);
         queue.push({ file: found.file, qualname: found.qualname, line: found.line, params: found.params });
       }
     }

@@ -14,7 +14,7 @@ import { Cache } from "../../core/cache.js";
 import { run } from "../../core/proc.js";
 import type { PythonToolchain } from "./toolchain.js";
 
-export const HELPER_VERSION = 6;
+export const HELPER_VERSION = 7;
 export const CACHE_NAMESPACE = `python@${HELPER_VERSION}`;
 /** dist/adapters/python/facts.js -> <package root>/helpers/py/br_ast.py */
 export const HELPER_PATH = fileURLToPath(new URL("../../../helpers/py/br_ast.py", import.meta.url));
@@ -46,8 +46,12 @@ export interface PyDecl {
   paramAnnotations?: Record<string, string>;
   bases: string[];
   signature: string;
-  /** Dotted texts of the `return <name>` statements in the body, in source order. */
+  /** Dotted texts of the `return <name>` (or `return Call(...)`) values, in source order. */
   returns?: string[];
+  /** Dotted texts of the `yield <name>` (or `yield Call(...)`) values, in source order. */
+  yields?: string[];
+  /** Source text of the return annotation, null when absent. */
+  returnAnnotation?: string | null;
 }
 
 export interface PyImportName {
@@ -72,6 +76,17 @@ export interface PyCall {
   keywords: Record<string, ArgFact>;
   /** True only for calls written inside a module-level `if __name__ == "__main__":`. */
   inMainBlock?: boolean;
+  /** `BASE[INDEX].members[0](...)`: the receiver shape of a call made through a subscript. */
+  viaSubscript?: ViaSubscript;
+}
+
+export interface ViaSubscript {
+  /** Dotted text of the subscripted value (`headers`, `self.handlers`). */
+  base: string;
+  /** The index expression, as an argument fact (`{"str": "X"}`, `{"dotted": "key"}`). */
+  index: ArgFact;
+  /** Attribute names between the subscript and the call, in source order. */
+  members: string[];
 }
 
 export interface PySubscript {
@@ -100,6 +115,40 @@ export interface PyLocalAssign {
   name: string;
   value: string | null;
   branch: boolean;
+}
+
+/** An annotation as a type fact (helper additive field): `{line, scope, name, text}`. */
+export interface PyAnnotation {
+  line: number;
+  /** Enclosing class/function qualname, or `<module>`. */
+  scope: string;
+  /** The annotated name: a parameter, a local, a `self.<attr>` or a class attribute. */
+  name: string;
+  /** Source text of the annotation, subscripts included. */
+  text: string;
+}
+
+/** A literal collection of calls bound to one name (helper additive field). */
+export interface PyContainer {
+  line: number;
+  scope: string;
+  name: string;
+  kind: "dict" | "list" | "tuple" | "set";
+  /** Dotted callee texts of the literal's elements, in source order. */
+  elements: string[];
+}
+
+/** A `for` target and what it iterates over (helper additive field). */
+export interface PyLoop {
+  line: number;
+  scope: string;
+  name: string;
+  /** Dotted text of the iterated value (`self.dicts` for `for d in self.dicts`). */
+  iterable: string;
+  /** Which part of the iterable this name takes. */
+  role: "element" | "key" | "value";
+  /** Position in a tuple target, when it matters. */
+  index: number | null;
 }
 
 export interface PyDynamic {
@@ -137,6 +186,12 @@ export interface FileFacts {
   localAssigns: PyLocalAssign[];
   /** Sites that run a protocol method the source never names (helper additive field). */
   implicit: PyImplicit[];
+  /** Annotation facts for parameters, locals, attributes and class attributes. */
+  annotations: PyAnnotation[];
+  /** Literal collections of calls, for a container whose element class is provable. */
+  containers: PyContainer[];
+  /** `for` targets, for a loop variable whose element class is provable. */
+  loops: PyLoop[];
   dunderAll: string[];
   dunderAllLine: number | null;
   /** True: written out as a literal; false: computed; null: no `__all__` assignment. */
@@ -217,6 +272,60 @@ function implicitSites(value: unknown): PyImplicit[] {
   return out;
 }
 
+/** Only well-formed type facts; a malformed entry is dropped, never guessed at. */
+function annotationFacts(value: unknown): PyAnnotation[] {
+  if (!Array.isArray(value)) return [];
+  const out: PyAnnotation[] = [];
+  for (const raw of value) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const r = raw as Record<string, unknown>;
+    if (typeof r.scope !== "string" || typeof r.name !== "string" || typeof r.text !== "string") continue;
+    out.push({ line: typeof r.line === "number" ? r.line : 0, scope: r.scope, name: r.name, text: r.text });
+  }
+  return out;
+}
+
+function containerFacts(value: unknown): PyContainer[] {
+  if (!Array.isArray(value)) return [];
+  const out: PyContainer[] = [];
+  for (const raw of value) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const r = raw as Record<string, unknown>;
+    const kind = r.kind;
+    if (typeof r.scope !== "string" || typeof r.name !== "string") continue;
+    if (kind !== "dict" && kind !== "list" && kind !== "tuple" && kind !== "set") continue;
+    out.push({
+      line: typeof r.line === "number" ? r.line : 0,
+      scope: r.scope,
+      name: r.name,
+      kind,
+      elements: strings(r.elements),
+    });
+  }
+  return out;
+}
+
+function loopFacts(value: unknown): PyLoop[] {
+  if (!Array.isArray(value)) return [];
+  const out: PyLoop[] = [];
+  for (const raw of value) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const r = raw as Record<string, unknown>;
+    const role = r.role;
+    if (typeof r.scope !== "string" || typeof r.name !== "string" || typeof r.iterable !== "string") continue;
+    if (role !== "element" && role !== "key" && role !== "value") continue;
+    out.push({
+      line: typeof r.line === "number" ? r.line : 0,
+      scope: r.scope,
+      name: r.name,
+      iterable: r.iterable,
+      role,
+      index: typeof r.index === "number" ? r.index : null,
+    });
+  }
+  return out;
+}
+
 function normaliseFacts(raw: unknown): FileFacts | null {
   if (typeof raw !== "object" || raw === null) return null;
   const r = raw as Record<string, unknown>;
@@ -235,6 +344,9 @@ function normaliseFacts(raw: unknown): FileFacts | null {
     assigns: Array.isArray(r.assigns) ? (r.assigns as PyAssign[]) : [],
     localAssigns: localAssigns(r.localAssigns),
     implicit: implicitSites(r.implicit),
+    annotations: annotationFacts(r.annotations),
+    containers: containerFacts(r.containers),
+    loops: loopFacts(r.loops),
     dunderAll: strings(r.dunderAll),
     dunderAllLine: typeof r.dunderAllLine === "number" ? r.dunderAllLine : null,
     dunderAllLiteral: typeof r.dunderAllLiteral === "boolean" ? r.dunderAllLiteral : null,
