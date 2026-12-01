@@ -1,4 +1,4 @@
-import type { Confidence } from "../core/model.js";
+import type { Confidence, TestEntry } from "../core/model.js";
 
 /** A test runner this module knows how to detect and drive. */
 export type RunnerId =
@@ -13,7 +13,7 @@ export type RunnerId =
 
 export type PackageManager = "pnpm" | "yarn" | "npm";
 
-export type TestSource = "graph" | "runner" | "convention" | "setup";
+export type TestSource = TestEntry["sources"][number];
 
 /** Where a single test file/package sits: which runner runs it, from which directory, as what. */
 export interface Placement {

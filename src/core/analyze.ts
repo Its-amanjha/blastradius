@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Adapter, AdapterContext, FileDiff, FileRef, TestSelector } from "./adapter.js";
+import type { CoverageHit } from "../coverage/map.js";
 import { Cache } from "./cache.js";
 import { FileStamps } from "./file-stamps.js";
 import { createGitRunner, headSha, isDirty, listFiles, repository, showFiles, workingChanges } from "./git.js";
@@ -25,6 +26,7 @@ const kinds = ["imports", "calls", "references", "extends", "implements", "rende
 interface RunnerSelection {
   root: string;
   candidates: TestCandidate[];
+  coverage?: CoverageHit[];
   changedFiles: string[];
   languages: string[];
   ctx: AdapterContext;
@@ -353,8 +355,12 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters?: readonly Ada
   const loaded = await runnerModule;
   if (loaded && "error" in loaded) throw loaded.error;
   const runners = loaded?.result;
+  const coverage = opts.mode.kind === "changed" && diffs.length && process.env.BLASTRADIUS_DISABLE_COVERAGE !== "1" &&
+    existsSync(path.join(cacheDir, "coverage-map.json"))
+    ? (await import("../coverage/map.js")).selectCoverage(root, diffs, new Set(chosen.map(adapter => adapter.id)), warn)
+    : undefined;
   const selected = runners ? await runners.selectTests({
-    root, candidates: ranked.graphTests, changedFiles, languages: languages.filter(language =>
+    root, candidates: ranked.graphTests, coverage, changedFiles, languages: languages.filter(language =>
       active.some(item => item.adapter.id === language)), ctx,
   }) : { tests: [], testsTotal: active.reduce((total, item) =>
     total + item.files.filter(file => item.selector?.isTestFile(file.path)).length, 0),

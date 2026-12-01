@@ -135,7 +135,7 @@ export interface TestEntry {
   validatedReason?: string;
   /** Printed note, e.g. "requires a running app". */
   note?: string;
-  sources: Array<"graph" | "runner" | "convention" | "setup">;
+  sources: Array<"graph" | "runner" | "convention" | "setup" | "coverage">;
 }
 
 export interface Report {

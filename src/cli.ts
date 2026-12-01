@@ -6,6 +6,7 @@ const commands = [
   ["changed", "[--since <ref>] [--lang ts|py|go|all] [--json] [--out <file>] [--fail-on none|med|high] [--top N] [--runner-assist]", "what your uncommitted change affects"],
   ["uses", "<symbol|file:line> [--depth N] [--json]", "what depends on one symbol"],
   ["test", "[--dry-run] [--changed] [-- <runner args>]", "run only the affected tests"],
+  ["coverage", "collect [--lang ts|py|go]", "run tests and record coverage for future reports"],
   ["report", "[--out blastradius-report.html]", "write the offline HTML chart"],
   ["map", "[--json]", "the whole dependency map"],
   ["doctor", "[path]", "show the detected environment"],
@@ -94,6 +95,14 @@ async function main(argv: string[]): Promise<number> {
       positionalCount(positionals, 0, 0, command);
       const { runTest } = await import("./commands/test.js");
       return runTest(values["dry-run"] === true, delimiter < 0 ? [] : args.slice(delimiter + 1));
+    }
+    case "coverage": {
+      const { values, positionals } = parse({ lang: string });
+      if (showHelp(values.help)) return 0;
+      positionalCount(positionals, 1, 1, command);
+      if (positionals[0] !== "collect") throw new Error("Usage: br coverage collect [--lang ts|py|go]");
+      const { runCoverage } = await import("./commands/coverage.js");
+      return runCoverage(values.lang);
     }
     case "report": {
       const { values, positionals } = parse({ out: string });

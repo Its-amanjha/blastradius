@@ -20,6 +20,7 @@ function parseArgs(argv) {
     else if (a === "--out") args.out = path.resolve(argv[++i]);
     else if (a === "--repo") args.repo = path.resolve(argv[++i]);
     else if (a === "--skip-existing") args.skipExisting = true;
+    else if (a === "--coverage") args.coverage = true;
     else if (a !== "--root" && argv[i - 1] !== "--root") throw new Error(`unknown argument: ${a}`);
   }
   return args;
@@ -69,6 +70,14 @@ function runOneTarget(target, args, root) {
   const cli = path.join(args.repo, "dist", "cli.js");
   const cwd = path.join(scratch, target.runner.cwd);
   const env = childEnv(target);
+  if (args.coverage) {
+    const dir = path.join(scratch, ".blastradius");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.copyFileSync(path.join(outDir, "coverage", target.name + ".json"), path.join(dir, "coverage-map.json"));
+    delete env.BLASTRADIUS_DISABLE_COVERAGE;
+  } else {
+    env.BLASTRADIUS_DISABLE_COVERAGE = "1";
+  }
 
   let processed = 0;
   for (const mutant of mutants) {

@@ -407,7 +407,8 @@
               "graph",
               "runner",
               "convention",
-              "setup"
+              "setup",
+              "coverage"
             ]
           },
           "description": "Where the selection came from; a union, keyed per normalised path. Sorted by the renderer."

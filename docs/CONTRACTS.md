@@ -290,3 +290,25 @@ Ranking rules for `rankAffected` (the risk rule, decided 2026-11-30):
 - `via` lists the labels of the nearest entry points; `viaAt` is the first one's registration
   `file`/`line`.
 - Reached nodes for which `isTestNode` is true become `graphTests`, not `affected`.
+
+---
+
+## C8. Coverage evidence
+
+`TestEntry.sources` also accepts `"coverage"`. A test selected only by coverage has
+`confidence: "inferred"` and reason `covers <file>:<line>`, using the first covered changed
+line. A test already selected by the graph keeps its confidence and gains `"coverage"` in
+`sources`. The merge preserves all existing selections.
+
+`br coverage collect [--lang ts|py|go]` explicitly runs the suite and writes
+`.blastradius/coverage-map.json`. Python uses coverage.py contexts around pytest test
+setup, execution and teardown. Go runs one coverage profile per test package. JavaScript
+and TypeScript run the installed Vitest or Jest once per test file with V8 coverage.
+Vitest requires its V8 provider to be installed locally. This per-file approach takes
+longer than a single whole-suite run. Collection never installs dependencies.
+
+`br changed` reads the map without running the collectors. A matching source hash can use
+current line numbers directly. When coverage matches the exact baseline blob, a
+single-line replacement maps the old covered line to the new line and a deletion uses
+the old line number. Added lines and ambiguous replacements supply no historical evidence.
+A stale or unreadable map produces one warning.

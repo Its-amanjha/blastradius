@@ -1,6 +1,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import type { AdapterContext } from "../core/adapter.js";
+import type { CoverageHit } from "../coverage/map.js";
 import type { Confidence, TestCandidate, TestEntry, TestsTotalSource } from "../core/model.js";
 import { goEnv, resolveGo } from "../adapters/go/toolchain.js";
 import { run } from "../core/proc.js";
@@ -29,6 +30,7 @@ export interface SelectInput {
   root: string;
   /** Test files reached through the graph (from rankAffected). */
   candidates: TestCandidate[];
+  coverage?: CoverageHit[];
   /** Changed source files, for path conventions. */
   changedFiles: string[];
   /** Adapter ids present in this run. */
@@ -100,12 +102,12 @@ export async function selectTests(input: SelectInput): Promise<SelectResult> {
         reason,
         sources: new Set([source]),
         abs: absFile,
-        placement,
+        placement: source === "coverage" && language === "python" ? { ...placement, runner: "pytest" } : placement,
       });
       return;
     }
     existing.sources.add(source);
-    if (CONFIDENCE_RANK[confidence] > CONFIDENCE_RANK[existing.confidence]) {
+    if (source !== "coverage" && CONFIDENCE_RANK[confidence] > CONFIDENCE_RANK[existing.confidence]) {
       existing.confidence = confidence;
       existing.reason = reason;
     }
@@ -177,6 +179,10 @@ export async function selectTests(input: SelectInput): Promise<SelectResult> {
     }
   }
 
+  for (const hit of input.coverage ?? []) {
+    const file = path.resolve(root, hit.file);
+    if (existsSync(file)) await add(file, hit.language, "inferred", hit.reason, "coverage");
+  }
   const pending = [...merged.values()];
   const checks = await validateTests(pending, {
     root,
