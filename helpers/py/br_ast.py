@@ -20,7 +20,7 @@ import sys
 import tokenize
 
 HELPER = "br_ast"
-VERSION = 5
+VERSION = 6
 
 
 class _SourceError(Exception):
@@ -132,6 +132,13 @@ def _string_items(node):
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
         return _string_items(node.left) + _string_items(node.right)
     return []
+
+
+def _string_literal_value(node):
+    """The value of a string literal, or None for any other expression."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    return None
 
 
 def _literal_strings(node):
@@ -319,6 +326,82 @@ def call_arg_fact(node):
 
 
 # ---------------------------------------------------------------------------
+# Implicit protocol calls (additive to C3)
+#
+# Python runs methods nobody names: `repr(x)` is `type(x).__repr__(x)`, `x == y` is
+# `__eq__`, `x[k]` is `__getitem__`. Each site below is reported with the dotted text of the
+# operand and the protocol methods the interpreter tries, in order; which of them exists is
+# decided cross-file by the adapter, so the helper stays a per-file syntactic report.
+# ---------------------------------------------------------------------------
+
+# left operand method, right operand (reflected) method
+BINARY_METHODS = {
+    ast.Add: ("__add__", "__radd__"),
+    ast.Sub: ("__sub__", "__rsub__"),
+    ast.Mult: ("__mul__", "__rmul__"),
+    ast.MatMult: ("__matmul__", "__rmatmul__"),
+    ast.Div: ("__truediv__", "__rtruediv__"),
+    ast.FloorDiv: ("__floordiv__", "__rfloordiv__"),
+    ast.Mod: ("__mod__", "__rmod__"),
+    ast.Pow: ("__pow__", "__rpow__"),
+    ast.LShift: ("__lshift__", "__rlshift__"),
+    ast.RShift: ("__rshift__", "__rrshift__"),
+    ast.BitOr: ("__or__", "__ror__"),
+    ast.BitXor: ("__xor__", "__rxor__"),
+    ast.BitAnd: ("__and__", "__rand__"),
+}
+
+UNARY_METHODS = {ast.USub: "__neg__", ast.UAdd: "__pos__", ast.Invert: "__invert__"}
+
+# `x == y` on the left, on the right: `x.__eq__(y)`, falling back to `y.__eq__(x)`.
+COMPARE_METHODS = {
+    ast.Eq: ("__eq__", "__eq__"),
+    ast.NotEq: ("__ne__", "__ne__"),
+    ast.Lt: ("__lt__", "__gt__"),
+    ast.LtE: ("__le__", "__ge__"),
+    ast.Gt: ("__gt__", "__lt__"),
+    ast.GtE: ("__ge__", "__le__"),
+}
+
+SUBSCRIPT_METHODS = {"getitem": "__getitem__", "setitem": "__setitem__", "delitem": "__delitem__"}
+
+STR_METHODS = ("__str__", "__repr__")
+FORMAT_METHODS = ("__format__", "__str__", "__repr__")
+REPR_METHODS = ("__repr__",)
+TRUTH_METHODS = ("__bool__", "__len__")
+ITER_METHODS = ("__iter__",)
+CONTAINS_METHODS = ("__contains__", "__iter__")
+
+# Builtin functions that run a protocol method on an argument: name -> (kind, methods,
+# which positional arguments carry the operand).
+BUILTIN_SITES = {
+    "repr": ("builtin", REPR_METHODS, "first"),
+    "ascii": ("builtin", REPR_METHODS, "first"),
+    "str": ("builtin", STR_METHODS, "first"),
+    "format": ("builtin", FORMAT_METHODS, "first"),
+    "print": ("builtin", STR_METHODS, "all"),
+    "len": ("builtin", ("__len__",), "first"),
+    "bool": ("builtin", TRUTH_METHODS, "first"),
+    "hash": ("builtin", ("__hash__",), "first"),
+    "abs": ("builtin", ("__abs__",), "first"),
+    "iter": ("builtin", ITER_METHODS, "first"),
+    "next": ("builtin", ("__next__",), "first"),
+    "list": ("builtin", ITER_METHODS, "first"),
+    "tuple": ("builtin", ITER_METHODS, "first"),
+    "set": ("builtin", ITER_METHODS, "first"),
+    "frozenset": ("builtin", ITER_METHODS, "first"),
+    "sorted": ("builtin", ITER_METHODS, "first"),
+    "reversed": ("builtin", ITER_METHODS, "first"),
+    "enumerate": ("builtin", ITER_METHODS, "first"),
+    "sum": ("builtin", ITER_METHODS, "first"),
+    "any": ("builtin", ITER_METHODS, "first"),
+    "all": ("builtin", ITER_METHODS, "first"),
+    "min": ("builtin", ITER_METHODS, "first"),
+    "max": ("builtin", ITER_METHODS, "first"),
+}
+
+
+# ---------------------------------------------------------------------------
 # Per-file collection
 # ---------------------------------------------------------------------------
 
@@ -333,6 +416,7 @@ class Collector(ast.NodeVisitor):
         self.subscripts = []
         self.assigns = []
         self.local_assigns = []
+        self.implicit = []
         self.dynamic = []
         self.dunder_all = []
         self.dunder_all_line = None
@@ -379,6 +463,31 @@ class Collector(ast.NodeVisitor):
     def _end_line(self, node):
         end = getattr(node, "end_lineno", None)
         return end if isinstance(end, int) else node.lineno
+
+    # -- implicit protocol sites -------------------------------------------
+
+    def _op(self, node, kind, operand, methods, name=None):
+        """One site that runs `methods` on `operand` without naming them (`repr(x)`)."""
+        text = expr_text(operand)
+        if text is None:
+            return  # not a dotted name: nothing the adapter could type
+        # A comprehension node has no position of its own; its iterable does.
+        line = getattr(node, "lineno", None)
+        column = getattr(node, "col_offset", None)
+        if line is None:
+            line = getattr(operand, "lineno", 1)
+            column = getattr(operand, "col_offset", 0)
+        entry = {
+            "line": line,
+            "_col": column,
+            "scope": self._scope(),
+            "kind": kind,
+            "operand": text,
+            "methods": list(methods),
+        }
+        if name is not None:
+            entry["name"] = name
+        self.implicit.append(entry)
 
     # -- imports ------------------------------------------------------------
 
@@ -524,6 +633,7 @@ class Collector(ast.NodeVisitor):
         self.visit_Try(node)
 
     def visit_If(self, node):
+        self._truth(node, node.test)
         is_main = not self._frames and _is_main_guard(node.test)
         if is_main:
             self.main_block = True
@@ -545,14 +655,113 @@ class Collector(ast.NodeVisitor):
         self.generic_visit(node)
         self._branch_depth -= 1
 
+    def _truth(self, node, operand):
+        """`if x:` / `not x` read a value as true or false."""
+        self._op(node, "truth", operand, TRUTH_METHODS)
+
+    def visit_While(self, node):
+        self._truth(node, node.test)
+        self._visit_branch(node)
+
+    def visit_Assert(self, node):
+        self._truth(node, node.test)
+        self.generic_visit(node)
+
+    def visit_IfExp(self, node):
+        self._truth(node, node.test)
+        self.generic_visit(node)
+
+    def visit_BoolOp(self, node):
+        # Every operand but the last is read for its truth value; the last one is the result.
+        for value in node.values[:-1]:
+            self._truth(node, value)
+        self.generic_visit(node)
+
     def visit_For(self, node):
+        self._op(node, "iter", node.iter, ITER_METHODS)
         self._visit_branch(node)
 
     def visit_AsyncFor(self, node):
+        self._op(node, "iter", node.iter, ITER_METHODS)
         self._visit_branch(node)
 
-    def visit_While(self, node):
-        self._visit_branch(node)
+    def visit_comprehension(self, node):
+        self._op(node, "iter", node.iter, ITER_METHODS)
+        self.generic_visit(node)
+
+    def visit_With(self, node):
+        for item in node.items:
+            self._op(node, "with", item.context_expr, ("__enter__",))
+            self._op(node, "with", item.context_expr, ("__exit__",))
+        self.generic_visit(node)
+
+    def visit_AsyncWith(self, node):
+        for item in node.items:
+            self._op(node, "with", item.context_expr, ("__aenter__",))
+            self._op(node, "with", item.context_expr, ("__aexit__",))
+        self.generic_visit(node)
+
+    def visit_Compare(self, node):
+        left = node.left
+        for index, op in enumerate(node.ops):
+            right = node.comparators[index]
+            pair = COMPARE_METHODS.get(type(op))
+            if pair is not None:
+                self._op(node, "compare", left, (pair[0],))
+                self._op(node, "compare", right, (pair[1],))
+            elif isinstance(op, (ast.In, ast.NotIn)):
+                self._op(node, "contains", right, CONTAINS_METHODS)
+            left = right
+        self.generic_visit(node)
+
+    def visit_BinOp(self, node):
+        if isinstance(node.op, ast.Mod) and _string_literal_value(node.left) is not None:
+            self._percent_sites(node)
+        else:
+            pair = BINARY_METHODS.get(type(node.op))
+            if pair is not None:
+                self._op(node, "binary", node.left, (pair[0],))
+                self._op(node, "binary", node.right, (pair[1],))
+        self.generic_visit(node)
+
+    def _percent_sites(self, node):
+        """`"%s" % x` runs `__str__`, `"%r" % x` runs `__repr__`."""
+        text = _string_literal_value(node.left)
+        if text is None:
+            return
+        methods = ()
+        if "%r" in text:
+            methods += REPR_METHODS
+        if "%s" in text:
+            methods += tuple(m for m in STR_METHODS if m not in methods)
+        if not methods:
+            return
+        targets = node.right.elts if isinstance(node.right, ast.Tuple) else [node.right]
+        for item in targets:
+            self._op(node, "str", item, methods)
+
+    def visit_UnaryOp(self, node):
+        if isinstance(node.op, ast.Not):
+            self._truth(node, node.operand)
+        else:
+            method = UNARY_METHODS.get(type(node.op))
+            if method is not None:
+                self._op(node, "unary", node.operand, (method,))
+        self.generic_visit(node)
+
+    def visit_JoinedStr(self, node):
+        """An f-string renders each `{...}` with `__format__`, `!r`/`!a` with `__repr__`."""
+        for value in node.values:
+            if not isinstance(value, ast.FormattedValue):
+                continue
+            if value.conversion in (ord("r"), ord("a")):
+                methods = REPR_METHODS
+            elif value.conversion == ord("s"):
+                methods = STR_METHODS
+            else:
+                methods = FORMAT_METHODS
+            self._op(node, "format", value.value, methods)
+        self.generic_visit(node)
 
     def visit_Match(self, node):  # Python >= 3.10
         self._visit_branch(node)
@@ -593,14 +802,30 @@ class Collector(ast.NodeVisitor):
         if self._main_depth > 0:
             call["inMainBlock"] = True
         self.calls.append(call)
+        self._call_protocol_sites(node, func, callee)
         self.generic_visit(node)
+
+    def _call_protocol_sites(self, node, func, callee):
+        """`repr(x)`, `len(x)`, ... and `x(...)` on an instance (`__call__`)."""
+        if callee is None:
+            return
+        if "." not in callee:
+            site = BUILTIN_SITES.get(callee)
+            if site is not None:
+                kind, methods, which = site
+                args = node.args if which == "all" else node.args[:1]
+                for arg in args:
+                    self._op(node, kind, arg, methods, name=callee)
+                return
+            # A call whose target is a plain name may be an instance of a class with `__call__`.
+            self._op(node, "call", func, ("__call__",))
 
     def visit_Subscript(self, node):
         if _is_globals_call(node.value):
             self._dynamic(node, "globals-subscript")
-        elif isinstance(node.ctx, ast.Load):
+        else:
             target = expr_text(node.value)
-            if target is not None:
+            if isinstance(node.ctx, ast.Load) and target is not None:
                 # `x[k]` reads through `type(x).__getitem__`; the Node side resolves the type.
                 self.subscripts.append({
                     "line": node.lineno,
@@ -608,6 +833,9 @@ class Collector(ast.NodeVisitor):
                     "scope": self._scope(),
                     "target": target,
                 })
+            for kind, context in (("getitem", ast.Load), ("setitem", ast.Store), ("delitem", ast.Del)):
+                if isinstance(node.ctx, context):
+                    self._op(node, kind, node.value, (SUBSCRIPT_METHODS[kind],))
         self.generic_visit(node)
 
     # -- assignments --------------------------------------------------------
@@ -704,6 +932,7 @@ def collect(text, filename):
         "subscripts": _sorted(collector.subscripts),
         "assigns": _sorted(collector.assigns),
         "localAssigns": _sorted(collector.local_assigns),
+        "implicit": _sorted(collector.implicit),
         "dunderAll": list(collector.dunder_all),
         "dunderAllLine": collector.dunder_all_line,
         "dunderAllLiteral": collector.dunder_all_literal,
@@ -723,6 +952,7 @@ def empty_entry(file):
         "subscripts": [],
         "assigns": [],
         "localAssigns": [],
+        "implicit": [],
         "dunderAll": [],
         "dunderAllLine": None,
         "dunderAllLiteral": None,

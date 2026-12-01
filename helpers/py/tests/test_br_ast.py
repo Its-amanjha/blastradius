@@ -475,6 +475,111 @@ class DynamicTests(unittest.TestCase):
         self.assertEqual(facts["dynamic"][0]["scope"], "f")
 
 
+class ImplicitSiteTests(unittest.TestCase):
+    """Sites that run a protocol method the source never names (additive field `implicit`)."""
+
+    def sites(self, source):
+        return [(s["kind"], s["operand"], s["methods"]) for s in facts_of(source)["implicit"]]
+
+    def test_repr_and_str_sites(self):
+        facts = facts_of(
+            "def f(x):\n"                 # 1
+            "    repr(x)\n"                # 2
+            "    str(x)\n"                 # 3
+            "    print(x)\n"               # 4
+            '    print("%r" % x)\n'       # 5
+            '    print("%s" % x)\n'       # 6
+            '    y = f"{x!r}"\n'           # 7
+            '    z = f"{x}"\n'             # 8
+            "    format(x)\n"              # 9
+        )
+        self.assertEqual(
+            [(s["line"], s["kind"], s["methods"]) for s in facts["implicit"]],
+            [
+                (2, "builtin", ["__repr__"]),
+                (3, "builtin", ["__str__", "__repr__"]),
+                (4, "builtin", ["__str__", "__repr__"]),
+                (5, "str", ["__repr__"]),
+                (6, "str", ["__str__", "__repr__"]),
+                (7, "format", ["__repr__"]),
+                (8, "format", ["__format__", "__str__", "__repr__"]),
+                (9, "builtin", ["__format__", "__str__", "__repr__"]),
+            ],
+        )
+        self.assertEqual([s.get("name") for s in facts["implicit"]][:3], ["repr", "str", "print"])
+
+    def test_operator_sites_and_reflected_operands(self):
+        facts = facts_of(
+            "def f(a, b):\n"               # 1
+            "    return a == b, a < b, a + b, -a\n"  # 2
+        )
+        self.assertEqual(
+            [(s["kind"], s["operand"], s["methods"][0]) for s in facts["implicit"]],
+            [
+                ("compare", "a", "__eq__"),
+                ("compare", "b", "__eq__"),
+                ("compare", "a", "__lt__"),
+                ("compare", "b", "__gt__"),   # the reflected comparison method
+                ("binary", "a", "__add__"),
+                ("binary", "b", "__radd__"),  # the reflected operator method
+                ("unary", "a", "__neg__"),
+            ],
+        )
+
+    def test_protocol_sites(self):
+        facts = facts_of(
+            "def f(x):\n"                            # 1
+            "    if x and not x:\n"                  # 2
+            "        pass\n"
+            "    for item in x:\n"                   # 4
+            "        pass\n"
+            "    a = x[1]\n"                         # 6
+            "    x[1] = 2\n"                         # 7
+            "    del x[1]\n"                         # 8
+            "    x(1)\n"                             # 9
+            "    with x:\n"                          # 10
+            "        pass\n"
+            "    return [y for y in x], 1 in x\n"    # 12
+        )
+        self.assertEqual(
+            [(s["line"], s["kind"], s["operand"], s["methods"][0]) for s in facts["implicit"]],
+            [
+                (2, "truth", "x", "__bool__"),
+                (2, "truth", "x", "__bool__"),
+                (4, "iter", "x", "__iter__"),
+                (6, "getitem", "x", "__getitem__"),
+                (7, "setitem", "x", "__setitem__"),
+                (8, "delitem", "x", "__delitem__"),
+                (9, "call", "x", "__call__"),
+                (10, "with", "x", "__enter__"),
+                (10, "with", "x", "__exit__"),
+                # The comprehension is on line 12; its iterable is `x`.
+                (12, "iter", "x", "__iter__"),
+                (12, "contains", "x", "__contains__"),
+            ],
+        )
+        self.assertEqual(facts["implicit"][9]["methods"], ["__iter__"])
+        self.assertEqual(facts["implicit"][10]["methods"], ["__contains__", "__iter__"])
+
+    def test_operands_that_are_not_dotted_names_are_not_listed(self):
+        facts = facts_of(
+            "def f(items):\n"
+            '    print(items[0], make(), "literal")\n'
+            "    return [x + 1 for x in items]\n"
+        )
+        # `items[0]` reads through `items` (the adapter ignores it when `items` has no class),
+        # a literal is an expression nothing could type, `make()` may be an instance call and the
+        # comprehension reads through `items`.
+        self.assertEqual(
+            [(s["line"], s["kind"], s["operand"]) for s in facts["implicit"]],
+            [(2, "getitem", "items"), (2, "call", "make"), (3, "binary", "x"), (3, "iter", "items")],
+        )
+
+    def test_scope_is_the_enclosing_declaration(self):
+        facts = facts_of("class C:\n    def m(self, other):\n        return self == other\n")
+        self.assertEqual([(s["scope"], s["line"]) for s in facts["implicit"]], [("C.m", 3), ("C.m", 3)])
+
+
 class FileTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()

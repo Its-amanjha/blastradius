@@ -1,0 +1,80 @@
+{
+  "fixture": "py-regress-implicit-methods",
+  "language": "python",
+  "covers": [
+    "C6.5: protocol syntax links to the dunder it runs, not only the calls written out (`print(cart)` runs `Cart.__str__`)",
+    "regression: Python calls methods without naming them; before this key every site below produced no edge, so a `__repr__`/`__eq__`/`__len__` change reported 0 dependents",
+    "a parameter annotated with a project class is enough to type the operand (`cart: Cart`), so the site is `inferred`, never a guess",
+    "`str`-sites fall back to `__repr__` and truth sites fall back to `__len__` when the class does not define the first method",
+    "the right operand of an operator is the reflected method (`__radd__`), which `Cart` does not define, so `left + right` links only `__add__`"
+  ],
+  "nodes": [
+    { "id": "odd dir/labels.py#cart_line", "kind": "function", "exported": true, "line": 4 },
+    { "id": "shop/cart.py#Money", "kind": "class", "exported": true, "line": 4 },
+    { "id": "shop/cart.py#Money.__init__", "kind": "method", "exported": false, "line": 5 },
+    { "id": "shop/cart.py#Money.__repr__", "kind": "method", "exported": false, "line": 8 },
+    { "id": "shop/cart.py#Money.__eq__", "kind": "method", "exported": false, "line": 11 },
+    { "id": "shop/cart.py#Cart", "kind": "class", "exported": true, "line": 15 },
+    { "id": "shop/cart.py#Cart.__init__", "kind": "method", "exported": false, "line": 16 },
+    { "id": "shop/cart.py#Cart.__len__", "kind": "method", "exported": false, "line": 19 },
+    { "id": "shop/cart.py#Cart.__iter__", "kind": "method", "exported": false, "line": 22 },
+    { "id": "shop/cart.py#Cart.__getitem__", "kind": "method", "exported": false, "line": 25 },
+    { "id": "shop/cart.py#Cart.__add__", "kind": "method", "exported": false, "line": 28 },
+    { "id": "shop/cart.py#Cart.__str__", "kind": "method", "exported": false, "line": 31 },
+    { "id": "shop/cart.py#describe", "kind": "function", "exported": true, "line": 35 },
+    { "id": "shop/cart.py#same", "kind": "function", "exported": true, "line": 39 },
+    { "id": "shop/cart.py#total_count", "kind": "function", "exported": true, "line": 43 },
+    { "id": "shop/cart.py#first_item", "kind": "function", "exported": true, "line": 47 },
+    { "id": "shop/cart.py#merge", "kind": "function", "exported": true, "line": 51 },
+    { "id": "shop/cart.py#empty", "kind": "function", "exported": true, "line": 55 },
+    { "id": "shop/cart.py#report", "kind": "function", "exported": true, "line": 59 },
+    { "id": "shop/cart.py#head", "kind": "function", "exported": true, "line": 64 }
+  ],
+  "edges": [
+    { "from": "odd dir/labels.py#cart_line", "to": "shop/cart.py#describe", "kind": "calls", "confidence": "resolved", "file": "odd dir/labels.py", "line": 5 },
+    { "from": "shop/cart.py#Cart.__add__", "to": "shop/cart.py#Cart.__init__", "kind": "calls", "confidence": "resolved", "file": "shop/cart.py", "line": 29 },
+    { "from": "shop/cart.py#describe", "to": "shop/cart.py#Cart.__str__", "kind": "calls", "confidence": "inferred", "file": "shop/cart.py", "line": 36 },
+    { "from": "shop/cart.py#empty", "to": "shop/cart.py#Cart.__len__", "kind": "calls", "confidence": "inferred", "file": "shop/cart.py", "line": 56 },
+    { "from": "shop/cart.py#first_item", "to": "shop/cart.py#Cart.__getitem__", "kind": "calls", "confidence": "inferred", "file": "shop/cart.py", "line": 48 },
+    { "from": "shop/cart.py#head", "to": "shop/cart.py#Cart.__iter__", "kind": "calls", "confidence": "inferred", "file": "shop/cart.py", "line": 65 },
+    { "from": "shop/cart.py#merge", "to": "shop/cart.py#Cart.__add__", "kind": "calls", "confidence": "inferred", "file": "shop/cart.py", "line": 52 },
+    { "from": "shop/cart.py#report", "to": "shop/cart.py#Cart.__str__", "kind": "calls", "confidence": "inferred", "file": "shop/cart.py", "line": 60 },
+    { "from": "shop/cart.py#report", "to": "shop/cart.py#Money.__repr__", "kind": "calls", "confidence": "inferred", "file": "shop/cart.py", "line": 61 },
+    { "from": "shop/cart.py#same", "to": "shop/cart.py#Money.__eq__", "kind": "calls", "confidence": "inferred", "file": "shop/cart.py", "line": 40 },
+    { "from": "shop/cart.py#total_count", "to": "shop/cart.py#Cart.__len__", "kind": "calls", "confidence": "inferred", "file": "shop/cart.py", "line": 44 }
+  ],
+  "entries": [],
+  "unverified": [],
+  "scenarios": [
+    {
+      "name": "change Cart.__len__ body",
+      "change": { "file": "shop/cart.py", "symbol": "Cart.__len__", "changeType": "body" },
+      "edit": { "from": "        return len(self.items)\n", "to": "        return len(self.items) + 0\n" },
+      "affected": [
+        { "id": "shop/cart.py#empty", "distance": 1, "risk": "med", "confidence": "inferred" },
+        { "id": "shop/cart.py#total_count", "distance": 1, "risk": "med", "confidence": "inferred" }
+      ],
+      "tests": []
+    },
+    {
+      "name": "change Money.__repr__ body",
+      "change": { "file": "shop/cart.py", "symbol": "Money.__repr__", "changeType": "body" },
+      "edit": { "from": "        return \"Money(%d)\" % self.cents\n", "to": "        return \"Money(%d)\" % (self.cents + 0)\n" },
+      "affected": [
+        { "id": "shop/cart.py#report", "distance": 1, "risk": "med", "confidence": "inferred" }
+      ],
+      "tests": []
+    },
+    {
+      "name": "change Cart.__str__ body",
+      "change": { "file": "shop/cart.py", "symbol": "Cart.__str__", "changeType": "body" },
+      "edit": { "from": "        return \"Cart with %d items\" % len(self.items)\n", "to": "        return \"Cart with %d items\" % (len(self.items) + 0)\n" },
+      "affected": [
+        { "id": "shop/cart.py#describe", "distance": 1, "risk": "med", "confidence": "inferred" },
+        { "id": "shop/cart.py#report", "distance": 1, "risk": "med", "confidence": "inferred" },
+        { "id": "odd dir/labels.py#cart_line", "distance": 2, "risk": "med", "confidence": "inferred" }
+      ],
+      "tests": []
+    }
+  ]
+}

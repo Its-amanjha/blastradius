@@ -23,7 +23,7 @@ stdin:
 { "root": "C:/abs/project", "files": ["shop/cart.py", "tests/conftest.py"] }
 ```
 
-stdout: `{ "helper": "br_ast", "version": 5, "python": "3.13.14", "files": [ … ] }`, one entry per
+stdout: `{ "helper": "br_ast", "version": 6, "python": "3.13.14", "files": [ … ] }`, one entry per
 file in the order documented by C3.
 
 Exit codes: `0` on success (including files that fail to parse or cannot be read — each gets an
@@ -95,11 +95,31 @@ These fields are **additions** to C3, not replacements; every C3 field keeps its
 | `decls[].returns` | Dotted texts of the `return <name>` statements in the def's own body, in source order (`["self._table"]`, `["Store"]`). A `return` of anything that is not a dotted name (`return 1`, `return x + y`) is not listed, and a nested def's returns belong to that def. Always present (`[]` for classes). Used to follow a one-line `@property` (`@property def router(self): return self._router`) when resolving `app.router.add_get(...)`. |
 | `subscripts` | Reads through `__getitem__`: `[{"line", "scope", "target"}]`, `target` being the dotted text of the value read (`x` in `x[k]`). Subscript *assignments* (`x[k] = v`, which would be `__setitem__`) are not listed. Annotation subscripts (`list[int]`) are listed too and are simply ignored by the adapter when the target is not a project class. Used to link `x[k]` to `Class.__getitem__` when the adapter knows the class of `x`. |
 | `localAssigns` | Bindings written inside a def, one entry per target: `[{"line", "scope", "name", "value", "branch"}]`. `scope` is the enclosing function qualname (`handle`, `App.__init__`); `name` is the bound name (`obj`) or `self.<attr>` (`self.router`); `value` is the dotted callee of a direct call (`Response`, `pack.Response`) and `null` for any other value (`a = 1`, `b = items[0]`, `d: Response`); `branch` is true when the binding sits inside an `if`/`elif`/`else`/`try`/`except`/`finally`/`for`/`while`/`match` of the same def. A class-body binding (`class C: inner = Factory()`) is not a local binding and is not listed. Tuple targets, `self.x.attr` targets and `x[k] = v` are not listed either. Additive to C3, used to resolve `obj.method()` and `self.attr.method()` from `obj = Class(...)` without guessing. |
+| `implicit` | Sites that run a protocol method the source never names: `[{"line", "scope", "kind", "operand", "methods", "name"}]`. `operand` is the dotted text of the value the method is looked up on (`x`, `self.router`, `cart`), `methods` the protocol methods the interpreter tries in order, `kind` which syntax produced the site, and `name` the builtin function for a `builtin` site. See the table below. Used to link `repr(cart)` to `Cart.__repr__`. |
+
+### `implicit[].kind` values
+
+| kind | Site | `methods` |
+|---|---|---|
+| `builtin` | `repr(x)`, `ascii(x)`, `str(x)`, `format(x)`, `print(x)`, `len(x)`, `bool(x)`, `hash(x)`, `abs(x)`, `iter(x)`, `next(x)`, `list(x)`, `tuple(x)`, `set(x)`, `frozenset(x)`, `sorted(x)`, `reversed(x)`, `enumerate(x)`, `sum(x)`, `any(x)`, `all(x)`, `min(x)`, `max(x)` | `__repr__`, `__str__`→`__repr__`, `__format__`→`__str__`→`__repr__`, `__len__`, `__bool__`→`__len__`, `__hash__`, `__abs__`, `__iter__`, `__next__` |
+| `format` | an f-string field: `f"{x}"`, `f"{x!r}"`, `f"{x!s}"` | `__format__`→`__str__`→`__repr__`, `__repr__` for `!r`/`!a`, `__str__`→`__repr__` for `!s` |
+| `str` | `"%s" % x`, `"%r" % x` | `__str__`→`__repr__`, `__repr__` |
+| `compare` | `x == y`, `x != y`, `x < y`, `<=`, `>`, `>=` | the left operand's method, then the right operand's reflected one (`__lt__`/`__gt__`, …) |
+| `contains` | `item in x` | `__contains__`→`__iter__` |
+| `truth` | `if x:`, `while x:`, `not x`, the operands of `and`/`or` that are read, `assert x`, `a if x else b` | `__bool__`→`__len__` |
+| `iter` | `for _ in x:`, a comprehension's iterable | `__iter__` |
+| `getitem` / `setitem` / `delitem` | `x[k]`, `x[k] = v`, `del x[k]` | `__getitem__`, `__setitem__`, `__delitem__` |
+| `call` | `x(...)` where the target is a plain name | `__call__` |
+| `with` | `with x:` (`async with`) | `__enter__`/`__exit__` (`__aenter__`/`__aexit__`) |
+| `binary` | `x + y` and the other binary operators | the operator's method on the left operand, the reflected one on the right (`__add__`/`__radd__`) |
+| `unary` | `-x`, `+x`, `~x` | `__neg__`, `__pos__`, `__invert__` |
+
+An operand that is not a dotted name (`x[0]` inside `print(x[0])`, a literal, a call result) produces no entry: the adapter could not type it anyway. Which of `methods` exists on the class is decided cross-file by the adapter, so the helper stays a per-file syntactic report.
 
 ## Tests
 
 ```
-python -I -S -m unittest discover -s helpers/py/tests    # 45 tests, stdlib unittest
+python -I -S -m unittest discover -s helpers/py/tests    # 51 tests, stdlib unittest
 node --test "test/unit/helpers-py/br_ast.test.mjs"       # Node side, skips without python
 ```
 

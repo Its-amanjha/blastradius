@@ -56,6 +56,7 @@ const FIXTURES = [
   "py-regress-conftest-fixture",
   "py-regress-from-import-submodule",
   "py-regress-implicit-dunder",
+  "py-regress-implicit-methods",
   "py-regress-local-receiver",
   "py-regress-name-match-nested",
   "py-regress-name-match-parameter",

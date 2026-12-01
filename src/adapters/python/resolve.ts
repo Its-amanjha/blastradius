@@ -68,6 +68,16 @@ export interface ResolveOptions {
   targets: Targets;
   /** Load conftest.py files for fixture matching (needs the project file list). */
   fixtures: boolean;
+  /**
+   * A whole-repository `br map` run: there is no change set, so the inherited-member link only
+   * covers members a subclass does not override (`br changed` keeps every one of them).
+   */
+  wholeMap?: boolean;
+  /**
+   * The symbols `changedSymbols` reported for this run. Only these get the "called implicitly"
+   * note, so a whole-repository run (where every declaration is a target) stays free of it.
+   */
+  changed?: ReadonlySet<NodeId>;
 }
 
 /**
@@ -154,10 +164,52 @@ export function resolveSymbols(project: Project, candidates: FileRef[], options:
     if (!facts || facts.error !== null) continue;
     resolveExtends(project, ref.path, emit);
     resolveCalls(project, ref.path, facts, options.targets, emit);
-    resolveSubscripts(project, ref.path, facts, emit);
+    resolveImplicit(project, ref.path, facts, emit);
   }
-  if (filter) linkInheritedMembers(project, options.targets);
+  if (filter) linkInheritedMembers(project, options.targets, options.wholeMap === true);
+  if (options.changed && options.changed.size > 0) reportUnlinkedDunders(project, options.changed, options.targets);
   if (options.fixtures) resolveFixtures(project, candidates, emit);
+}
+
+/**
+ * Methods the interpreter runs without the source naming them. A changed one that no site links
+ * is listed under `Can't prove` instead of looking harmless: the adapter cannot list the sites it
+ * never saw, and saying so is honest.
+ */
+const IMPLICIT_METHODS = new Set<string>([
+  "__repr__", "__str__", "__format__", "__hash__", "__bool__", "__len__", "__contains__",
+  "__iter__", "__next__", "__getitem__", "__setitem__", "__delitem__", "__call__",
+  "__enter__", "__exit__", "__aenter__", "__aexit__", "__eq__", "__ne__", "__lt__", "__le__",
+  "__gt__", "__ge__", "__add__", "__radd__", "__sub__", "__rsub__", "__mul__", "__rmul__",
+  "__matmul__", "__rmatmul__", "__truediv__", "__rtruediv__", "__floordiv__", "__rfloordiv__",
+  "__mod__", "__rmod__", "__pow__", "__rpow__", "__lshift__", "__rlshift__", "__rshift__",
+  "__rrshift__", "__and__", "__rand__", "__or__", "__ror__", "__xor__", "__rxor__", "__neg__",
+  "__pos__", "__invert__", "__abs__",
+]);
+
+function reportUnlinkedDunders(project: Project, changed: ReadonlySet<NodeId>, targets: Targets): void {
+  for (const id of changed) {
+    // Only the call that resolves the changed symbols can know whether a site was found; a later
+    // hop filters the earlier edges away and would report the same member again.
+    if (!targets.ids.has(id)) continue;
+    const hash = id.lastIndexOf("#");
+    if (hash < 0) continue;
+    const qualname = id.slice(hash + 1);
+    const name = qualname.slice(qualname.lastIndexOf(".") + 1);
+    if (!IMPLICIT_METHODS.has(name)) continue;
+    let linked = false;
+    for (const edge of project.edges.values()) {
+      if (edge.to === id) {
+        linked = true;
+        break;
+      }
+    }
+    if (linked) continue;
+    const file = id.slice(0, hash);
+    const info = project.decl(file, qualname);
+    const owner = qualname.includes(".") ? qualname.slice(0, qualname.lastIndexOf(".")) : "";
+    project.addUnverified(file, info?.decl.line, `${owner}${owner ? "." : ""}${name} is called implicitly; sites can't be listed`);
+  }
 }
 
 /**
@@ -166,8 +218,12 @@ export function resolveSymbols(project: Project, candidates: FileRef[], options:
  * without this link a base-method change never reaches its subclasses. Only classes the run has
  * already found (an `extends` edge into the class exists) are linked, so a class nobody extends
  * adds nothing.
+ *
+ * `onlyUnoverridden` is the whole-map mode: every declaration is a target there, so the link
+ * would claim a class references every inherited member it never mentions. A member the subclass
+ * defines itself is not inherited at all (its own body is the dependency), so it is skipped.
  */
-function linkInheritedMembers(project: Project, targets: Targets): void {
+function linkInheritedMembers(project: Project, targets: Targets, onlyUnoverridden: boolean): void {
   const subclasses = new Map<NodeId, GraphEdge[]>();
   for (const edge of project.edges.values()) {
     if (edge.kind !== "extends") continue;
@@ -185,6 +241,7 @@ function linkInheritedMembers(project: Project, targets: Targets): void {
     for (let cut = qualname.lastIndexOf("."); cut > 0; cut = qualname.lastIndexOf(".")) {
       qualname = qualname.slice(0, cut);
       for (const extendsEdge of subclasses.get(`${file}#${qualname}`) ?? []) {
+        if (onlyUnoverridden && overrides(project, extendsEdge.from, id)) continue;
         project.addEdge({
           from: extendsEdge.from,
           to: id,
@@ -196,6 +253,16 @@ function linkInheritedMembers(project: Project, targets: Targets): void {
       }
     }
   }
+}
+
+/** True when `subclassId` declares the member `memberId` again (so it is not inherited). */
+function overrides(project: Project, subclassId: NodeId, memberId: NodeId): boolean {
+  const subHash = subclassId.lastIndexOf("#");
+  const memberHash = memberId.lastIndexOf("#");
+  if (subHash < 0 || memberHash < 0) return false;
+  const subclass = subclassId.slice(subHash + 1);
+  const member = memberId.slice(memberHash + 1).split(".").pop();
+  return member !== undefined && project.decl(subclassId.slice(0, subHash), `${subclass}.${member}`) !== null;
 }
 
 function nodeIdOf(project: Project, file: string, scope: string): NodeId {
@@ -374,29 +441,103 @@ function resolveReferences(
   }
 }
 
-/** `x[k]` where `x` is a known project class calls `Class.__getitem__`. */
-function resolveSubscripts(
+/**
+ * Implicit protocol calls: `repr(x)`, `str(x)`, `x == y`, `len(x)`, `for _ in x`, `x[k]`,
+ * `with x:`, `x + y`, `x(...)` on an instance. The site is linked to the method at `inferred`
+ * confidence when the class of the operand is known, following project base classes.
+ */
+function resolveImplicit(
   project: Project,
   file: string,
   facts: FileFacts,
   emit: (edge: GraphEdge) => void,
 ): void {
-  for (const sub of facts.subscripts) {
-    if (sub.scope === "<module>") continue;
-    if (sub.target.includes(".")) continue; // an attribute read: the owner's type is unknown
-    const owner = project.assignedClass(file, sub.target);
-    if (!owner) continue;
-    const member = project.decl(owner.file, `${owner.qualname}.__getitem__`);
-    if (!member) continue;
+  for (const site of facts.implicit) {
+    // A module body is not a symbol the reverse search can start from (same rule as calls).
+    if (site.scope === "<module>") continue;
+    if (site.kind === "builtin" && shadowedBuiltin(project, file, facts, site.scope, site.name ?? site.operand)) continue;
+    const owner = instanceClass(project, file, site.scope, site.operand, site.line);
+    if (!owner) continue; // the class of the operand is not known: no guess is made
+    const method = firstProtocolMethod(project, owner, site.methods);
+    if (!method) continue;
     emit({
-      from: nodeIdOf(project, file, sub.scope),
-      to: member.id,
+      from: nodeIdOf(project, file, site.scope),
+      to: `${method.file}#${method.qualname}`,
       kind: "calls",
       confidence: "inferred",
       file,
-      line: sub.line,
+      line: site.line,
     });
   }
+}
+
+/** The first protocol method the class really has, following project base classes. */
+function firstProtocolMethod(project: Project, owner: ResolvedName, methods: string[]): ResolvedName | null {
+  for (const method of methods) {
+    const member = findInHierarchy(project, owner.file, owner.qualname, method);
+    if (member) return member;
+  }
+  return null;
+}
+
+/**
+ * A name this file binds to something else is not the builtin: `for repr in ...`, a local
+ * `def print(...)`, `from pprint import pprint`. Skipping these keeps a project's own helper from
+ * being read as a protocol call.
+ */
+function shadowedBuiltin(project: Project, file: string, facts: FileFacts, scope: string, name: string): boolean {
+  if (project.topLevel(file, name)) return true;
+  if (project.bindingsOf(file).has(name)) return true;
+  const owner = project.declsOf(file).get(scope);
+  if (owner?.decl.params.includes(name)) return true;
+  if (facts.assigns.some((assign) => assign.name === name)) return true;
+  return facts.localAssigns.some((assign) => assign.name === name);
+}
+
+/**
+ * The class of the value a protocol site runs on, using only the receiver facts the adapter
+ * already resolves: a local `obj = Class(...)`, a `self.<attr> = Class(...)` (or a one-line
+ * property), a module-level instance, or a parameter annotated with a project class. Anything
+ * else returns null, so no site is invented for an operand whose type is unknown.
+ */
+function instanceClass(project: Project, file: string, scope: string, operand: string, line: number): ResolvedName | null {
+  const segments = operand.split(".");
+  const head = segments[0]!;
+  if (head === "self" || head === "cls") {
+    const classQual = classOfScope(scope, project.declsOf(file));
+    if (!classQual) return null;
+    return followAttributes(project, { file, qualname: classQual, confidence: "inferred" }, segments.slice(1));
+  }
+  if (head === "super") return null;
+  const start =
+    localReceiverClass(project, file, scope, head, line) ??
+    project.assignedClass(file, head) ??
+    annotatedParameterClass(project, file, scope, head);
+  if (!start) return null;
+  return followAttributes(project, start, segments.slice(1));
+}
+
+/** `app.router` -> the class of `router` on the class of `app`. */
+function followAttributes(project: Project, owner: ResolvedName, attributes: string[]): ResolvedName | null {
+  let current = owner;
+  for (const attribute of attributes) {
+    const next = selfAttributeClass(project, current.file, current.qualname, attribute);
+    if (!next) return null;
+    current = next;
+  }
+  return current;
+}
+
+/** `def handle(cart: Cart)`: the annotation names a project class, so the operand is typed. */
+function annotatedParameterClass(project: Project, file: string, scope: string, name: string): ResolvedName | null {
+  const owner = project.declsOf(file).get(scope);
+  const annotation = owner?.decl.paramAnnotations?.[name];
+  if (!annotation) return null;
+  const resolved = project.resolveName(file, annotation);
+  if (!resolved) return null;
+  const info = project.decl(resolved.file, resolved.qualname);
+  if (!info || info.decl.kind !== "class") return null;
+  return { file: resolved.file, qualname: resolved.qualname, confidence: "inferred" };
 }
 
 /** A call whose callee is a class is an instantiation: the target is `Class.__init__`. */

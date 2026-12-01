@@ -30,6 +30,8 @@ import { resolvePython } from "./toolchain.js";
 
 /** Module index + file refs remembered from the last `moduleGraph`, used by `resolveUses`. */
 const projects = new WeakMap<AdapterContext, { index: ModuleIndex; refs: Map<string, FileRef> }>();
+/** Ids `changedSymbols` reported for this run: only their implicit-call note is worth printing. */
+const changedIds = new WeakMap<AdapterContext, Set<NodeId>>();
 const layouts = new WeakMap<AdapterContext, Layout>();
 const resolutions = new WeakMap<AdapterContext, ReturnType<typeof resolvePython>>();
 const warned = new WeakSet<AdapterContext>();
@@ -279,7 +281,14 @@ export const pythonAdapter: Adapter = {
       targetSet.byName = makeTargets(declared).byName;
     }
 
-    resolveSymbols(project, scope, { targets: targetSet, fixtures: true });
+    // `br map` fills the target list with every declaration, so the change set says nothing there.
+    const diffs = (ctx as AdapterContext & { diffs?: readonly FileDiff[] }).diffs ?? [];
+    resolveSymbols(project, scope, {
+      targets: targetSet,
+      fixtures: true,
+      wholeMap: diffs.length === 0,
+      changed: diffs.length > 0 ? changedIds.get(ctx) : undefined,
+    });
 
     // Guesses come from files that do not import the target, i.e. outside the candidates.
     if (targets.length > 0) {
@@ -301,7 +310,11 @@ export const pythonAdapter: Adapter = {
       return [];
     }
     try {
-      return changedSymbolsFor(toolchain, diffs, ctx, projects.get(ctx)?.refs);
+      const found = changedSymbolsFor(toolchain, diffs, ctx, projects.get(ctx)?.refs);
+      const ids = changedIds.get(ctx) ?? new Set<NodeId>();
+      for (const symbol of found) ids.add(symbol.id);
+      changedIds.set(ctx, ids);
+      return found;
     } catch (err) {
       ctx.warn(`python: changedSymbols failed (${(err as Error).message})`);
       return [];

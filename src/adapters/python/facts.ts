@@ -14,7 +14,7 @@ import { Cache } from "../../core/cache.js";
 import { run } from "../../core/proc.js";
 import type { PythonToolchain } from "./toolchain.js";
 
-export const HELPER_VERSION = 5;
+export const HELPER_VERSION = 6;
 export const CACHE_NAMESPACE = `python@${HELPER_VERSION}`;
 /** dist/adapters/python/facts.js -> <package root>/helpers/py/br_ast.py */
 export const HELPER_PATH = fileURLToPath(new URL("../../../helpers/py/br_ast.py", import.meta.url));
@@ -108,6 +108,23 @@ export interface PyDynamic {
   reason: string;
 }
 
+/**
+ * One site where Python runs a method without naming it (`repr(x)` runs `__repr__`, `x == y`
+ * runs `__eq__`). `operand` is the dotted text of the value the protocol method is looked up
+ * on, `methods` the protocol methods the interpreter tries, in the order it tries them.
+ * `kind` says which syntax produced the site (`builtin`, `format`, `str`, `repr`, `compare`,
+ * `contains`, `truth`, `iter`, `with`, `getitem`, `setitem`, `delitem`, `call`, `binary`,
+ * `unary`); `name` is the builtin function for a `builtin` site.
+ */
+export interface PyImplicit {
+  line: number;
+  scope: string;
+  kind: string;
+  operand: string;
+  methods: string[];
+  name?: string;
+}
+
 export interface FileFacts {
   file: string;
   error: { line: number; msg: string } | null;
@@ -118,6 +135,8 @@ export interface FileFacts {
   assigns: PyAssign[];
   /** Function-local and `self.<attr>` bindings (helper additive field). */
   localAssigns: PyLocalAssign[];
+  /** Sites that run a protocol method the source never names (helper additive field). */
+  implicit: PyImplicit[];
   dunderAll: string[];
   dunderAllLine: number | null;
   /** True: written out as a literal; false: computed; null: no `__all__` assignment. */
@@ -175,6 +194,29 @@ function localAssigns(value: unknown): PyLocalAssign[] {
   return out;
 }
 
+/** Only well-formed implicit sites; a malformed entry is dropped, never guessed at. */
+function implicitSites(value: unknown): PyImplicit[] {
+  if (!Array.isArray(value)) return [];
+  const out: PyImplicit[] = [];
+  for (const raw of value) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const r = raw as Record<string, unknown>;
+    if (typeof r.scope !== "string" || typeof r.operand !== "string") continue;
+    if (typeof r.line !== "number" || typeof r.kind !== "string") continue;
+    const methods = strings(r.methods);
+    if (methods.length === 0) continue;
+    out.push({
+      line: r.line,
+      scope: r.scope,
+      kind: r.kind,
+      operand: r.operand,
+      methods,
+      ...(typeof r.name === "string" ? { name: r.name } : {}),
+    });
+  }
+  return out;
+}
+
 function normaliseFacts(raw: unknown): FileFacts | null {
   if (typeof raw !== "object" || raw === null) return null;
   const r = raw as Record<string, unknown>;
@@ -192,6 +234,7 @@ function normaliseFacts(raw: unknown): FileFacts | null {
     subscripts: Array.isArray(r.subscripts) ? (r.subscripts as PySubscript[]) : [],
     assigns: Array.isArray(r.assigns) ? (r.assigns as PyAssign[]) : [],
     localAssigns: localAssigns(r.localAssigns),
+    implicit: implicitSites(r.implicit),
     dunderAll: strings(r.dunderAll),
     dunderAllLine: typeof r.dunderAllLine === "number" ? r.dunderAllLine : null,
     dunderAllLiteral: typeof r.dunderAllLiteral === "boolean" ? r.dunderAllLiteral : null,
