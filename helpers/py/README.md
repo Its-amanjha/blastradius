@@ -88,12 +88,18 @@ These fields are **additions** to C3, not replacements; every C3 field keeps its
 | `calls[].keywords` | `{keyword: <arg fact>}` for `call(name=...)`; `**kwargs` is skipped (no name). |
 | `calls[].inMainBlock` | `true` only for calls written inside a module-level `if __name__ == "__main__":` block (omitted otherwise); those functions become `cli` entry points. |
 | `decls[].decoratorKeywords` | `{decorator: [keyword names]}` — needed to tell a parametrised `@pytest.fixture(params=[...])` from a plain one. |
-| `decls[].paramAnnotations` | `{parameter: dotted annotation text}` for annotated parameters (empty object for classes and unannotated defs). Used to tell a receiver whose class is known (`box: Box`) from one that is not. |
+| `decls[].paramAnnotations` | `{parameter: dotted annotation text}` for annotated parameters (empty object for classes and unannotated defs). Used to tell a receiver whose class is known (`box: Box`) from one that is not. Subscripted annotations (`dict[str, Handler]`) are not dotted names and appear only in `annotations`. |
 | `decls[].decoratorLines` | Line number of each decorator, in source order — the registration site of a route/task entry (`@router.post` lives one line above the `def`). |
 | `dunderAllLine` | Line of the first `__all__` assignment (`null` when absent) — the registration site of a `public-api` entry. |
 | `mainBlockLine` | Line of the module-level `if __name__ == "__main__":` (`null` when absent) — the registration site of a `cli` entry. |
-| `decls[].returns` | Dotted texts of the `return <name>` statements in the def's own body, in source order (`["self._table"]`, `["Store"]`). A `return` of anything that is not a dotted name (`return 1`, `return x + y`) is not listed, and a nested def's returns belong to that def. Always present (`[]` for classes). Used to follow a one-line `@property` (`@property def router(self): return self._router`) when resolving `app.router.add_get(...)`. |
+| `decls[].returns` | Dotted texts of the `return` values in the def's own body, in source order: `["self._table"]`, `["Store"]`, and the callee of a returned call (`return TestClient(app)` gives `["TestClient"]`). A `return` of anything that is neither a dotted name nor a call (`return 1`, `return x + y`) is not listed, and a nested def's returns belong to that def. Always present (`[]` for classes). Follows a one-line `@property` (`return self._router`) and types a pytest fixture. |
+| `decls[].yields` | The same, for `yield`/`yield from`, so a generator fixture (`yield Client()`) can be typed. |
+| `decls[].returnAnnotation` | Source text of the return annotation (may be null), e.g. `Client` or `dict[str, Handler]`. |
 | `subscripts` | Reads through `__getitem__`: `[{"line", "scope", "target"}]`, `target` being the dotted text of the value read (`x` in `x[k]`). Subscript *assignments* (`x[k] = v`, which would be `__setitem__`) are not listed. Annotation subscripts (`list[int]`) are listed too and are simply ignored by the adapter when the target is not a project class. Used to link `x[k]` to `Class.__getitem__` when the adapter knows the class of `x`. |
+| `annotations` | Type facts written in the source: `[{line, scope, name, text}]`. One entry per annotated parameter (`scope` = the def), annotated local, annotated `self.<attr>` (`scope` = the method) and annotated class-body attribute (`scope` = the class); `scope` is `<module>` at module level. `text` is the annotation as written, subscripts included (`dict[str, Handler]`). Used to type a container (`headers: dict[str, Handler]` then `headers[key].run()`) and to type a fixture parameter. |
+| `containers` | Literal collections of calls bound to one name: `[{line, scope, name, kind, elements}]`, `kind` being `dict`/`list`/`tuple`/`set` and `elements` the dotted callee texts in source order (`{"a": A(), "b": A()}` gives `["A", "A"]`). A literal with a spread, an empty literal or a non-call element is not reported. Whether the elements name one class is the adapter's decision. |
+| `loops` | `for` targets: `[{line, scope, name, iterable, role, index}]`. `iterable` is the dotted text iterated over (`self.dicts` for `for d in self.dicts`, the receiver for `.items()`/`.values()`/`.keys()`, the argument for `enumerate(...)`, the matching argument for `zip(...)`); `role` is `element`, `key` or `value`; `index` is the position in a tuple target where it matters. What the element class is comes from `annotations`/`containers` of the iterable. |
+| `calls[].viaSubscript` | Present on a call whose receiver is a subscript: `BASE[INDEX].member(...)` gives `{base: "headers", index: {text: "key"}, members: ["run"]}`, and the call keeps `callee: null` (C3). A call on the subscript itself (`handlers[key]()`), a nested subscript (`a[0][1].m()`) and a longer attribute chain stay plain computed targets with no shape. |
 | `localAssigns` | Bindings written inside a def, one entry per target: `[{"line", "scope", "name", "value", "branch"}]`. `scope` is the enclosing function qualname (`handle`, `App.__init__`); `name` is the bound name (`obj`) or `self.<attr>` (`self.router`); `value` is the dotted callee of a direct call (`Response`, `pack.Response`) and `null` for any other value (`a = 1`, `b = items[0]`, `d: Response`); `branch` is true when the binding sits inside an `if`/`elif`/`else`/`try`/`except`/`finally`/`for`/`while`/`match` of the same def. A class-body binding (`class C: inner = Factory()`) is not a local binding and is not listed. Tuple targets, `self.x.attr` targets and `x[k] = v` are not listed either. Additive to C3, used to resolve `obj.method()` and `self.attr.method()` from `obj = Class(...)` without guessing. |
 | `implicit` | Sites that run a protocol method the source never names: `[{"line", "scope", "kind", "operand", "methods", "name"}]`. `operand` is the dotted text of the value the method is looked up on (`x`, `self.router`, `cart`), `methods` the protocol methods the interpreter tries in order, `kind` which syntax produced the site, and `name` the builtin function for a `builtin` site. See the table below. Used to link `repr(cart)` to `Cart.__repr__`. |
 
@@ -119,15 +125,16 @@ An operand that is not a dotted name (`x[0]` inside `print(x[0])`, a literal, a 
 ## Tests
 
 ```
-python -I -S -m unittest discover -s helpers/py/tests    # 51 tests, stdlib unittest
+python -I -S -m unittest discover -s helpers/py/tests    # stdlib unittest
 node --test "test/unit/helpers-py/br_ast.test.mjs"       # Node side, skips without python
 ```
 
 Coverage: every C3 field, `qualname` rules for nested defs/classes, signature independence from
-body and comments, decorator arguments, import levels/star/scope, all `dynamic` reasons, a file
-with a syntax error, a Latin-1 file with an encoding cookie, a UTF-8 BOM file, an empty file, a
-missing file, subdirectories and Windows separators, deterministic bytes across processes, and
-non-zero exit on malformed stdin.
+body and comments, decorator arguments, import levels/star/scope, all `dynamic` reasons, the
+additive type facts (`annotations`, `containers`, `loops`, `viaSubscript`, `returns`/`yields`/
+`returnAnnotation`), a file with a syntax error, a Latin-1 file with an encoding cookie, a UTF-8
+BOM file, an empty file, a missing file, subdirectories and Windows separators, deterministic
+bytes across processes, and non-zero exit on malformed stdin.
 
 ## Performance
 
@@ -159,5 +166,10 @@ a class with a `@property` and an `async def`, plus a `__main__` block; the requ
 - A `self.<attr>` binding proves a call only when every binding of that attribute in the class
   hierarchy names the same class; a property is followed only when its body is exactly one
   `return self.<attr>` (or `return Class`) and it takes no argument beyond `self`.
+- `annotations` reports what is written, never what it means: `Optional[list[Item]]` and
+  `list[Item] | None` are both reported as text, and the adapter decides that only the first is a
+  provable container. A string annotation (`"Handler"`) is reported with its quotes.
+- `loops` describes the iterable of a `for` statement, not the loop body: a `for` inside a
+  comprehension, a `while` loop or an assignment in a loop body is not a loop fact.
 - No cross-file work by design: imports are reported as written, never resolved to modules or
   symbols.

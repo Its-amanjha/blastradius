@@ -419,6 +419,136 @@ class LocalAssignTests(unittest.TestCase):
         self.assertEqual(facts["assigns"], [{"line": 1, "name": "router", "value": "APIRouter"}])
 
 
+class TypeFactTests(unittest.TestCase):
+    """Additive type facts: annotations, literal containers and `for` targets."""
+
+    def test_annotations_of_parameters_locals_and_attributes(self):
+        facts = facts_of(
+            "TABLE: dict[str, Handler] = {}\n"                        # 1 module
+            "\n"                                                       # 2
+            "\n"                                                       # 3
+            "class Registry:\n"                                        # 4
+            "    handlers: dict[str, Handler] = {}\n"                  # 5 class body
+            "\n"                                                       # 6
+            "    def dispatch(self, key: str) -> None:\n"               # 7
+            "        self.table: dict[str, Handler] = {}\n"            # 8 attribute
+            "        local: list[Item] = []\n"                          # 9 local
+        )
+        self.assertEqual(
+            [(a["line"], a["scope"], a["name"], a["text"]) for a in facts["annotations"]],
+            [
+                (1, "<module>", "TABLE", "dict[str, Handler]"),
+                (5, "Registry", "handlers", "dict[str, Handler]"),
+                (7, "Registry.dispatch", "key", "str"),
+                (8, "Registry.dispatch", "self.table", "dict[str, Handler]"),
+                (9, "Registry.dispatch", "local", "list[Item]"),
+            ],
+        )
+
+    def test_a_bare_attribute_annotation_is_a_type_fact(self):
+        facts = facts_of("class C:\n    def m(self):\n        self.x: Handler\n")
+        self.assertEqual([(a["name"], a["text"]) for a in facts["annotations"]], [("self.x", "Handler")])
+
+    def test_literal_containers_of_calls(self):
+        facts = facts_of(
+            "HANDLERS = {'a': A(), 'b': A()}\n"                       # 1
+            "ITEMS = [A(), B()]\n"                                     # 2
+            "PAIR = (A(),)\n"                                          # 3
+            "EMPTY = {}\n"                                             # 4
+            "MIXED = {'a': A(), 'b': make()}\n"                        # 5
+            "SPREAD = {**other, 'a': A()}\n"                           # 6
+            "\n"                                                       # 7
+            "\n"                                                       # 8
+            "def f():\n"                                               # 9
+            "    local = [A(), A()]\n"                                 # 10
+        )
+        self.assertEqual(
+            [(c["line"], c["scope"], c["name"], c["kind"], c["elements"]) for c in facts["containers"]],
+            [
+                (1, "<module>", "HANDLERS", "dict", ["A", "A"]),
+                (2, "<module>", "ITEMS", "list", ["A", "B"]),
+                (3, "<module>", "PAIR", "tuple", ["A"]),
+                # every element is a call, so the fact is reported; whether they name one class is
+                # the adapter's decision (`make()` names no declaration, so nothing is proven)
+                (5, "<module>", "MIXED", "dict", ["A", "make"]),
+                (10, "f", "local", "list", ["A", "A"]),
+            ],
+        )
+
+    def test_loop_targets_and_their_roles(self):
+        source = (
+            "def f(items, table, first, second, rows):\n"              # 1
+            "    for item in items:\n"                                 # 2
+            "        item.stop()\n"                                    # 3
+            "    for key, value in table.items():\n"                   # 4
+            "        value.run()\n"                                    # 5
+            "    for value in table.values():\n"                       # 6
+            "        value.run()\n"                                    # 7
+            "    for name in table.keys():\n"                          # 8
+            "        name.strip()\n"                                   # 9
+            "    for index, item in enumerate(items):\n"               # 10
+            "        item.stop()\n"                                    # 11
+            "    for a, b in zip(first, second):\n"                     # 12
+            "        b.run()\n"                                        # 13
+            "    for x, y in rows:\n"                                  # 14
+            "        x.run()\n"                                        # 15
+        )
+        facts = facts_of(source)
+        self.assertEqual(
+            [(loop["line"], loop["name"], loop["iterable"], loop["role"], loop["index"]) for loop in facts["loops"]],
+            [
+                (2, "item", "items", "element", None),
+                (4, "key", "table", "key", 0),
+                (4, "value", "table", "value", 1),
+                (6, "value", "table", "value", None),
+                (8, "name", "table", "key", None),
+                (10, "item", "items", "element", 1),
+                (12, "a", "first", "element", 0),
+                (12, "b", "second", "element", 1),
+            ],
+        )
+
+    def test_subscript_receiver_of_a_call(self):
+        facts = facts_of(
+            "def f(handlers, key, name):\n"
+            "    handlers[key].run()\n"
+            "    self.handlers[name].stop()\n"
+            "    handlers[0][name].go()\n"
+            "    handlers[key]()\n"
+        )
+        with_via = [(c["line"], c.get("viaSubscript")) for c in facts["calls"] if c.get("viaSubscript")]
+        self.assertEqual(
+            with_via,
+            [
+                (2, {"base": "handlers", "members": ["run"], "index": {"text": "key", "dotted": "key"}, "subscripts": 1}),
+                (3, {"base": "self.handlers", "members": ["stop"], "index": {"text": "name", "dotted": "name"}, "subscripts": 1}),
+            ],
+        )
+        # A subscript receiver never becomes a callee: every one of these stays `callee: null`
+        # (C3), and `handlers[key]()` has no member at all, so it stays a computed call target.
+        self.assertEqual([c["line"] for c in facts["calls"] if c["callee"] is None], [2, 3, 4, 5])
+        # A nested subscript (`handlers[0][name]`) stays a computed target, and so does a call on
+        # the subscript itself; neither is given a shape the adapter could resolve.
+        self.assertEqual([(d["line"], d["reason"]) for d in facts["dynamic"]],
+                         [(4, "dynamic-call"), (5, "subscript-call")])
+
+    def test_return_annotation_and_yields(self):
+        facts = facts_of(
+            "@pytest.fixture\n"
+            "def client() -> Client:\n"
+            "    yield Session()\n"
+            "    return Client()\n"
+        )
+        decl = facts["decls"][0]
+        self.assertEqual(decl["returnAnnotation"], "Client")
+        self.assertEqual(decl["yields"], ["Session"])
+        self.assertEqual(decl["returns"], ["Client"])
+
+    def test_a_returned_call_reports_its_callee(self):
+        facts = facts_of("def f():\n    return TestClient(app)\n")
+        self.assertEqual(facts["decls"][0]["returns"], ["TestClient"])
+
+
 class DunderAndMainTests(unittest.TestCase):
     def test_dunder_all(self):
         facts = facts_of(
@@ -595,7 +725,7 @@ class FileTests(unittest.TestCase):
         self.assertIsNotNone(entry["error"])
         self.assertEqual(entry["error"]["line"], 1)
         self.assertTrue(entry["error"]["msg"])
-        for key in ("decls", "imports", "calls", "assigns", "localAssigns", "dunderAll", "dynamic"):
+        for key in ("decls", "imports", "calls", "assigns", "localAssigns", "annotations", "containers", "loops", "dunderAll", "dynamic"):
             self.assertEqual(entry[key], [], key)
         self.assertFalse(entry["mainBlock"])
 

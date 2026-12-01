@@ -20,7 +20,7 @@ import sys
 import tokenize
 
 HELPER = "br_ast"
-VERSION = 6
+VERSION = 7
 
 
 class _SourceError(Exception):
@@ -107,6 +107,120 @@ def local_binding_name(target):
     ):
         return "self." + target.attr
     return None
+
+
+def annotation_text(node):
+    """Source text of an annotation, subscripts included (`dict[str, Handler]`)."""
+    try:
+        return ast.unparse(node)
+    except Exception:  # pragma: no cover - unparse is total on parsed trees
+        return None
+
+
+def produced_names(node):
+    """(`return` texts, `yield` texts) of one def, each in source order.
+
+    A produced value is reported when it is a dotted name (`return self._table`) or a direct call
+    (`return TestClient(app)` becomes `TestClient`), which is what makes a fixture's product
+    readable without a type environment. One walk serves both, because this runs for every def.
+    """
+    returns = []
+    yields = []
+    for child, kind in _body_nodes(node):
+        if kind is None or child.value is None:
+            continue
+        text = None if isinstance(child.value, ast.Call) else expr_text(child.value)
+        if text is None:
+            text = call_name(child.value)
+        if text is not None:
+            (returns if kind == "return" else yields).append((child.lineno, text))
+    returns.sort()
+    yields.sort()
+    return [text for _, text in returns], [text for _, text in yields]
+
+
+def _body_nodes(node):
+    """(node, kind) pairs inside one def body, skipping nested defs, classes and lambdas."""
+    stack = [(child, None) for child in node.body]
+    out = []
+    while stack:
+        child, _ = stack.pop()
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            continue
+        kind = None
+        if isinstance(child, ast.Return):
+            kind = "return"
+        elif isinstance(child, (ast.Yield, ast.YieldFrom)):
+            kind = "yield"
+        out.append((child, kind))
+        stack.extend((grandchild, None) for grandchild in ast.iter_child_nodes(child)
+                     if isinstance(grandchild, (ast.expr, ast.stmt)))
+    out.sort(key=lambda item: (item[0].lineno, item[0].col_offset))
+    return out
+
+
+def _target_names(target):
+    """Bound names of a `for` target: one Name, or a flat tuple/list of Names."""
+    if isinstance(target, ast.Name):
+        return [target.id]
+    if isinstance(target, (ast.Tuple, ast.List)):
+        names = []
+        for element in target.elts:
+            if not isinstance(element, ast.Name):
+                return None
+            names.append(element.id)
+        return names
+    return None
+
+
+def container_literal(value):
+    """(kind, element callee texts) when the value is a literal of calls, else None.
+
+    `{"a": A(), "b": A()}` -> ("dict", ["A", "A"]), `[A(), B()]` -> ("list", ["A", "B"]).
+    Anything else (a spread, a non-call element, an empty literal) gives None: nothing is guessed.
+    """
+    if isinstance(value, ast.Dict):
+        kind = "dict"
+        items = list(value.values)
+        if any(item is None for item in items):
+            return None
+    elif isinstance(value, ast.List):
+        kind, items = "list", list(value.elts)
+    elif isinstance(value, ast.Tuple):
+        kind, items = "tuple", list(value.elts)
+    elif isinstance(value, ast.Set):
+        kind, items = "set", list(value.elts)
+    else:
+        return None
+    texts = []
+    for item in items:
+        if not isinstance(item, ast.Call):
+            return None
+        text = expr_text(item.func)
+        if text is None:
+            return None
+        texts.append(text)
+    return (kind, texts) if texts else None
+
+
+def subscript_receiver(func):
+    """Shape of `BASE[INDEX].member(...)`: the base name, the index and the member chain."""
+    members = []
+    node = func
+    while isinstance(node, ast.Attribute):
+        members.append(node.attr)
+        node = node.value
+    if not isinstance(node, ast.Subscript) or not members:
+        return None  # `handlers[key]()` calls the subscript itself: C3's `subscript-call`
+    base = expr_text(node.value)
+    if base is None:
+        return None
+    members.reverse()
+    index = node.slice
+    keys = index.elts if isinstance(index, ast.Tuple) else [index]
+    fact = {"base": base, "members": members, "index": call_arg_fact(keys[0]) if keys else {}}
+    fact["subscripts"] = 1
+    return fact
 
 
 def decorator_text(node):
@@ -417,6 +531,9 @@ class Collector(ast.NodeVisitor):
         self.assigns = []
         self.local_assigns = []
         self.implicit = []
+        self.annotations = []
+        self.containers = []
+        self.loops = []
         self.dynamic = []
         self.dunder_all = []
         self.dunder_all_line = None
@@ -543,6 +660,7 @@ class Collector(ast.NodeVisitor):
             kind = "async_function" if isinstance(node, ast.AsyncFunctionDef) else "function"
 
         decorators, arguments, keywords, decorator_lines = decorator_info(node.decorator_list)
+        produced = produced_names(node)
         self.decls.append({
             "qualname": qualname,
             "name": node.name,
@@ -558,8 +676,11 @@ class Collector(ast.NodeVisitor):
             "paramAnnotations": param_annotations(node.args),
             "bases": [],
             "signature": signature(node.name, node.args, node.returns),
-            "returns": returned_names(node),
+            "returns": produced[0],
+            "yields": produced[1],
+            "returnAnnotation": annotation_text(node.returns) if node.returns is not None else None,
         })
+        self._parameter_annotations(node, qualname)
 
         self._frames.append(("function", qualname))
         for child in node.body:
@@ -592,12 +713,35 @@ class Collector(ast.NodeVisitor):
             "bases": bases,
             "signature": node.name + "(" + ", ".join(bases) + ")",
             "returns": [],
+            "yields": [],
+            "returnAnnotation": None,
         })
 
         self._frames.append(("class", qualname))
         for child in node.body:
             self.visit(child)
         self._frames.pop()
+
+    def _parameter_annotations(self, node, qualname):
+        """Parameter annotations as type facts: `{scope: <def>, name: <param>, text}`."""
+        every = list(getattr(node.args, "posonlyargs", [])) + list(node.args.args) + list(node.args.kwonlyargs)
+        if node.args.vararg is not None:
+            every.append(node.args.vararg)
+        if node.args.kwarg is not None:
+            every.append(node.args.kwarg)
+        for arg in every:
+            if arg.annotation is None:
+                continue
+            text = annotation_text(arg.annotation)
+            if text is None:
+                continue
+            self.annotations.append({
+                "line": node.lineno,
+                "_col": node.col_offset,
+                "scope": qualname,
+                "name": arg.arg,
+                "text": text,
+            })
 
     def _visit_decorators(self, nodes):
         for node in nodes:
@@ -679,10 +823,12 @@ class Collector(ast.NodeVisitor):
 
     def visit_For(self, node):
         self._op(node, "iter", node.iter, ITER_METHODS)
+        self._loop(node)
         self._visit_branch(node)
 
     def visit_AsyncFor(self, node):
         self._op(node, "iter", node.iter, ITER_METHODS)
+        self._loop(node)
         self._visit_branch(node)
 
     def visit_comprehension(self, node):
@@ -763,6 +909,55 @@ class Collector(ast.NodeVisitor):
             self._op(node, "format", value.value, methods)
         self.generic_visit(node)
 
+    def _loop(self, node):
+        """`for <target> in <iterable>`: what each bound name iterates over."""
+        scope = self._scope()
+        iterable = expr_text(node.iter)
+        role = "element"
+        if isinstance(node.iter, ast.Call):
+            callee = expr_text(node.iter.func)
+            tail = callee.rsplit(".", 1)[-1] if callee else None
+            receiver = callee.rpartition(".")[0] if callee and "." in callee else None
+            if tail in ("items", "keys", "values") and receiver:
+                iterable, role = receiver, {"items": "item", "keys": "key", "values": "value"}[tail]
+            elif tail == "enumerate" and node.iter.args:
+                iterable, role = expr_text(node.iter.args[0]), "pair"
+            elif tail == "zip":
+                names = _target_names(node.target)
+                if names is not None and len(names) == len(node.iter.args):
+                    for index, (name, arg) in enumerate(zip(names, node.iter.args)):
+                        text = expr_text(arg)
+                        if text is not None:
+                            self._add_loop(node, scope, name, text, "element", index)
+                return
+        names = _target_names(node.target)
+        if names is None or iterable is None:
+            return
+        if role == "pair":
+            if len(names) == 2:
+                self._add_loop(node, scope, names[1], iterable, "element", 1)
+            return
+        if role in ("item", "key", "value"):
+            if len(names) == 1:
+                self._add_loop(node, scope, names[0], iterable, "value" if role == "item" else role, None)
+            elif role == "item" and len(names) == 2:
+                self._add_loop(node, scope, names[0], iterable, "key", 0)
+                self._add_loop(node, scope, names[1], iterable, "value", 1)
+            return
+        if len(names) == 1:
+            self._add_loop(node, scope, names[0], iterable, "element", None)
+
+    def _add_loop(self, node, scope, name, iterable, role, index):
+        self.loops.append({
+            "line": node.lineno,
+            "_col": node.col_offset,
+            "scope": scope,
+            "name": name,
+            "iterable": iterable,
+            "role": role,
+            "index": index,
+        })
+
     def visit_Match(self, node):  # Python >= 3.10
         self._visit_branch(node)
 
@@ -780,8 +975,11 @@ class Collector(ast.NodeVisitor):
             # getattr(obj, name)() -- the call target is built from a string.
             self._dynamic(node, "getattr")
         elif callee is None:
-            reason = "subscript-call" if isinstance(func, ast.Subscript) else "dynamic-call"
-            self._dynamic(node, reason)
+            # `BASE[key].member()` is a shaped receiver, not a dynamic one: the call carries
+            # `viaSubscript` instead (see below). Everything else with no dotted target is dynamic.
+            if subscript_receiver(func) is None:
+                reason = "subscript-call" if isinstance(func, ast.Subscript) else "dynamic-call"
+                self._dynamic(node, reason)
         elif callee in ("exec", "eval", "builtins.exec", "builtins.eval"):
             self._dynamic(node, "exec-eval")
         elif callee in ("importlib.import_module", "import_module"):
@@ -799,6 +997,10 @@ class Collector(ast.NodeVisitor):
             "args": [call_arg_fact(arg) for arg in node.args],
             "keywords": {kw.arg: call_arg_fact(kw.value) for kw in node.keywords if kw.arg},
         }
+        if callee is None:
+            via = subscript_receiver(func)
+            if via is not None:
+                call["viaSubscript"] = via
         if self._main_depth > 0:
             call["inMainBlock"] = True
         self.calls.append(call)
@@ -845,6 +1047,16 @@ class Collector(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_AnnAssign(self, node):
+        name = local_binding_name(node.target)
+        text = annotation_text(node.annotation)
+        if name is not None and text is not None:
+            self.annotations.append({
+                "line": node.lineno,
+                "_col": node.col_offset,
+                "scope": self._scope(),
+                "name": name,
+                "text": text,
+            })
         self._assignment(node, [node.target], node.value)
         self.generic_visit(node)
 
@@ -858,6 +1070,27 @@ class Collector(ast.NodeVisitor):
             return
         self._module_assignment(node, targets, value)
 
+    def _container(self, node, targets, value):
+        """A literal collection of calls bound to one name: `{line, scope, name, kind, elements}`."""
+        if value is None:
+            return
+        found = container_literal(value)
+        if found is None:
+            return
+        kind, elements = found
+        for target in targets:
+            name = local_binding_name(target)
+            if name is None:
+                continue
+            self.containers.append({
+                "line": node.lineno,
+                "_col": node.col_offset,
+                "scope": self._scope(),
+                "name": name,
+                "kind": kind,
+                "elements": elements,
+            })
+
     def _local_assignment(self, node, targets, value):
         """A binding written inside a def: `obj = Class(...)`, `self.router = Class(...)`.
 
@@ -866,6 +1099,7 @@ class Collector(ast.NodeVisitor):
         """
         if self._frames[-1][0] != "function" or value is None:
             return  # a class-body attribute is not a local binding
+        self._container(node, targets, value)
         scope = self._frames[-1][1]
         text = assigned_value_text(value)
         branch = self._branch_depth > 0
@@ -883,6 +1117,7 @@ class Collector(ast.NodeVisitor):
             })
 
     def _module_assignment(self, node, targets, value):
+        self._container(node, targets, value)
         for target in targets:
             if not isinstance(target, ast.Name):
                 continue
@@ -933,6 +1168,9 @@ def collect(text, filename):
         "assigns": _sorted(collector.assigns),
         "localAssigns": _sorted(collector.local_assigns),
         "implicit": _sorted(collector.implicit),
+        "annotations": _sorted(collector.annotations),
+        "containers": _sorted(collector.containers),
+        "loops": _sorted(collector.loops),
         "dunderAll": list(collector.dunder_all),
         "dunderAllLine": collector.dunder_all_line,
         "dunderAllLiteral": collector.dunder_all_literal,
@@ -953,6 +1191,9 @@ def empty_entry(file):
         "assigns": [],
         "localAssigns": [],
         "implicit": [],
+        "annotations": [],
+        "containers": [],
+        "loops": [],
         "dunderAll": [],
         "dunderAllLine": None,
         "dunderAllLiteral": None,
