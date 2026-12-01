@@ -140,6 +140,27 @@ class DeclTests(unittest.TestCase):
         # keyword-only arguments are not "the first positional string argument"
         self.assertEqual(decls["C.kwjob"]["decoratorArgs"], {})
 
+    def test_returned_names_are_dotted_text(self):
+        facts = facts_of(
+            "class Owner:\n"
+            "    @property\n"
+            "    def table(self):\n"
+            "        return self._table\n"
+            "\n"
+            "    def outer(self, flag):\n"
+            "        def inner():\n"
+            "            return Nested\n"
+            "        if flag:\n"
+            "            return Store\n"
+            "        return 1\n"
+        )
+        decls = by_qualname(facts["decls"])
+        self.assertEqual(decls["Owner.table"]["returns"], ["self._table"])
+        # a nested def returns to its own caller; a non-dotted value is not reported
+        self.assertEqual(decls["Owner.outer"]["returns"], ["Store"])
+        self.assertEqual(decls["Owner.outer.<locals>.inner"]["returns"], ["Nested"])
+        self.assertEqual(decls["Owner"]["returns"], [])
+
 
 class ExtensionTests(unittest.TestCase):
     """Additive fields beyond C3: call args/keywords, __all__ line, decorator keywords."""

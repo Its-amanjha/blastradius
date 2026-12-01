@@ -20,7 +20,7 @@ import sys
 import tokenize
 
 HELPER = "br_ast"
-VERSION = 4
+VERSION = 5
 
 
 class _SourceError(Exception):
@@ -168,6 +168,27 @@ def _is_main_guard(test):
         return False
     left, right = test.left, test.comparators[0]
     return (is_name(left) and is_main(right)) or (is_main(left) and is_name(right))
+
+
+def returned_names(node):
+    """Dotted texts of the `return <name>` expressions in a def body, in source order.
+
+    Only a return whose value is a dotted name is reported (`return self._table`, `return Store`),
+    which is what makes a one-line property readable without a type environment.
+    """
+    out = []
+    pending = list(node.body)
+    while pending:
+        child = pending.pop()
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            continue  # a nested def returns to its own caller
+        if isinstance(child, ast.Return) and child.value is not None:
+            text = expr_text(child.value)
+            if text is not None:
+                out.append((child.lineno, text))
+        pending.extend(ast.iter_child_nodes(child))
+    out.sort()
+    return [text for _, text in out]
 
 
 def _is_globals_call(node):
@@ -428,6 +449,7 @@ class Collector(ast.NodeVisitor):
             "paramAnnotations": param_annotations(node.args),
             "bases": [],
             "signature": signature(node.name, node.args, node.returns),
+            "returns": returned_names(node),
         })
 
         self._frames.append(("function", qualname))
@@ -460,6 +482,7 @@ class Collector(ast.NodeVisitor):
             "paramAnnotations": {},
             "bases": bases,
             "signature": node.name + "(" + ", ".join(bases) + ")",
+            "returns": [],
         })
 
         self._frames.append(("class", qualname))

@@ -23,7 +23,7 @@ stdin:
 { "root": "C:/abs/project", "files": ["shop/cart.py", "tests/conftest.py"] }
 ```
 
-stdout: `{ "helper": "br_ast", "version": 4, "python": "3.13.14", "files": [ … ] }`, one entry per
+stdout: `{ "helper": "br_ast", "version": 5, "python": "3.13.14", "files": [ … ] }`, one entry per
 file in the order documented by C3.
 
 Exit codes: `0` on success (including files that fail to parse or cannot be read — each gets an
@@ -92,13 +92,14 @@ These fields are **additions** to C3, not replacements; every C3 field keeps its
 | `decls[].decoratorLines` | Line number of each decorator, in source order — the registration site of a route/task entry (`@router.post` lives one line above the `def`). |
 | `dunderAllLine` | Line of the first `__all__` assignment (`null` when absent) — the registration site of a `public-api` entry. |
 | `mainBlockLine` | Line of the module-level `if __name__ == "__main__":` (`null` when absent) — the registration site of a `cli` entry. |
+| `decls[].returns` | Dotted texts of the `return <name>` statements in the def's own body, in source order (`["self._table"]`, `["Store"]`). A `return` of anything that is not a dotted name (`return 1`, `return x + y`) is not listed, and a nested def's returns belong to that def. Always present (`[]` for classes). Used to follow a one-line `@property` (`@property def router(self): return self._router`) when resolving `app.router.add_get(...)`. |
 | `subscripts` | Reads through `__getitem__`: `[{"line", "scope", "target"}]`, `target` being the dotted text of the value read (`x` in `x[k]`). Subscript *assignments* (`x[k] = v`, which would be `__setitem__`) are not listed. Annotation subscripts (`list[int]`) are listed too and are simply ignored by the adapter when the target is not a project class. Used to link `x[k]` to `Class.__getitem__` when the adapter knows the class of `x`. |
 | `localAssigns` | Bindings written inside a def, one entry per target: `[{"line", "scope", "name", "value", "branch"}]`. `scope` is the enclosing function qualname (`handle`, `App.__init__`); `name` is the bound name (`obj`) or `self.<attr>` (`self.router`); `value` is the dotted callee of a direct call (`Response`, `pack.Response`) and `null` for any other value (`a = 1`, `b = items[0]`, `d: Response`); `branch` is true when the binding sits inside an `if`/`elif`/`else`/`try`/`except`/`finally`/`for`/`while`/`match` of the same def. A class-body binding (`class C: inner = Factory()`) is not a local binding and is not listed. Tuple targets, `self.x.attr` targets and `x[k] = v` are not listed either. Additive to C3, used to resolve `obj.method()` and `self.attr.method()` from `obj = Class(...)` without guessing. |
 
 ## Tests
 
 ```
-python -I -S -m unittest discover -s helpers/py/tests    # 44 tests, stdlib unittest
+python -I -S -m unittest discover -s helpers/py/tests    # 45 tests, stdlib unittest
 node --test "test/unit/helpers-py/br_ast.test.mjs"       # Node side, skips without python
 ```
 
@@ -135,8 +136,8 @@ a class with a `@property` and an `async def`, plus a `__main__` block; the requ
 - `dynamic-call` is an addition to C3 (see above).
 - Module-level means "not inside a class or def": assignments in a class body are not reported by
   `assigns` or by `localAssigns`.
-- A callable attribute (`def` assigned in a class body, `partial(...)`) is never resolved, and a
-  `self.<attr>` binding proves a call only when every binding of that attribute in the class
-  hierarchy names the same class.
+- A `self.<attr>` binding proves a call only when every binding of that attribute in the class
+  hierarchy names the same class; a property is followed only when its body is exactly one
+  `return self.<attr>` (or `return Class`) and it takes no argument beyond `self`.
 - No cross-file work by design: imports are reported as written, never resolved to modules or
   symbols.
