@@ -237,6 +237,13 @@ export function extractFacts(file: string, text: string): Facts {
   };
   for (const entry of ts.preProcessFile(text, true, true).importedFiles) addImport(entry.fileName, entry.pos);
   walk(source, node => {
+    // `ts.preProcessFile` reports every module specifier except `export * as ns from "./x"`,
+    // so take the specifier of every export declaration as well. A re-export is a real module
+    // dependency: without it a barrel cannot pass a name on, and a consumer that only reaches
+    // the changed file through that barrel is never even considered.
+    if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier)) {
+      addImport(node.moduleSpecifier.text, node.moduleSpecifier.getStart(source));
+    }
     if ((ts.isClassDeclaration(node) || ts.isClassExpression(node)) && node.name) {
       const bases: string[] = [];
       for (const clause of node.heritageClauses ?? []) {

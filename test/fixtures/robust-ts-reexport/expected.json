@@ -1,0 +1,63 @@
+{
+  "fixture": "robust-ts-reexport",
+  "language": "typescript",
+  "covers": [
+    "C2/C7: a name re-exported through any chain of barrels (`export { default }`, `export *`, `export * as ns`) is the same symbol; its users through the barrel are its dependents at the same confidence as a direct import",
+    "a sibling declaration file (`Button.d.ts` beside `Button.js`) resolves to the implementation, because `.d.ts` files are not analysed",
+    "a re-export-only barrel is a transport, not a dependent: it never appears in `changed`/`uses <symbol>` and never drags in every consumer of the package",
+    "plain JavaScript (`src/index.js`, `src/Button/index.js`) behaves like TypeScript"
+  ],
+  "nodes": [
+    { "id": "src/App.js", "kind": "file", "file": "src/App.js", "line": 1, "granularity": "file" },
+    { "id": "src/app/Header.tsx", "kind": "file", "file": "src/app/Header.tsx", "line": 1, "granularity": "file" },
+    { "id": "src/Button/Button.js", "kind": "file", "file": "src/Button/Button.js", "line": 1, "granularity": "file" },
+    { "id": "src/Button/index.js", "kind": "file", "file": "src/Button/index.js", "line": 1, "granularity": "file" },
+    { "id": "src/Chip/Chip.tsx", "kind": "file", "file": "src/Chip/Chip.tsx", "line": 1, "granularity": "file" },
+    { "id": "src/Chip/index.ts", "kind": "file", "file": "src/Chip/index.ts", "line": 1, "granularity": "file" },
+    { "id": "src/index.js", "kind": "file", "file": "src/index.js", "line": 1, "granularity": "file" },
+    { "id": "src/App.js#App", "kind": "function", "name": "App", "file": "src/App.js", "line": 3, "endLine": 5, "exported": true, "granularity": "symbol" },
+    { "id": "src/app/Header.tsx#Header", "kind": "component", "name": "Header", "file": "src/app/Header.tsx", "line": 3, "endLine": 11, "exported": true, "granularity": "symbol" },
+    { "id": "src/Button/Button.js#Button", "kind": "function", "name": "Button", "file": "src/Button/Button.js", "line": 1, "endLine": 3, "exported": true, "granularity": "symbol" },
+    { "id": "src/Chip/Chip.tsx#Chip", "kind": "component", "name": "Chip", "file": "src/Chip/Chip.tsx", "line": 1, "endLine": 3, "exported": true, "granularity": "symbol" }
+  ],
+  "edges": [
+    { "from": "src/App.js", "to": "src/index.js", "kind": "imports", "confidence": "resolved", "file": "src/App.js", "line": 1 },
+    { "from": "src/app/Header.tsx", "to": "src/index.js", "kind": "imports", "confidence": "resolved", "file": "src/app/Header.tsx", "line": 1 },
+    { "from": "src/App.js#App", "to": "src/Button/Button.js#Button", "kind": "calls", "confidence": "resolved", "file": "src/App.js", "line": 4 },
+    { "from": "src/app/Header.tsx#Header", "to": "src/Button/Button.js#Button", "kind": "renders", "confidence": "resolved", "file": "src/app/Header.tsx", "line": 6 },
+    { "from": "src/app/Header.tsx#Header", "to": "src/Chip/Chip.tsx#Chip", "kind": "renders", "confidence": "resolved", "file": "src/app/Header.tsx", "line": 7 },
+    { "from": "src/Button/index.js", "to": "src/Button/Button.js", "kind": "imports", "confidence": "resolved", "file": "src/Button/index.js", "line": 1 },
+    { "from": "src/Chip/index.ts", "to": "src/Chip/Chip.tsx", "kind": "imports", "confidence": "resolved", "file": "src/Chip/index.ts", "line": 1 },
+    { "from": "src/index.js", "to": "src/Button/index.js", "kind": "imports", "confidence": "resolved", "file": "src/index.js", "line": 1 },
+    { "from": "src/index.js", "to": "src/Chip/index.ts", "kind": "imports", "confidence": "resolved", "file": "src/index.js", "line": 2 }
+  ],
+  "entries": [],
+  "unverified": [],
+  "expectedChanged": [
+    { "id": "src/Button/Button.js#Button", "symbol": "Button", "kind": "function", "changeType": "body" },
+    { "id": "src/Chip/Chip.tsx#Chip", "symbol": "Chip", "kind": "component", "changeType": "body" }
+  ],
+  "scenarios": [
+    {
+      "name": "change the Button body (default re-export through two barrels and a declaration file)",
+      "change": { "id": "src/Button/Button.js#Button", "file": "src/Button/Button.js", "symbol": "Button", "changeType": "body" },
+      "testsTotal": 0,
+      "testsTotalSource": "glob",
+      "affected": [
+        { "id": "src/App.js#App", "distance": 1, "risk": "med", "why": "calls Button" },
+        { "id": "src/app/Header.tsx#Header", "distance": 1, "risk": "med", "why": "renders Button" }
+      ],
+      "tests": []
+    },
+    {
+      "name": "change the Chip body (star re-export and namespace re-export)",
+      "change": { "id": "src/Chip/Chip.tsx#Chip", "file": "src/Chip/Chip.tsx", "symbol": "Chip", "changeType": "body" },
+      "testsTotal": 0,
+      "testsTotalSource": "glob",
+      "affected": [
+        { "id": "src/app/Header.tsx#Header", "distance": 1, "risk": "med", "why": "renders Chip" }
+      ],
+      "tests": []
+    }
+  ]
+}

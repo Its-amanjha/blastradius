@@ -263,7 +263,9 @@ function computeTotals(
   }
 
   const source: TestsTotalSource = usedGlob ? "glob" : usedCollected ? "collected" : usedList ? "list" : "glob";
-  return { total, source };
+  // A runner-assisted or coverage-fused selection can add a test file whose name the glob does
+  // not recognise. Those files are known to be tests, so they can never sit above the total.
+  return { total: usedGlob ? Math.max(total, pending.length) : total, source };
 }
 
 function resolvePackageEntry(root: string, entry: TestEntry): string {

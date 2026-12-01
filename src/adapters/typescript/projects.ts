@@ -224,6 +224,11 @@ export class Projects {
     if (cached) return cached;
     const project = this.forFile(file);
     let result = ts.resolveModuleName(name, file, project.options, this.host, project.resolution, undefined, mode);
+    const declaration = result.resolvedModule?.resolvedFileName;
+    const implementation = declaration && this.implementation(declaration);
+    if (implementation && result.resolvedModule) {
+      result = { ...result, resolvedModule: { ...result.resolvedModule, resolvedFileName: implementation } };
+    }
     const nativeFile = result.resolvedModule?.resolvedFileName;
     const workspace = this.packages.has(parts(name)[0]);
     if (workspace && (!nativeFile || !claims(nativeFile) || !this.inventory.has(canonical(nativeFile)))) {
@@ -232,6 +237,24 @@ export class Projects {
     }
     this.resolutions.set(key, result);
     return result;
+  }
+
+  /**
+   * A `.d.ts` file describes the implementation that sits next to it; the impact of an edit belongs
+   * to the implementation. TypeScript's own resolution prefers the declaration, which would leave
+   * every reference pointing at a file this adapter does not analyse (`claims` rejects `.d.ts`), so
+   * a repository shaped `Button.js` + `Button.d.ts` had no links at all: no `imports` edge, no
+   * resolved call, and nothing under "Can't prove". Map a resolved declaration onto its sibling
+   * implementation, in the order TypeScript itself would pick it.
+   */
+  private implementation(declaration: string): string | undefined {
+    const match = /^(.*)\.d\.(ts|mts|cts)$/.exec(declaration);
+    if (!match) return undefined;
+    for (const extension of [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]) {
+      const candidate = match[1]! + extension;
+      if (this.inventory.has(canonical(candidate)) && claims(candidate)) return candidate;
+    }
+    return undefined;
   }
 
   private manifest(dir: string): Manifest | undefined {

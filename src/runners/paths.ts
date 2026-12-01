@@ -49,11 +49,17 @@ export function findUp(startDir: string, root: string, name: string): string | n
   }
 }
 
-const JS_TEST_RE = /\.(test|spec)\.(m|c)?[jt]sx?$/i;
-const JS_UNDERSCORE_TEST_DIR_RE = /(^|\/)__tests__\/[^/]+\.[cm]?[jt]sx?$/i;
+// The TypeScript adapter's selector (`src/adapters/typescript/files.ts`) decides which files are
+// tests, and this predicate decides the denominator of "Tests to run: X of Y". Keep the two
+// identical, including the sibling `test.ts` convention and the `e2e/` directory: otherwise a
+// selected test can outnumber the total it is counted against.
+const JS_TEST_RE = /\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)test\.[cm]?[jt]sx?$/i;
+const JS_TEST_DIR_RE = /(?:^|\/)(?:__tests__|e2e)\//i;
+const JS_EXTENSION_RE = /\.[cm]?[jt]sx?$/i;
 
 export function isJsTestFile(file: string): boolean {
-  return JS_TEST_RE.test(file) || JS_UNDERSCORE_TEST_DIR_RE.test(file);
+  if (!JS_EXTENSION_RE.test(file)) return false;
+  return JS_TEST_RE.test(file) || JS_TEST_DIR_RE.test(file);
 }
 
 export function isPyTestFile(file: string): boolean {

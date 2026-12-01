@@ -653,6 +653,17 @@ export class Symbols {
           if (value?.getSourceFile() === source) return decls.get(value)?.node;
         }
       }
+      // `export const Alias = Real;` is a re-export in all but syntax: a use of `Alias` is a use of
+      // `Real`, so the alias must not swallow the reference. Follow one level, to a concrete
+      // declaration in an analysed file, and never back to the alias itself.
+      if (ts.isVariableDeclaration(declaration) && declaration.initializer &&
+        (ts.isIdentifier(declaration.initializer) || ts.isPropertyAccessExpression(declaration.initializer))) {
+        const alias = checker.getSymbolAtLocation(declaration.initializer);
+        const target = alias && alias.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(alias) : alias;
+        const value = target && target !== symbol ? target.valueDeclaration : undefined;
+        const valueFile = value && relativeFile(this.analysis.ctx.root, value.getSourceFile().fileName);
+        if (value && valueFile && claims(valueFile)) return this.decls(value.getSourceFile(), valueFile).get(value)?.node;
+      }
     }
     return undefined;
   }
@@ -670,6 +681,14 @@ export class Symbols {
     const add = (from: GraphNode, to: GraphNode, kind: EdgeKind, confidence: GraphEdge["confidence"],
       site: ts.Node): void => {
       if (from.id === to.id) return;
+      // A file is the owner of its own exported symbols, never a dependent of them. Such an edge
+      // (typically `export const Alias = Real`, whose reference is not enclosed by a tracked
+      // declaration) let a symbol change fall back to file granularity: the symbol reached its
+      // own file node, every file importing that file became a dependent, and where that file was
+      // re-exported by a barrel, every consumer of the package followed. A barrel is a transport:
+      // the names it passes on resolve to the declaration that owns them (see `declaredNode`), so
+      // its consumers are reached through the real symbol, not through "imports the barrel file".
+      if (from.id === file && to.file === file && to.exported) return;
       indexed.nodes.set(from.id, from);
       indexed.nodes.set(to.id, to);
       indexed.edges.push({ from: from.id, to: to.id, kind, confidence, file,
