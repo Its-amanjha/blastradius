@@ -16,7 +16,7 @@ You run one command, and it reports:
 It works on **TypeScript, JavaScript, Python and Go** in one pass. No server, no account, no
 network access, no AI at runtime.
 
-> **Status: 0.9.0, on npm as [`@its-amanjha/blastradius`](https://www.npmjs.com/package/@its-amanjha/blastradius).** Every command works for TypeScript, JavaScript, Python and Go, and its
+> **Status: 1.0.0, on npm as [`@its-amanjha/blastradius`](https://www.npmjs.com/package/@its-amanjha/blastradius).** Every command works for TypeScript, JavaScript, Python and Go, and its
 > accuracy is [measured on real repositories](#measured-accuracy). See [Status](#status).
 
 ---
@@ -158,10 +158,14 @@ says in one warning line how many files it didn't analyse, so a partial answer i
 a complete one. In a terminal, runs longer than 5 s print progress on stderr. To trade
 completeness for speed on purpose, set `BLASTRADIUS_MAX_FILES`, `BLASTRADIUS_BUDGET_MS` or
 `BLASTRADIUS_BUDGET_RSS_MIB`. In TypeScript and JavaScript repositories with 4,000 or more source
-files, `br changed` checks only files that mention a changed symbol's name. On Material UI, a
-`useMediaQuery` edit finishes in 4 s on a warm cache. On the largest repositories tested
-(Node.js, 57,000 files, and edits to Material UI's `Button`), `br changed` still stops at the
-180 s budget. It names real callers, but its answer there is partial.
+files, `br changed` follows callers hop by hop and checks only files that mention a changed
+symbol's name. Measured on Windows, with every answer complete:
+
+| Edit | Files in repo | First run | Cached run | Peak memory | Blast radius |
+|---|---:|---:|---:|---:|---|
+| Node.js `normalizeEncoding` | 57,000 | 105 s | 4 s | 1.0 GiB | 412 symbols, 373 files |
+| Material UI `Button` | 42,000 | 111 s | 5 s | 1.3 GiB | 589 symbols, 520 files |
+| Material UI `useMediaQuery` | 42,000 | 44 s | 4 s | 1.3 GiB | 55 symbols, 47 files |
 
 ## Status
 
