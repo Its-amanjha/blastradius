@@ -110,7 +110,7 @@ export class Project {
     for (let round = 0; round < 3 && pending.size > 0; round += 1) {
       const batch = [...pending.values()];
       pending.clear();
-      const loaded = loadFacts(this.toolchain, batch, this.ctx, [...this.refs.keys()]);
+      const loaded = loadFacts(this.toolchain, batch, this.ctx, [...this.refs.keys()], this.ctx.historicalSources);
       for (const ref of batch) {
         const facts = loaded.facts.get(ref.path);
         if (facts) this.facts.set(ref.path, facts);
@@ -134,7 +134,7 @@ export class Project {
     if (have) return have;
     const ref = this.refFor(file);
     if (!ref) return null;
-    const loaded = loadFacts(this.toolchain, [ref], this.ctx, [...this.refs.keys()]);
+    const loaded = loadFacts(this.toolchain, [ref], this.ctx, [...this.refs.keys()], this.ctx.historicalSources);
     const facts = loaded.facts.get(file);
     if (facts) this.facts.set(file, facts);
     return facts ?? null;

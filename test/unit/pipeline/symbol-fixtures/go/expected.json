@@ -1,0 +1,72 @@
+{
+  "language": "go",
+  "scenarios": [
+    {
+      "name": "delete a function",
+      "change": {
+        "file": "pricing.go",
+        "id": "pricing.go#Total",
+        "changeType": "removed"
+      },
+      "edit": {
+        "from": "func Total() int { return 1 }\n\n",
+        "to": ""
+      },
+      "expectedChanged": [
+        {
+          "id": "pricing.go#Total",
+          "kind": "function",
+          "changeType": "removed"
+        }
+      ],
+      "affected": [
+        {
+          "id": "orders.go#PlaceOrder",
+          "distance": 1
+        }
+      ],
+      "tests": [
+        {
+          "file": ".",
+          "confidence": "resolved"
+        }
+      ]
+    },
+    {
+      "name": "rename a method",
+      "change": {
+        "file": "pricing.go",
+        "id": "pricing.go#Receipt.Format",
+        "changeType": "removed"
+      },
+      "edit": {
+        "from": "Format(",
+        "to": "Render("
+      },
+      "expectedChanged": [
+        {
+          "id": "pricing.go#Receipt.Format",
+          "kind": "method",
+          "changeType": "removed"
+        },
+        {
+          "id": "pricing.go#Receipt.Render",
+          "kind": "method",
+          "changeType": "added"
+        }
+      ],
+      "affected": [
+        {
+          "id": "orders.go#PlaceOrder",
+          "distance": 1
+        }
+      ],
+      "tests": [
+        {
+          "file": ".",
+          "confidence": "resolved"
+        }
+      ]
+    }
+  ]
+}

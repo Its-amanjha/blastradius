@@ -2,7 +2,7 @@
   "fixture": "ts-regress-renamed-symbol",
   "language": "typescript",
   "covers": [
-    "renaming an exported symbol is a deletion plus an addition: the old name must appear in `changed` with changeType `deleted`, and its callers are the blast radius",
+    "renaming an exported symbol is a deletion plus an addition: the old name must appear in `changed` with changeType `removed`, and its callers are the blast radius",
     "regression seen on a real library: renaming `startOfDay` to `startOfDayRenamed` (`-export function startOfDay<` / `+export function startOfDayRenamed<`) reported one entry, `{id: '...#startOfDayRenamed', changeType: 'added'}`, with `affected: []` and `tests: []`",
     "cause: hunk attribution reads the *new* side of a replaced line and looks the declaration up there, so the declaration that was removed is never looked up in the old text",
     "C2: the run survives a syntax-error file (src/broken.ts) and a directory whose name contains a space (src/odd dir/)"
@@ -20,7 +20,7 @@
   "entries": [],
   "unverified": [],
   "expectedChanged": [
-    { "id": "src/lib/pricing.ts#calculateTotal", "symbol": "calculateTotal", "kind": "function", "changeType": "deleted" },
+    { "id": "src/lib/pricing.ts#calculateTotal", "symbol": "calculateTotal", "kind": "function", "changeType": "removed" },
     { "id": "src/lib/pricing.ts#calculateSubtotal", "symbol": "calculateSubtotal", "kind": "function", "changeType": "added" }
   ],
   "scenarios": [
@@ -31,13 +31,13 @@
         "file": "src/lib/pricing.ts",
         "line": 1,
         "symbol": "calculateTotal",
-        "changeType": "deleted"
+        "changeType": "removed"
       },
       "affected": [
         { "id": "src/api/orders.ts#placeOrder", "parent": "src/lib/pricing.ts#calculateTotal", "distance": 1, "risk": "med", "confidence": "resolved", "why": "calls calculateTotal" }
       ],
       "tests": [
-        { "file": "src/api/orders.test.ts", "confidence": "resolved", "reason": "calls placeOrder" }
+        { "file": "src/api/orders.test.ts", "confidence": "resolved", "reason": "tests placeOrder" }
       ]
     }
   ]

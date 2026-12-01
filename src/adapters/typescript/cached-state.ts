@@ -9,8 +9,8 @@ import type { Graph } from "../../core/model.js";
 export const compilerVersion = (createRequire(import.meta.url)("typescript/package.json") as { version: string }).version;
 export const factsNamespace = "typescript@6";
 export const moduleNamespace = `typescript-modules@6:${compilerVersion}`;
-export const symbolNamespace = `typescript-symbols@7:${compilerVersion}`;
-export const changedNamespace = `typescript-changed@1:${compilerVersion}`;
+export const symbolNamespace = `typescript-symbols@8:${compilerVersion}`;
+export const changedNamespace = `typescript-changed@2:${compilerVersion}`;
 const shapeNamespace = `typescript-source-shape@1:${compilerVersion}`;
 
 export interface SourceShape {

@@ -471,7 +471,7 @@ export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: G
     const run = state(ctx);
     const hash = helperHash(ctx);
     const signatureTypes = targets.some((target) => targetIsType(ctx.root, target));
-    const cacheKey = hash && run.inventoryCacheable && digest([run.sourceKey, hash]);
+    const cacheKey = !ctx.historicalSources && hash && run.inventoryCacheable && digest([run.sourceKey, hash]);
     const candidatePaths = [...new Set(candidates.map((candidate) => candidate.path))].sort(cmp);
     const requestKey = digest([...packages.map((pkg) => pkg.ImportPath), signatureTypes ? "types" : "body", candidatePaths]);
     const saved = cacheKey ? run.cache.get("go-symbols@2", "workspace", cacheKey) as Record<string, Graph> | undefined : undefined;
@@ -484,14 +484,27 @@ export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: G
       ctx.warn(`brgo unavailable: ${error instanceof Error ? error.message : String(error)}`);
       return emptyGraph();
     }
-    const request: BrgoRequest = {
-      root: ctx.root,
-      modulePath: module.path,
-      packages: packages.map((pkg) => brgoInput(pkg, module.path)),
-      signatureTypes,
-    };
+    const historical = ctx.historicalSources;
+    const input = packages.map(pkg => brgoInput(pkg, module.path));
+    if (historical) {
+      for (const overlay of requestFromTexts(ctx.root, module, new Map(Object.entries(historical))).packages) {
+        const known = input.find(pkg => pkg.importPath === overlay.importPath);
+        if (!known) { input.push(overlay); continue; }
+        known.goFiles = [...new Set([...known.goFiles, ...overlay.goFiles])];
+        known.testGoFiles = [...new Set([...known.testGoFiles,
+          ...overlay.testGoFiles.filter(file => !known.xTestGoFiles.includes(file))])];
+      }
+      for (const pkg of input) {
+        const keep = (name: string) => !ctx.historicalExcluded?.has(relPosix(ctx.root, path.join(pkg.dir, name)));
+        pkg.goFiles = pkg.goFiles.filter(keep);
+        pkg.testGoFiles = pkg.testGoFiles.filter(keep);
+        pkg.xTestGoFiles = pkg.xTestGoFiles.filter(keep);
+      }
+    }
+    const request: BrgoRequest = { root: ctx.root, modulePath: module.path, packages: input, signatureTypes,
+      ...(historical ? { sources: historical } : {}) };
     try {
-      const response = hash && run.inventoryCacheable && run.fileHashes ?
+      const response = !historical && hash && run.inventoryCacheable && run.fileHashes ?
         scanPackages(exe, request, packages, run.fileHashes, run.cache, digest([hash, toolchain.version]), env, digest) :
         callBrgo(exe, request, env);
       const scanned = brgoGraph(ctx.root, response, packages, module);
@@ -581,17 +594,15 @@ export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: G
       const oldTexts = new Map<string, string>();
       for (const diff of diffs) {
         const file = diff.status === "deleted" ? (diff.oldFile ?? diff.file) : diff.file;
-        const text = diff.status === "deleted"
-          ? diff.oldText
-          : (readText(ctx.root, file) ?? diff.oldText);
+        const text = diff.status === "deleted" ? undefined : readText(ctx.root, file);
         if (text !== undefined) newTexts.set(file, text);
         if (diff.oldText !== undefined) oldTexts.set(file, diff.oldText);
       }
-      if (newTexts.size === 0) return [];
+      if (!newTexts.size && !oldTexts.size) return [];
       const run = state(ctx);
       const helper = helperHash(ctx);
       const changeKey = digest([module.path, toolchain, helper, diffs, [...newTexts]]);
-      const hit = run.cache.get("go-changes@1", "worktree", changeKey);
+      const hit = run.cache.get("go-changes@2", "worktree", changeKey);
       if (Array.isArray(hit)) return hit as ChangedSymbol[];
 
       let exe: string;
@@ -603,7 +614,7 @@ export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: G
       let current: BrgoDeclaration[];
       let previous: BrgoDeclaration[];
       try {
-        current = reusePackageDeclarations(ctx, toolchain, exe, newTexts) ??
+        current = !newTexts.size ? [] : reusePackageDeclarations(ctx, toolchain, exe, newTexts) ??
           declarationsOf(callBrgo(exe, requestFromTexts(ctx.root, module, newTexts), env));
         const history = digest([ctx.root, module.path, toolchain, helper, [...oldTexts]]);
         const saved = run.cache.get("go-old-declarations@1", "revision", history);
@@ -614,60 +625,68 @@ export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: G
         return [];
       }
       const previousBySignature = new Map(previous.map((decl) => [decl.id, decl.signature]));
+      const currentById = new Set(current.map(decl => decl.id));
 
       const out = new Map<string, ChangedSymbol>();
-      const strength: Record<ChangedSymbol["changeType"], number> = { body: 1, signature: 2, added: 3, deleted: 4 };
+      const strength: Record<ChangedSymbol["changeType"], number> = { body: 1, signature: 2, added: 3, deleted: 4, removed: 4 };
       for (const diff of diffs) {
         const file = diff.status === "deleted" ? (diff.oldFile ?? diff.file) : diff.file;
         const hunks = diff.hunks.length > 0
           ? diff.hunks
           : [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1 }];
-        for (const hunk of hunks) {
-          const removed = hunk.newLines === 0;
+        for (const hunk of hunks) for (const oldSide of [false, true]) {
+          if (oldSide && !hunk.oldLines || !oldSide && !hunk.newLines) continue;
+          const removed = oldSide;
           const start = removed ? hunk.oldStart : hunk.newStart;
           // A pure deletion no longer exists in the new text: match the hunk to the
           // declaration in the old text (from diff.oldText, parsed through brgo's sources).
           const decls = (diff.status === "deleted" || removed ? previous : current).filter(
             (decl) => decl.file === file,
           );
-          const decl = hunkDeclaration(decls, start);
-          if (!decl) continue;
-          let changeType: ChangedSymbol["changeType"];
-          if (diff.status === "added") changeType = "added";
-          else if (diff.status === "deleted" || removed) changeType = "deleted";
-          else if (!previousBySignature.has(decl.id)) changeType = "added";
-          else if (previousBySignature.get(decl.id) !== decl.signature) changeType = "signature";
-          else changeType = "body";
-          const text = (diff.status === "deleted" || removed ? oldTexts : newTexts).get(file);
-          const hunkRange: [number, number] = [
-            start,
-            start + Math.max((hunk.newLines > 0 ? hunk.newLines : hunk.oldLines) - 1, 0),
-          ];
-          const previousEntry = out.get(decl.id);
-          if (previousEntry) {
-            if (strength[changeType] > strength[previousEntry.changeType]) previousEntry.changeType = changeType;
-            if (!previousEntry.hunks.some(([from, to]) => from === hunkRange[0] && to === hunkRange[1])) {
-              previousEntry.hunks.push(hunkRange);
-              previousEntry.hunks.sort((a, b) => a[0] - b[0]);
-            }
-            continue;
+          const atStart = hunkDeclaration(decls, start);
+          const matched = new Set(atStart ? [atStart] : []);
+          if (oldSide) for (const item of decls) {
+            if (!currentById.has(item.id) && item.line >= start && item.line < start + hunk.oldLines) matched.add(item);
           }
-          out.set(decl.id, {
-            id: decl.id,
-            file: decl.file,
-            line: decl.line,
-            symbol: decl.name,
-            kind: declarationKind(decl, text),
-            language: "go",
-            exported: decl.exported,
-            changeType,
-            hunks: [hunkRange],
-          });
+          for (const decl of matched) {
+            if (oldSide && hunk.newLines && currentById.has(decl.id)) continue;
+            let changeType: ChangedSymbol["changeType"];
+            if (diff.status === "added") changeType = "added";
+            else if (diff.status === "deleted" || removed && !currentById.has(decl.id)) changeType = "removed";
+            else if (!previousBySignature.has(decl.id)) changeType = "added";
+            else if (previousBySignature.get(decl.id) !== decl.signature) changeType = "signature";
+            else changeType = "body";
+            const text = (diff.status === "deleted" || removed ? oldTexts : newTexts).get(file);
+            const hunkRange: [number, number] = [
+              start,
+              start + Math.max((oldSide ? hunk.oldLines : hunk.newLines) - 1, 0),
+            ];
+            const previousEntry = out.get(decl.id);
+            if (previousEntry) {
+              if (strength[changeType] > strength[previousEntry.changeType]) previousEntry.changeType = changeType;
+              if (!previousEntry.hunks.some(([from, to]) => from === hunkRange[0] && to === hunkRange[1])) {
+                previousEntry.hunks.push(hunkRange);
+                previousEntry.hunks.sort((a, b) => a[0] - b[0]);
+              }
+              continue;
+            }
+            out.set(decl.id, {
+              id: decl.id,
+              file: decl.file,
+              line: decl.line,
+              symbol: decl.name,
+              kind: declarationKind(decl, text),
+              language: "go",
+              exported: decl.exported,
+              changeType,
+              hunks: [hunkRange],
+            });
+          }
         }
       }
       const sorted = [...out.values()].sort((a, b) =>
         cmp(a.file, b.file) || a.line - b.line || cmp(a.id, b.id));
-      run.cache.set("go-changes@1", "worktree", changeKey, sorted);
+      run.cache.set("go-changes@2", "worktree", changeKey, sorted);
       if (!ctx.cache) run.cache.save();
       return sorted;
     },

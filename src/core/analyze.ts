@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -287,6 +288,30 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters?: readonly Ada
       granularity: symbol.id === symbol.file ? "file" : "symbol", exported: symbol.exported }],
       edges: [], unverified: [] });
   }
+  // Reconstruct the comparison view from Git blobs and unchanged worktree files.
+  // Keep caches separate: the same absolute path can now name two different sources.
+  const historical = new Map<Adapter, { ctx: AdapterContext; files: FileRef[] }>();
+  for (const { adapter, files } of active) {
+    if (!changed.some(symbol => symbol.language === adapter.id && symbol.changeType === "removed")) continue;
+    const owned = diffs.filter(diff => canClaim(adapter, diff.file));
+    const historicalSources = Object.fromEntries(owned.flatMap(diff => diff.oldText === undefined
+      ? [] : [[diff.oldFile ?? diff.file, diff.oldText]]));
+    const historicalExcluded = new Set(owned.filter(diff => diff.status === "renamed" ||
+      diff.status === "added" || diff.status === "untracked").map(diff => diff.file));
+    const refs = new Map(files.filter(file => !historicalExcluded.has(file.path)).map(file => [file.path, file]));
+    for (const [file, source] of Object.entries(historicalSources)) {
+      refs.set(file, { path: file, abs: path.join(root, file),
+        hash: createHash("sha1").update(source).digest("hex") });
+    }
+    const oldCtx: AdapterContext = { ...ctx, cache: Cache.load(path.join(cacheDir, "historical-view")),
+      historicalSources, historicalExcluded };
+    const oldFiles = [...refs.values()];
+    const modules = await safely(adapter, () => adapter.moduleGraph(oldFiles, oldCtx));
+    if (modules) {
+      merge(modules);
+      historical.set(adapter, { ctx: oldCtx, files: oldFiles });
+    }
+  }
   const candidatePaths = new Set(changedFiles);
   for (const diff of diffs) if (diff.oldFile) candidatePaths.add(diff.oldFile);
   if (full) {
@@ -312,6 +337,7 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters?: readonly Ada
     }
   }
   const candidates = active.map(item => ({ ...item, files: item.files.filter(file => candidatePaths.has(file.path)) }));
+  for (const old of historical.values()) old.files = old.files.filter(file => candidatePaths.has(file.path));
   const starts = [...new Set(seeds.map(node => node.id))];
   let frontier = starts;
   let traversal: ReturnType<typeof reverseBfs> = { reached: [], truncated: false };
@@ -319,9 +345,16 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters?: readonly Ada
   for (let hop = 1; hop <= (full ? 1 : depth) && frontier.length; hop++) {
     for (const item of candidates) {
       const ids = frontier.filter(id => nodes.get(id)?.language === item.adapter.id);
-      if (!ids.length || !item.files.length) continue;
-      const uses = await safely(item.adapter, () => item.adapter.resolveUses(ids, item.files, ctx));
-      if (uses) merge(uses);
+      if (!ids.length) continue;
+      if (item.files.length) {
+        const uses = await safely(item.adapter, () => item.adapter.resolveUses(ids, item.files, ctx));
+        if (uses) merge(uses);
+      }
+      const old = historical.get(item.adapter);
+      if (old) {
+        const uses = await safely(item.adapter, () => item.adapter.resolveUses(ids, old.files, old.ctx));
+        if (uses) merge(uses);
+      }
     }
     if (full) break;
     for (const id of frontier) queried.add(id);

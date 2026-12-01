@@ -21,6 +21,9 @@ export interface AdapterContext {
   /** Shared by the analysis stages for this run. */
   cache?: Cache;
   fileStamps?: FileStamps;
+  /** Source overrides when reconstructing dependencies at the comparison revision. */
+  historicalSources?: Readonly<Record<string, string>>;
+  historicalExcluded?: ReadonlySet<string>;
   warn(message: string): void;
 }
 

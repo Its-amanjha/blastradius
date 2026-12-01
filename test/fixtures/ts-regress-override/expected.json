@@ -18,7 +18,7 @@
     { "id": "src/parser.ts#Parser", "kind": "class", "file": "src/parser.ts", "line": 2 },
     { "id": "src/parser.ts#Parser.parse", "kind": "method", "file": "src/parser.ts", "line": 3 },
     { "id": "src/parser.ts#Parser.set", "kind": "method", "file": "src/parser.ts", "line": 5 },
-    { "id": "src/parsers.ts", "kind": "file", "file": "src/parsers.ts", "line": 1 },
+    { "id": "src/parsers.ts#parsers", "kind": "variable", "file": "src/parsers.ts", "line": 5 },
     { "id": "src/year-parser.ts#YearParser", "kind": "class", "file": "src/year-parser.ts", "line": 3 },
     { "id": "src/year-parser.ts#YearParser.parse", "kind": "method", "file": "src/year-parser.ts", "line": 6 },
     { "id": "src/year-parser.ts#YearParser.set", "kind": "method", "file": "src/year-parser.ts", "line": 12 }
@@ -28,6 +28,7 @@
     { "from": "src/month-parser.ts#MonthParser", "to": "src/month-parser.ts#MonthParser.set", "kind": "references", "confidence": "inferred", "file": "src/month-parser.ts", "line": 12 },
     { "from": "src/month-parser.ts#MonthParser", "to": "src/parser.ts#Parser", "kind": "extends", "confidence": "resolved", "file": "src/month-parser.ts", "line": 3 },
     { "from": "src/parse.test.ts", "to": "src/parse.ts#parse", "kind": "tests", "confidence": "resolved", "file": "src/parse.test.ts", "line": 1 },
+    { "from": "src/parse.ts#parse", "to": "src/parsers.ts#parsers", "kind": "references", "confidence": "resolved", "file": "src/parse.ts", "line": 5 },
     { "from": "src/parse.ts#parse", "to": "src/parser.ts#Parser.parse", "kind": "calls", "confidence": "resolved", "file": "src/parse.ts", "line": 6 },
     { "from": "src/parse.ts#parse", "to": "src/month-parser.ts#MonthParser.parse", "kind": "calls", "confidence": "inferred", "file": "src/parse.ts", "line": 6 },
     { "from": "src/parse.ts#parse", "to": "src/year-parser.ts#YearParser.parse", "kind": "calls", "confidence": "inferred", "file": "src/parse.ts", "line": 6 },
@@ -37,9 +38,9 @@
     { "from": "src/parser.ts#Parser.parse", "to": "src/year-parser.ts#YearParser.parse", "kind": "extends", "confidence": "inferred", "file": "src/year-parser.ts", "line": 6 },
     { "from": "src/parser.ts#Parser.set", "to": "src/month-parser.ts#MonthParser.set", "kind": "extends", "confidence": "inferred", "file": "src/month-parser.ts", "line": 12 },
     { "from": "src/parser.ts#Parser.set", "to": "src/year-parser.ts#YearParser.set", "kind": "extends", "confidence": "inferred", "file": "src/year-parser.ts", "line": 12 },
-    { "from": "src/parsers.ts", "to": "src/month-parser.ts#MonthParser", "kind": "calls", "confidence": "resolved", "file": "src/parsers.ts", "line": 5 },
-    { "from": "src/parsers.ts", "to": "src/parser.ts#Parser", "kind": "references", "confidence": "resolved", "file": "src/parsers.ts", "line": 5 },
-    { "from": "src/parsers.ts", "to": "src/year-parser.ts#YearParser", "kind": "calls", "confidence": "resolved", "file": "src/parsers.ts", "line": 5 },
+    { "from": "src/parsers.ts#parsers", "to": "src/month-parser.ts#MonthParser", "kind": "calls", "confidence": "resolved", "file": "src/parsers.ts", "line": 5 },
+    { "from": "src/parsers.ts#parsers", "to": "src/parser.ts#Parser", "kind": "references", "confidence": "resolved", "file": "src/parsers.ts", "line": 5 },
+    { "from": "src/parsers.ts#parsers", "to": "src/year-parser.ts#YearParser", "kind": "calls", "confidence": "resolved", "file": "src/parsers.ts", "line": 5 },
     { "from": "src/year-parser.ts#YearParser", "to": "src/parser.ts#Parser", "kind": "extends", "confidence": "resolved", "file": "src/year-parser.ts", "line": 3 },
     { "from": "src/year-parser.ts#YearParser", "to": "src/year-parser.ts#YearParser.parse", "kind": "references", "confidence": "inferred", "file": "src/year-parser.ts", "line": 6 },
     { "from": "src/year-parser.ts#YearParser", "to": "src/year-parser.ts#YearParser.set", "kind": "references", "confidence": "inferred", "file": "src/year-parser.ts", "line": 12 }
@@ -67,7 +68,7 @@
         { "id": "src/year-parser.ts#YearParser", "distance": 1, "risk": "med" },
         { "id": "src/parse.ts#parse", "distance": 1, "risk": "med" },
         { "id": "src/parser.ts#Parser", "distance": 2, "risk": "med" },
-        { "id": "src/parsers.ts", "distance": 2, "risk": "med" },
+        { "id": "src/parsers.ts#parsers", "distance": 2, "risk": "med" },
         { "id": "src/month-parser.ts#MonthParser", "distance": 3, "risk": "med" }
       ],
       "tests": [

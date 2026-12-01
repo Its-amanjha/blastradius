@@ -18,8 +18,9 @@ export function changedSymbols(diffs: FileDiff[], ctx: AdapterContext): ChangedS
     const byID = (decls: typeof current) => new Map(decls.map(decl => [decl.node.id, decl]));
     const after = byID(current);
     const before = byID(prior);
-    for (const hunk of diff.hunks) {
-      const deletedRange = !hunk.newLines && !!hunk.oldLines;
+    for (const hunk of diff.hunks) for (const oldSide of [false, true]) {
+      if (oldSide && !hunk.oldLines || !oldSide && !hunk.newLines) continue;
+      const deletedRange = oldSide;
       const start = deletedRange ? hunk.oldStart : hunk.newStart;
       const count = deletedRange ? hunk.oldLines : hunk.newLines;
       const decls = deletedRange ? prior : current;
@@ -33,12 +34,20 @@ export function changedSymbols(diffs: FileDiff[], ctx: AdapterContext): ChangedS
         selected.add(innermost?.node ?? fileNode(diff.file));
       }
       if (!selected.size) selected.add(fileNode(diff.file));
+      for (const decl of prior) {
+        if (oldSide && !after.has(decl.node.id) && decl.node.line >= start && decl.node.line < start + count) {
+          selected.add(decl.node);
+        }
+      }
       for (const selectedNode of selected) {
+        if (oldSide && hunk.newLines && (selectedNode.granularity === "file" || after.has(selectedNode.id))) continue;
+        if (oldSide && selectedNode.granularity === "file" &&
+          prior.some(decl => !after.has(decl.node.id) && decl.node.line >= start && decl.node.line < start + count)) continue;
         const previous = before.get(selectedNode.id);
         const next = after.get(selectedNode.id);
         const node = next?.node ?? { ...selectedNode, file: diff.file };
         const changeType = node.granularity === "file" ? "body" :
-          !next ? "deleted" : !previous ? (diff.oldText === undefined &&
+          !next ? "removed" : !previous ? (diff.oldText === undefined &&
             ["modified", "renamed"].includes(diff.status) ? "body" : "added") :
           previous.header !== next.header ? "signature" : "body";
         const change = result.get(node.id) ?? { id: node.id, file: node.file, line: node.line,

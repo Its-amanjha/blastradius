@@ -77,6 +77,12 @@ function collectByQualname(
     const newSpan = deletionOnly ? counterpart : refSpan;
     const key = newSpan?.qualname ?? oldSpan?.qualname ?? "";
     add(key, range, oldSpan, newSpan);
+    for (const span of oldSpans) {
+      if (span.start >= hunk.oldStart && span.start < hunk.oldStart + hunk.oldLines &&
+        !pickCounterpart(newSpans, span) && span !== oldSpan) {
+        add(span.qualname, [hunk.oldStart, hunk.oldStart + hunk.oldLines - 1], span, null);
+      }
+    }
   }
   return byKey;
 }
@@ -103,10 +109,10 @@ function classify(
   oldSpan: DeclSpan | null,
   newSpan: DeclSpan | null,
 ): ChangeType {
-  if (diff.status === "deleted") return "deleted";
+  if (diff.status === "deleted") return "removed";
   if (key === "") return diff.status === "added" ? "added" : "body";
   if (!oldSpan) return "added";
-  if (!newSpan) return "deleted";
+  if (!newSpan) return "removed";
   const oldDecl = oldSpan.decl;
   const newDecl = newSpan.decl;
   if (oldDecl.signature !== newDecl.signature) return "signature";

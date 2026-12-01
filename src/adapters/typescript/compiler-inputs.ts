@@ -11,8 +11,17 @@ export class CompilerInputs {
   private readonly seen = new Set<string>();
   private readonly listings = new Set<string>();
   private readonly directoryEntries = new Map<string, Set<string> | null>();
+  private readonly historicalDirectories = new Set<string>();
 
-  constructor(private readonly stamps: FileStamps) {}
+  constructor(private readonly stamps: FileStamps,
+    private readonly historical = new Map<string, string>(), private readonly excluded = new Set<string>()) {
+    for (const file of historical.keys()) {
+      for (let dir = path.dirname(file); !this.historicalDirectories.has(dir); dir = path.dirname(dir)) {
+        this.historicalDirectories.add(dir);
+        if (dir === path.dirname(dir)) break;
+      }
+    }
+  }
 
   readonly contentInputs = new Set<string>();
   private readonly sourceTexts = new Map<string, string | undefined>();
@@ -43,8 +52,8 @@ export class CompilerInputs {
 
   readonly host = {
     ...ts.sys,
-    fileExists: this.memo(file => this.stamps.get(file)?.isFile() ?? false),
-    directoryExists: this.memo(file => this.stamps.get(file)?.isDirectory() ?? false),
+    fileExists: this.memo(file => !this.excluded.has(file) && (this.historical.has(file) || (this.stamps.get(file)?.isFile() ?? false))),
+    directoryExists: this.memo(file => this.historicalDirectories.has(file) || (this.stamps.get(file)?.isDirectory() ?? false)),
     readFile: this.memo(file => {
       this.contentInputs.add(file);
       return this.readSource(file);
@@ -75,6 +84,8 @@ export class CompilerInputs {
   /** Discovered source bytes are already covered by the inventory hash. */
   readSource(file: string): string | undefined {
     const key = path.resolve(file);
+    if (this.excluded.has(key)) return undefined;
+    if (this.historical.has(key)) return this.historical.get(key);
     if (this.sourceTexts.has(key)) return this.sourceTexts.get(key);
     const bytes = this.stamps.takeContent(key);
     // Delegate UTF-16 decoding to the compiler host.

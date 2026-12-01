@@ -82,7 +82,7 @@ export interface Graph {
   unverified: Unverified[];
 }
 
-export type ChangeType = "signature" | "body" | "added" | "deleted";
+export type ChangeType = "signature" | "body" | "added" | "deleted" | "removed";
 
 export interface ChangedSymbol {
   id: NodeId;

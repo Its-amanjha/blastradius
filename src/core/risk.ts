@@ -35,6 +35,7 @@ const REFERENCE_KINDS: ReadonlySet<EdgeKind> = new Set<EdgeKind>([
 const RISK_RANK = { high: 0, med: 1, low: 2 } as const;
 const CHANGE_RANK: Record<ChangeType, number> = {
   deleted: 3,
+  removed: 3,
   signature: 2,
   body: 1,
   added: 0,

@@ -53,7 +53,9 @@ export class Analysis {
   constructor(readonly ctx: AdapterContext) {
     this.cache = ctx.cache ?? Cache.load(ctx.cacheDir);
     this.stamps = ctx.fileStamps ?? new FileStamps();
-    this.inputs = new CompilerInputs(this.stamps);
+    this.inputs = new CompilerInputs(this.stamps, new Map(Object.entries(ctx.historicalSources ?? {})
+      .map(([file, text]) => [path.resolve(ctx.root, file), text])),
+      new Set([...(ctx.historicalExcluded ?? [])].map(file => path.resolve(ctx.root, file))));
     this.host = this.inputs.host;
     try { mkdirSync(ctx.cacheDir, { recursive: true }); } catch { /* caching is best effort */ }
     this.projects = new Projects(ctx.root, this.host, warning => {

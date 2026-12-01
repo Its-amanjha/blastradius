@@ -134,7 +134,8 @@
         "signature",
         "body",
         "added",
-        "deleted"
+        "deleted",
+        "removed"
       ],
       "description": "Orders items within a risk tier; never changes the tier."
     },

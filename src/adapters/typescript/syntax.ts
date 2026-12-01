@@ -99,13 +99,19 @@ export class Declarations {
         kind = "method";
       }
       if ("body" in ast && ast.body) stop = ast.body.getStart(source);
-    } else if (ts.isVariableDeclaration(ast) && ts.isIdentifier(ast.name) && ast.initializer) {
-      const init = unwrap(ast.initializer);
-      if (!ts.isArrowFunction(init) && !ts.isFunctionExpression(init)) return undefined;
-      kind = "function";
+    } else if (ts.isVariableDeclaration(ast) && ts.isIdentifier(ast.name)) {
+      const init = ast.initializer && unwrap(ast.initializer);
+      const statement = ast.parent.parent;
+      if (init && (ts.isArrowFunction(init) || ts.isFunctionExpression(init))) {
+        kind = "function";
+        stop = init.body.getStart(source);
+      } else if (ts.isVariableStatement(statement) && ts.isSourceFile(statement.parent) &&
+        statement.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword)) {
+        kind = "variable";
+        stop = ast.initializer ? (ast.type ?? ast.name).end : ast.end;
+      } else return undefined;
       name = ast.name.text;
-      stop = init.body.getStart(source);
-      if (ts.isVariableStatement(ast.parent.parent)) startNode = ast.parent.parent;
+      if (ts.isVariableStatement(statement) && statement.declarationList.declarations.length === 1) startNode = statement;
     } else if (ts.isExportAssignment(ast) && !ast.isExportEquals &&
       (ts.isArrowFunction(unwrap(ast.expression)) || ts.isFunctionExpression(unwrap(ast.expression)))) {
       kind = "function";
@@ -119,7 +125,9 @@ export class Declarations {
       if (/^use[A-Z]/.test(name)) kind = "hook";
       else if (/^[A-Z]/.test(name) && /\.[jt]sx$/i.test(file)) kind = "component";
     }
-    const flags = ts.canHaveModifiers(startNode) ? ts.getCombinedModifierFlags(startNode as ts.Declaration) : 0;
+    const modifierNode = ts.isVariableDeclaration(ast) && ts.isVariableStatement(ast.parent.parent)
+      ? ast.parent.parent : startNode;
+    const flags = ts.canHaveModifiers(modifierNode) ? ts.getCombinedModifierFlags(modifierNode as ts.Declaration) : 0;
     const parent = this.enclosing(ast.parent);
     const qualified = parent ? parent.node.id.slice(file.length + 1) + "." + name : name;
     let header = "";

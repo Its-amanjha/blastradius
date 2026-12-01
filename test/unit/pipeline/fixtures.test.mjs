@@ -156,3 +156,40 @@ test("report writes offline HTML and changed --out writes JSON", t => {
   assert.equal(changed.status, 0, changed.stderr);
   assert.ok(validate(JSON.parse(readFileSync(path.join(root, "my changes.json"), "utf8"))));
 });
+
+for (const [folder, options] of [
+  ["test/fixtures/ts-regress-deleted-symbol", { deleteFunction: true }],
+  ["test/fixtures/ts-regress-renamed-symbol", { renameFunction: true }],
+  ["test/fixtures/ts-regress-const-symbol", { constant: true }],
+  ["test/unit/pipeline/symbol-fixtures/python", { toolchain: resolvePython().toolchain }],
+  ["test/unit/pipeline/symbol-fixtures/go", { toolchain: resolveGo().toolchain }],
+]) {
+  const key = JSON.parse(readFileSync(path.join(folder, "expected.json"), "utf8"));
+  for (const scenario of key.scenarios) {
+    test(`${path.basename(folder)}: ${scenario.name}`,
+      { skip: "toolchain" in options && !options.toolchain }, t => {
+        const root = temp(t);
+        cpSync(folder, root, { recursive: true });
+        git(root, "init", "-q");
+        appendFileSync(path.join(root, ".git/info/exclude"), "\n.blastradius/\n");
+        git(root, "add", ".");
+        git(root, "-c", "user.name=Fixture Test", "-c", "user.email=fixture@example.test", "commit", "-qm", "fixture");
+        const file = path.join(root, scenario.change.file);
+        const old = readFileSync(file, "utf8").replaceAll("\r\n", "\n");
+        const edit = scenario.edit ?? (options.deleteFunction ? { from: old, to: "" } :
+          options.renameFunction ? { from: "calculateTotal", to: "calculateSubtotal" } : { from: "= 3", to: "= 4" });
+        const next = old.replace(edit.from, edit.to);
+        assert.notEqual(old, next);
+        writeFileSync(file, next);
+        const report = jsonResult(br(root, "changed", "--json"));
+        const subset = (actual, expected) => Object.fromEntries(Object.keys(expected).map(key => [key, actual[key]]));
+        const expectedChanged = scenario.expectedChanged ?? key.expectedChanged;
+        assert.deepEqual(report.changed.map(x => x.id).sort(), expectedChanged.map(x => x.id).sort());
+        for (const changed of expectedChanged) assert.deepEqual(subset(report.changed.find(x => x.id === changed.id), changed), changed);
+        assert.deepEqual(report.affected.map(x => x.id).sort(), scenario.affected.map(x => x.id).sort());
+        for (const affected of scenario.affected) assert.deepEqual(subset(report.affected.find(x => x.id === affected.id), affected), affected);
+        assert.deepEqual(report.tests.map(x => x.file).sort(), scenario.tests.map(x => x.file).sort());
+        for (const expected of scenario.tests) assert.deepEqual(subset(report.tests.find(x => x.file === expected.file), expected), expected);
+      });
+  }
+}

@@ -1,0 +1,72 @@
+{
+  "language": "python",
+  "scenarios": [
+    {
+      "name": "delete a function",
+      "change": {
+        "file": "pricing.py",
+        "id": "pricing.py#total",
+        "changeType": "removed"
+      },
+      "edit": {
+        "from": "def total():\n    return 1\n\n",
+        "to": ""
+      },
+      "expectedChanged": [
+        {
+          "id": "pricing.py#total",
+          "kind": "function",
+          "changeType": "removed"
+        }
+      ],
+      "affected": [
+        {
+          "id": "orders.py#place_order",
+          "distance": 1
+        }
+      ],
+      "tests": [
+        {
+          "file": "test_orders.py",
+          "confidence": "resolved"
+        }
+      ]
+    },
+    {
+      "name": "rename a method",
+      "change": {
+        "file": "pricing.py",
+        "id": "pricing.py#Receipt.format",
+        "changeType": "removed"
+      },
+      "edit": {
+        "from": "format(",
+        "to": "render("
+      },
+      "expectedChanged": [
+        {
+          "id": "pricing.py#Receipt.format",
+          "kind": "method",
+          "changeType": "removed"
+        },
+        {
+          "id": "pricing.py#Receipt.render",
+          "kind": "method",
+          "changeType": "added"
+        }
+      ],
+      "affected": [
+        {
+          "id": "orders.py#place_order",
+          "distance": 1
+        }
+      ],
+      "tests": [
+        {
+          "file": "test_orders.py",
+          "confidence": "resolved"
+        }
+      ]
+    }
+  ]
+}

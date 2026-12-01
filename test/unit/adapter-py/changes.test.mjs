@@ -59,7 +59,7 @@ const CASES = {
     old: "def gone():\n    return 1\n\n\ndef kept():\n    return 2\n",
     next: "def kept():\n    return 2\n",
     hunk: { oldStart: 1, oldLines: 3, newStart: 1, newLines: 0 },
-    expect: { id: "deleted.py#gone", symbol: "gone", kind: "function", changeType: "deleted", line: 1, exported: true, hunks: [[1, 3]] },
+    expect: { id: "deleted.py#gone", symbol: "gone", kind: "function", changeType: "removed", line: 1, exported: true, hunks: [[1, 3]] },
   },
   "module.py": {
     old: "x = 1\n",
@@ -128,7 +128,7 @@ test("changedSymbols handles an added file and a deleted file", { skip }, async 
   );
   assert.deepEqual(
     gone.map((c) => [c.id, c.changeType]),
-    [["fresh.py#h", "deleted"]],
+    [["fresh.py#h", "removed"]],
   );
   removeDir(addedRoot);
 });
