@@ -310,6 +310,8 @@ try {
   // offline: it only proves the release command itself exits zero.
   const dryRun = npm(["publish", "--dry-run"]);
   const dryLines = (dryRun.stdout + dryRun.stderr).trim().split(/\r?\n/).filter(Boolean);
+  const corrected = dryLines.filter(line => /was invalid and removed|auto-corrected/.test(line));
+  if (corrected.length) fail(`npm publish would rewrite package.json: ${corrected.join(" | ")}`);
   if (!dryRun.ok) {
     fail(`npm publish --dry-run exited ${dryRun.status}: ${dryLines.slice(-3).join(" | ")}`);
   } else if (!new RegExp(`\\+ ${manifest.name}@${manifest.version.replace(/\./g, "\\.")}\\b`).test(dryRun.stdout)) {

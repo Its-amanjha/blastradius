@@ -23,8 +23,8 @@
   },
   "type": "module",
   "bin": {
-    "blastradius": "./dist/cli.js",
-    "br": "./dist/cli.js"
+    "blastradius": "dist/cli.js",
+    "br": "dist/cli.js"
   },
   "files": [
     "dist",
