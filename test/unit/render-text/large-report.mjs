@@ -22,6 +22,18 @@ export function largeReport() {
     reason: `dispatch through a very long registry key that cannot be resolved statically ${index}`,
     language: "typescript",
   }));
+  const tests = Array.from({ length: 30 }, (_, index) => ({
+    file: `pkgs/core/src/a/very/long/directory/name/module${index}/test.ts`,
+    reason:
+      index === 0
+        ? "covers pkgs/core/src/toDate/index.ts:49"
+        : `tests doSomethingWithAnExtremelyLongName${index}`,
+    confidence: "resolved",
+    language: "typescript",
+    command: `pnpm vitest run pkgs/core/src/module${index}/test.ts`,
+    validated: "none",
+    sources: index === 0 ? ["coverage"] : ["graph"],
+  }));
   return {
     tool: "blastradius",
     version: "0.1.0",
@@ -29,7 +41,7 @@ export function largeReport() {
     changedFiles: ["pkgs/core/src/toDate/index.ts"],
     changed: [],
     affected,
-    tests: [],
+    tests,
     unverified,
     warnings: [],
     stats: { files: 2070, symbols: 3000, links: 6671, ms: 6802, testsTotal: 10, testsTotalSource: "glob" },

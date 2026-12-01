@@ -55,11 +55,21 @@ function renderLegend(): string {
   ].join("");
 }
 
-function renderTest(entry: TestEntry): string {
+/** Tests rendered in full before the rest are collapsed. */
+const VISIBLE_TESTS = 20;
+
+function coverageTag(entry: TestEntry): string {
+  return entry.sources.includes("coverage")
+    ? `<span class="tag t-coverage">coverage</span>`
+    : "";
+}
+
+function renderTest(entry: TestEntry, withCopy = true): string {
   const proven =
     entry.confidence === "resolved" || entry.confidence === "inferred";
   const tag = proven ? "TEST" : "GUESS";
   const tagClass = proven ? "t-test" : "t-low";
+  const coverage = coverageTag(entry);
 
   const meta: string[] = [
     `${entry.reason} — ${confidenceLabel(entry.confidence)}`,
@@ -72,14 +82,26 @@ function renderTest(entry: TestEntry): string {
   return [
     `<div class="item">`,
     `<span class="tag ${tagClass}">${tag}</span>`,
+    coverage,
     `<div>`,
     `<div class="nm">${escapeHtml(entry.file)}</div>`,
     `<div class="meta">${escapeHtml(meta.join(" · "))}</div>`,
     `</div>`,
     `</div>`,
-    `<div class="cmd-row">`,
-    `<code class="cmd">${escapeHtml(entry.command)}</code>`,
-    `<button class="copy" type="button" data-copy="${escapeHtml(entry.command)}" aria-label="${escapeHtml(`Copy command for ${entry.file}`)}">Copy</button>`,
+    withCopy
+      ? `<div class="cmd-row">` +
+        `<code class="cmd">${escapeHtml(entry.command)}</code>` +
+        `<button class="copy" type="button" data-copy="${escapeHtml(entry.command)}" aria-label="${escapeHtml(`Copy command for ${entry.file}`)}">Copy</button>` +
+        `</div>`
+      : "",
+  ].join("");
+}
+
+function renderRunAll(): string {
+  return [
+    `<div class="runall">`,
+    `<code class="cmd">br test</code>`,
+    `<button class="copy" type="button" data-copy="br test" aria-label="Copy command to run all selected tests">Copy</button>`,
     `</div>`,
   ].join("");
 }
@@ -91,16 +113,26 @@ function renderTests(report: Report): string {
   );
   const total = formatNumber(report.stats.testsTotal);
   const heading = `Tests to run — ${tests.length} of ${total}`;
+  const shown = tests.slice(0, VISIBLE_TESTS);
+  const rest = tests.slice(VISIBLE_TESTS);
   const body =
     tests.length > 0
-      ? tests.map(renderTest).join("")
+      ? [
+          ...shown.map((test) => renderTest(test)),
+          rest.length > 0
+            ? `<details class="more-tests"><summary>${rest.length} more tests — show all</summary>` +
+              rest.map((test) => renderTest(test, false)).join("") +
+              `</details>`
+            : "",
+        ].join("")
       : `<div class="empty">No test files matched these changes.</div>`;
 
   return [
     `<section class="card">`,
     `<h2>${escapeHtml(heading)}</h2>`,
+    tests.length > 0 ? renderRunAll() : "",
     body,
-    `<div class="foot">Detected your runner automatically. Copy a command, or run <code>blastradius test</code>.</div>`,
+    `<div class="foot">Detected your runner automatically. One command runs the whole selected set.</div>`,
     `</section>`,
   ].join("");
 }

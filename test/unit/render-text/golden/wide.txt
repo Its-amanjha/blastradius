@@ -45,7 +45,28 @@ Blast radius: 30 symbols across 30 files   [typescript]
         reached by POST /a/very/long/route/name/7  pkgs/core/src/routes/very/long/path/route7.ts:14
   … and 10 more
 
-Tests to run: 0 of 10
+Tests to run: 30 of 10
+  …rc/a/very/long/directory/name/module0/test.ts  covers pkgs/core/src/toDate/inde…  proven coverage
+  …rc/a/very/long/directory/name/module1/test.ts  tests doSomethingWithAnExtremely…  proven
+  …rc/a/very/long/directory/name/module2/test.ts  tests doSomethingWithAnExtremely…  proven
+  …rc/a/very/long/directory/name/module3/test.ts  tests doSomethingWithAnExtremely…  proven
+  …rc/a/very/long/directory/name/module4/test.ts  tests doSomethingWithAnExtremely…  proven
+  …rc/a/very/long/directory/name/module5/test.ts  tests doSomethingWithAnExtremely…  proven
+  …rc/a/very/long/directory/name/module6/test.ts  tests doSomethingWithAnExtremely…  proven
+  …rc/a/very/long/directory/name/module7/test.ts  tests doSomethingWithAnExtremely…  proven
+  …rc/a/very/long/directory/name/module8/test.ts  tests doSomethingWithAnExtremely…  proven
+  …rc/a/very/long/directory/name/module9/test.ts  tests doSomethingWithAnExtremely…  proven
+  …c/a/very/long/directory/name/module10/test.ts  tests doSomethingWithAnExtremely…  proven
+  …c/a/very/long/directory/name/module11/test.ts  tests doSomethingWithAnExtremely…  proven
+  …c/a/very/long/directory/name/module12/test.ts  tests doSomethingWithAnExtremely…  proven
+  …c/a/very/long/directory/name/module13/test.ts  tests doSomethingWithAnExtremely…  proven
+  …c/a/very/long/directory/name/module14/test.ts  tests doSomethingWithAnExtremely…  proven
+  …c/a/very/long/directory/name/module15/test.ts  tests doSomethingWithAnExtremely…  proven
+  …c/a/very/long/directory/name/module16/test.ts  tests doSomethingWithAnExtremely…  proven
+  …c/a/very/long/directory/name/module17/test.ts  tests doSomethingWithAnExtremely…  proven
+  …c/a/very/long/directory/name/module18/test.ts  tests doSomethingWithAnExtremely…  proven
+  …c/a/very/long/directory/name/module19/test.ts  tests doSomethingWithAnExtremely…  proven
+  … and 10 more. Run them all: br test
 
 Can't prove (30)
   …a/very/long/directory/name/module0/worker.ts:40  dispatch through a very long registry key that …

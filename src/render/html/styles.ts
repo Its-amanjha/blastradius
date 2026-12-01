@@ -87,6 +87,11 @@ h1{
 .t-med{background:var(--med-bg);color:var(--med);border:1px solid var(--med)}
 .t-low{background:var(--low-bg);color:var(--low);border:1px solid var(--low)}
 .t-test{background:var(--test-bg);color:var(--test);border:1px solid var(--test)}
+.t-coverage{background:var(--note-bg);color:var(--note-ink);border:1px solid var(--note-border)}
+.runall{display:flex;align-items:flex-start;gap:8px;padding:12px 15px;border-bottom:1px solid var(--line)}
+.runall .cmd{flex:1 1 auto;min-width:0;background:var(--cmd-bg);border:1px solid var(--line);border-radius:6px;padding:8px 10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--cmd-ink);overflow-x:auto;white-space:pre}
+.more-tests summary{cursor:pointer;padding:11px 15px;color:var(--dim);font-size:12px;border-bottom:1px solid var(--line)}
+.more-tests[open] summary{border-bottom:1px solid var(--line)}
 .nm{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink);overflow-wrap:anywhere}
 .meta{color:var(--dim);font-size:12px;margin-top:1px;overflow-wrap:anywhere}
 .why{color:var(--dim);font-size:11.5px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;margin-top:2px;overflow-wrap:anywhere}

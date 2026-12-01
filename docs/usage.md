@@ -78,6 +78,23 @@ node -e "const r=require('./br.json'); for(const a of r.affected.filter(a=>a.ris
 node -e "for(const t of require('./br.json').tests) console.log(t.command)"
 ```
 
+## Coverage fusion
+
+Some links cannot be followed statically: pytest fixtures, interface calls, reflection and string
+registries. Once, after the static analysis is not enough, run:
+
+```sh
+br coverage collect            # optional: --lang ts|py|go
+```
+
+It runs the suite once and writes `.blastradius/coverage-map.json`. It installs nothing: Python
+needs coverage.py and pytest, Go needs Go, and TypeScript/JavaScript needs Vitest (with its V8
+provider) or Jest already installed. It costs one full test run — about 8.5 minutes on aiohttp.
+
+`br changed` only reads the map; it never runs a collector. It adds tests that executed a changed
+line, with reason `covers <file>:<line>` and a `coverage` label. It never removes a test found by
+the graph. A map recorded for different file contents is ignored with one warning line.
+
 ## Exit codes
 
 | Code | Meaning |

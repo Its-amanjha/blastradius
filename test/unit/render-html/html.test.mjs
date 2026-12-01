@@ -16,6 +16,7 @@ function readReport(name) {
 }
 
 const SAMPLES = ["ts", "py", "go"].map((name) => [name, readReport(name)]);
+const { largeReport } = await import(new URL("../render-text/large-report.mjs", import.meta.url).href);
 
 test("every sample renders fully offline with no external asset reference", () => {
   for (const [name, report] of SAMPLES) {
@@ -201,4 +202,35 @@ test("light/dark themes, narrow layout and copy buttons are present", () => {
   assert.match(html, /@media\s*\(max-width:520px\)/);
   assert.match(html, /<button class="copy" type="button" data-copy="/);
   assert.match(html, /<code class="cmd">/);
+});
+
+test("long test lists collapse behind one Run all copy box", () => {
+  const html = renderHtml(largeReport());
+  assert.match(html, /data-copy="br test"/, "one command for the whole selected set");
+  assert.equal(
+    (html.match(/class="copy" type="button" data-copy=/g) ?? []).length,
+    21,
+    "20 visible test boxes plus the Run all box",
+  );
+  assert.match(html, /<details class="more-tests"><summary>10 more tests — show all<\/summary>/);
+  assert.match(html, /tag t-coverage/, "coverage tag in the visible tests");
+  assert.match(html, /covers pkgs\/core\/src\/toDate\/index\.ts:49/, "coverage reason");
+});
+
+test("a coverage-only test is labelled without changing its confidence", () => {
+  const report = readReport("ts");
+  report.tests = [
+    {
+      file: "tests/test_cart.py",
+      reason: "covers src/lib/cart.ts:18",
+      confidence: "inferred",
+      language: "typescript",
+      command: "pytest tests/test_cart.py",
+      validated: "none",
+      sources: ["coverage"],
+    },
+  ];
+  const html = renderHtml(report);
+  assert.match(html, /<span class="tag t-coverage">coverage<\/span>/);
+  assert.match(html, /covers src\/lib\/cart\.ts:18 — inferred/);
 });

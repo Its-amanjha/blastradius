@@ -85,6 +85,10 @@ function confidenceLabel(test: TestEntry): string {
   return test.validated === "paths" ? `${label} unvalidated` : label;
 }
 
+function coverageLabel(test: TestEntry): string {
+  return test.sources.includes("coverage") ? " coverage" : "";
+}
+
 function symbolName(entry: AffectedEntry): string {
   if (entry.symbol.endsWith("()")) return entry.symbol;
   return CALLABLE_KINDS.has(entry.kind) ? `${entry.symbol}()` : entry.symbol;
@@ -107,7 +111,7 @@ function compareAffected(a: AffectedEntry, b: AffectedEntry): number {
 
 function renderAffected(entries: AffectedEntry[], color: boolean, top: number): string[] {
   const lines: string[] = [];
-  const limit = top >= 0 ? Math.min(entries.length, top) : entries.length;
+  const limit = top > 0 ? Math.min(entries.length, top) : entries.length;
   const shown = entries.slice(0, limit);
   const riskWidth = Math.max(0, ...shown.map((e) => e.risk.length)) + 2;
   const symbolWidth = Math.min(Math.max(0, ...shown.map((e) => symbolName(e).length)) + 2, 28);
@@ -192,23 +196,35 @@ export function renderText(report: Report, opts: TextOptions): string {
       : `Tests to run: ${testCount} of ${report.stats.testsTotal}`,
   );
   if (testCount > 0) {
-    const fileWidth = Math.min(Math.max(0, ...report.tests.map((t) => t.file.length)) + 2, 48);
-    const reasonWidth = Math.min(Math.max(0, ...report.tests.map((t) => t.reason.length)) + 2, 36);
-    for (const test of report.tests) {
-      const label = confidenceLabel(test) + (test.note ? `  ${test.note}` : "");
+    const limit = opts.top > 0 ? Math.min(testCount, opts.top) : testCount;
+    const shown = report.tests.slice(0, limit);
+    const labelReserve = Math.max(
+      0,
+      ...shown.map((test) => confidenceLabel(test).length + coverageLabel(test).length),
+    );
+    const fileWidth = Math.min(Math.max(0, ...shown.map((t) => t.file.length)) + 2, 48);
+    const reasonWidth = Math.min(
+      Math.max(0, ...shown.map((t) => t.reason.length)) + 2,
+      36,
+      Math.max(8, WIDTH - 2 - fileWidth - labelReserve),
+    );
+    for (const test of shown) {
+      const fixed = confidenceLabel(test) + coverageLabel(test);
+      const room = Math.max(1, WIDTH - 2 - fileWidth - reasonWidth);
+      const noteRoom = Math.max(0, room - fixed.length);
+      const label = fixed + (test.note && noteRoom > 0 ? head(`  ${test.note}`, noteRoom) : "");
       lines.push(
-        "  " +
-          cell(test.file, fileWidth, true) +
-          cell(test.reason, reasonWidth) +
-          head(label, Math.max(1, WIDTH - 2 - fileWidth - reasonWidth)),
+        "  " + cell(test.file, fileWidth, true) + cell(test.reason, reasonWidth) + label,
       );
     }
+    const more = testCount - limit;
+    if (more > 0) lines.push(`  … and ${more} more. Run them all: br test`);
   }
   lines.push("");
 
   lines.push(`Can't prove (${report.unverified.length})`);
   if (report.unverified.length > 0) {
-    const limit = opts.top >= 0 ? Math.min(report.unverified.length, opts.top) : report.unverified.length;
+    const limit = opts.top > 0 ? Math.min(report.unverified.length, opts.top) : report.unverified.length;
     const shown = report.unverified.slice(0, limit);
     const locations = shown.map((u) => (u.line === undefined ? u.file : `${u.file}:${u.line}`));
     const reasonRoom = Math.min(Math.max(0, ...shown.map((u) => u.reason.length)), 48);
