@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -12,8 +12,19 @@ const longPrefix = process.platform === "win32" ? "\\\\?\\" : "";
 
 function temp(t, prefix = "br robustness ") {
   const root = mkdtempSync(path.join(os.tmpdir(), prefix));
-  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
+  // Windows can hold a handle on the folder for a moment after the child exits; a cleanup
+  // failure is not a test failure.
+  t.after(() => {
+    try {
+      rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch {}
+  });
   return root;
+}
+
+/** Compare paths after resolving symlinks and Windows short names (`RUNNER~1`). */
+function same(p) {
+  return realpathSync.native(path.resolve(p));
 }
 
 function git(root, ...args) {
@@ -66,7 +77,7 @@ test("3: detached HEAD works and a missing ref gives one clear line", (t) => {
   git(root, "checkout", "-q", "--detach", "HEAD");
   assert.equal(br(root, "changed", "--json").status, 0);
   const bad = br(root, "changed", "--since", "v2.0");
-  assert.equal(bad.status, 3);
+  assert.equal(bad.status, 3, bad.stderr);
   assert.match(bad.stderr, /^blastradius: --since v2\.0: no such ref\.[^\r\n]*\n?$/);
 });
 
@@ -80,7 +91,7 @@ test("4: a shallow clone names the missing history", (t) => {
   const clone = path.join(temp(t, "br shallow clone "), "clone");
   git(path.dirname(clone), "clone", "-q", "--depth", "1", `file://${source.replaceAll("\\", "/")}`, clone);
   const result = br(clone, "changed", "--since", "HEAD~5");
-  assert.equal(result.status, 3);
+  assert.equal(result.status, 3, result.stderr);
   assert.match(result.stderr, /^blastradius: --since HEAD~5: history is shallow\.[^\r\n]*\n?$/);
 });
 
@@ -96,12 +107,12 @@ test("5: a submodule and a subfolder analyse the right root", (t) => {
   git(parent, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "parent");
 
   const fromParent = JSON.parse(br(parent, "changed", "--json").stdout);
-  assert.equal(path.resolve(fromParent.source.root), path.resolve(parent));
+  assert.equal(same(fromParent.source.root), same(path.resolve(parent)));
   assert.ok(!fromParent.changedFiles.some((file) => file.startsWith("lib/dep/")));
   const fromFolder = JSON.parse(br(path.join(parent, "lib"), "changed", "--json").stdout);
-  assert.equal(path.resolve(fromFolder.source.root), path.resolve(parent));
+  assert.equal(same(fromFolder.source.root), same(path.resolve(parent)));
   const inside = JSON.parse(br(path.join(parent, "lib", "dep"), "changed", "--json").stdout);
-  assert.equal(path.resolve(inside.source.root), path.resolve(parent, "lib", "dep"));
+  assert.equal(same(inside.source.root), same(path.resolve(parent, "lib", "dep")));
 });
 
 test("6: spaces, non-ASCII names and long paths are found", (t) => {

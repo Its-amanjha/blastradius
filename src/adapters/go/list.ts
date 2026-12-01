@@ -4,7 +4,7 @@
  * they can be unit-tested without spawning anything.
  */
 
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { run } from "../../core/proc.js";
 import { goEnv, type GoToolchain } from "./toolchain.js";
@@ -108,6 +108,24 @@ export function listSourceKey(source: string): string {
   return source;
 }
 
+/**
+ * `go list` reports directories with symlinks resolved (on macOS the temp folder `/var/...`
+ * comes back as `/private/var/...`). Every later step compares them with paths under the
+ * directory the user ran in, so map the resolved prefix back onto that directory.
+ */
+function withCallerPaths(packages: GoListPackage[], cwd: string): GoListPackage[] {
+  let real: string;
+  try {
+    real = realpathSync.native(cwd);
+  } catch {
+    return packages;
+  }
+  if (real === cwd) return packages;
+  const remap = (dir: string): string =>
+    dir === real ? cwd : dir.startsWith(real + path.sep) ? cwd + dir.slice(real.length) : dir;
+  return packages.map((pkg) => ({ ...pkg, Dir: remap(pkg.Dir) }));
+}
+
 /** Run `go list` in `root`. Never throws: a failure is returned for the degraded path. */
 export function goList(root: string, toolchain: GoToolchain, env: NodeJS.ProcessEnv = process.env, timeoutMs = 60_000): GoListResult {
   return goListIn(root, ["./..."], toolchain, env, timeoutMs);
@@ -132,7 +150,7 @@ export function goListIn(
   if (!result.ok) {
     return { packages: [], module, ms, ok: false, error: (result.error ?? result.stderr.trim()) || "go list failed" };
   }
-  const packages = parseGoListStream(result.stdout);
+  const packages = withCallerPaths(parseGoListStream(result.stdout), cwd);
   // `go list -e` exits 0 even when it could not load the module graph (a missing
   // dependency under GOPROXY=off prints "go: downloading …" and lists nothing).
   // That is not an inventory: report it so the caller can say why.
