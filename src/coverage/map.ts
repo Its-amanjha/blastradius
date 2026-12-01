@@ -110,16 +110,19 @@ export function selectCoverage(root: string, diffs: readonly FileDiff[], languag
       (oldHashes.has(item.hash) || (item.lineHash && oldHashes.has(item.lineHash))));
     if (!data) { if (older || currentEntry) stale(); continue; }
     if (!Array.isArray(data.tests)) { stale(); continue; }
-    const ranges: Array<{ start: number; length: number; current: number }> = [];
+    // `aligned`: line i of the range maps to current line `current + i`. Otherwise the
+    // reason names the first line of the replacement.
+    const ranges: Array<{ start: number; length: number; current: number; aligned: boolean }> = [];
     for (const h of diff.hunks) {
-      if (fresh && h.newLines > 0) ranges.push({ start: h.newStart, length: h.newLines, current: h.newStart });
-      else if (!fresh && h.oldLines === 1 && h.newLines === 1) {
-        ranges.push({ start: h.oldStart, length: 1, current: h.newStart });
-      } else if (!fresh && h.oldLines > 0 && h.newLines === 0) {
-        ranges.push({ start: h.oldStart, length: h.oldLines, current: h.oldStart });
+      if (fresh && h.newLines > 0) {
+        ranges.push({ start: h.newStart, length: h.newLines, current: h.newStart, aligned: true });
+      } else if (!fresh && h.oldLines > 0) {
+        // The old lines are known exactly, so a test that ran any of them is evidence,
+        // whatever replaced them. Pure additions carry no recorded evidence.
+        ranges.push({ start: h.oldStart, length: h.oldLines, current: h.newLines > 0 ? h.newStart : h.oldStart,
+          aligned: h.oldLines === h.newLines });
       }
     }
-    if (!fresh && !ranges.length && diff.hunks.length) stale();
     for (const observation of data.tests) {
       if (!observation || !safePath(observation.test) || !languages.has(observation.language) ||
         !Array.isArray(observation.spans)) continue;
@@ -127,10 +130,12 @@ export function selectCoverage(root: string, diffs: readonly FileDiff[], languag
       const prior = hits.get(key);
       if (prior && prior.source !== diff.file) continue;
       let line = Infinity;
-      for (const { start, length, current } of ranges) for (const span of observation.spans) {
+      for (const { start, length, current, aligned } of ranges) for (const span of observation.spans) {
         if (!Array.isArray(span) || !span.every(Number.isSafeInteger)) continue;
         const first = Math.max(start, span[0]);
-        if (first <= Math.min(start + length - 1, span[1])) line = Math.min(line, current + first - start);
+        if (first <= Math.min(start + length - 1, span[1])) {
+          line = Math.min(line, aligned ? current + first - start : current);
+        }
       }
       if (Number.isFinite(line) && (!prior || line < prior.line)) hits.set(key, { source: diff.file, line,
         hit: { file: observation.test, language: observation.language, reason: `covers ${diff.file}:${line}` } });

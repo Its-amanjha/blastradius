@@ -39,9 +39,14 @@ function offlineEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
-function runCollector(exe: string, args: string[], root: string, env = offlineEnv()): string {
+/**
+ * Runs one collector. With `output`, a non-zero exit is accepted when the collector
+ * still wrote that file: failing tests ran their code, so their coverage is real.
+ */
+function runCollector(exe: string, args: string[], root: string, env = offlineEnv(), output?: string): string {
+  if (output !== undefined) rmSync(output, { recursive: true, force: true });
   const result = run(exe, args, { cwd: root, env, timeoutMs: 600_000 });
-  if (!result.ok) {
+  if (!result.ok && !(output !== undefined && result.status !== null && existsSync(output))) {
     const message = result.error || result.stderr.trim() || result.stdout.trim() || `exit ${result.status}`;
     throw new Error(message.length <= 3000 ? message : message.slice(0, 1100) + "\n…\n" + message.slice(-1800));
   }
@@ -81,7 +86,8 @@ try:
     status = pytest.main(options, plugins=[Contexts()])
 finally:
     cov.stop()
-if status:
+# 1 means some tests failed; their coverage is still real. 2+ means pytest itself failed.
+if status not in (0, 1):
     sys.exit(status)
 observed = []
 for file in sorted(cov.get_data().measured_files()):
@@ -100,7 +106,7 @@ function collectPython(root: string, scratch: string): Collection {
   const { toolchain } = resolvePython();
   if (!toolchain) throw new Error("Python coverage collection requires Python, coverage.py and pytest.");
   const output = path.join(scratch, "python.json");
-  runCollector(toolchain.exe, [...toolchain.prefix, "-I", "-B", "-c", pythonScript, root, output], root);
+  runCollector(toolchain.exe, [...toolchain.prefix, "-I", "-B", "-c", pythonScript, root, output], root, undefined, output);
   const result = JSON.parse(readFileSync(output, "utf8")) as {
     tests: number; observed: Array<[string, string, Observed["spans"]]>;
   };
@@ -137,7 +143,7 @@ function collectGo(root: string, scratch: string): Collection {
     const test = path.relative(root, pkg.Dir) === "" ? "." : relative(root, pkg.Dir);
     if (!test) return [];
     runCollector(toolchain.exe, ["test", "-count=1", "-coverpkg=./...", "-coverprofile=" + output,
-      test === "." ? "." : "./" + test], root, goEnv(offlineEnv()));
+      test === "." ? "." : "./" + test], root, goEnv(offlineEnv()), output);
     return goProfile(readFileSync(output, "utf8"), listing.module!.path, test);
   });
   return { tests: packages.length, observed };
@@ -185,8 +191,9 @@ function collectJs(root: string, scratch: string, files: string[]): Collection {
       ? ["run", "--coverage", "--coverage.provider=v8", "--coverage.reporter=json", "--coverage.reportsDirectory=" + report, testPath]
       : ["--runInBand", "--coverage", "--coverageProvider=v8", "--coverageReporters=json",
         "--coverageDirectory=" + report, "--runTestsByPath", testPath];
-    runCollector(process.execPath, [bin, ...args], cwd);
-    observed.push(...istanbulCoverage(root, test, JSON.parse(readFileSync(path.join(report, "coverage-final.json"), "utf8"))));
+    const final = path.join(report, "coverage-final.json");
+    runCollector(process.execPath, [bin, ...args], cwd, undefined, final);
+    observed.push(...istanbulCoverage(root, test, JSON.parse(readFileSync(final, "utf8"))));
   }
   return { tests: files.length, observed };
 }

@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import Ajv2020 from "ajv/dist/2020.js";
+import { resolveGo } from "../../../dist/adapters/go/toolchain.js";
 import { analyze } from "../../../dist/core/analyze.js";
 import { hashFile } from "../../../dist/core/discover.js";
 import { runCommand } from "../../../dist/core/proc.js";
@@ -25,7 +26,7 @@ const diff = (file, oldText, start, spans = [1, 1]) => ({
   hunks: [{ oldStart: start, newStart: start, oldLines: spans[0], newLines: spans[1] }],
 });
 
-test("Python fixture coverage maps a baseline line to its edited line and drops ambiguous hunks", t => {
+test("Python fixture coverage maps baseline lines through edits and drops a different baseline", t => {
   const root = fixture(t, "coverage-py");
   const file = "subject.py";
   const old = readFileSync(path.join(root, file), "utf8");
@@ -38,7 +39,14 @@ test("Python fixture coverage maps a baseline line to its edited line and drops 
     { file: "tests/test_checkout.py", language: "python", reason: "covers subject.py:2" },
   ]);
   assert.equal(warnings.size, 0);
-  assert.deepEqual(hits([diff(file, old, 2, [1, 2]), diff(file, "different baseline", 2)]), []);
+  // A multi-line replacement of a covered line is still evidence; the reason names its first line.
+  assert.deepEqual(hits([diff(file, old, 2, [1, 3])]), [
+    { file: "tests/test_checkout.py", language: "python", reason: "covers subject.py:2" },
+  ]);
+  // A pure addition has no recorded line, so no evidence and no warning.
+  assert.deepEqual(hits([diff(file, old, 2, [0, 1])]), []);
+  assert.equal(warnings.size, 0);
+  assert.deepEqual(hits([diff(file, "different baseline", 2)]), []);
   assert.equal(warnings.size, 1);
   assert.match([...warnings][0], /stale/);
 });
@@ -109,4 +117,14 @@ test("collect reports missing runner tools and leaves no map", t => {
   const root = fixture(t, "coverage-ts");
   assert.throws(() => collectCoverage(root, "typescript"), /locally installed Vitest or Jest/);
   assert.equal(existsSync(coveragePath(root)), false);
+});
+
+test("a failing Go test still records its coverage", { skip: resolveGo().toolchain ? false : "go toolchain unavailable" }, t => {
+  const root = fixture(t, "coverage-go");
+  writeFileSync(path.join(root, "client", "fail_test.go"),
+    'package client\n\nimport "testing"\n\nfunc TestBroken(t *testing.T) { t.Fatal("broken on purpose") }\n');
+  const result = collectCoverage(root, "go");
+  assert.equal(result.tests, 1);
+  const saved = JSON.parse(readFileSync(coveragePath(root), "utf8"));
+  assert.deepEqual(saved.files["subject.go"]?.tests.map(item => item.test), ["client"]);
 });
