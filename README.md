@@ -203,7 +203,7 @@ tests that really failed, the share blastradius suggested.
   0.167 on this kind of fixture-heavy suite.
 - **werkzeug:** 11 misses came through fixtures, 5 were listed under "Can't prove", and 5 were
   in functions like `__repr__` and `__str__` that Python calls implicitly (`repr(x)`,
-  `str(x)`), which blastradius doesn't link yet.
+  `str(x)`). Those are now linked when the class of `x` is known; this table predates that.
 - **date-fns:** high recall, modest precision. Most of the bugs were in parser classes called
   through a shared base class, so blastradius suggests the tests of every place that dispatches
   through that base class, at `inferred` confidence. It lists them as "dispatch through base
@@ -224,8 +224,9 @@ more suggested tests that didn't fail (37 → 55), because a test that ran a lin
 check it.
 
 **Caveats.** These are 99 bugs across four repositories, so small samples. They're file-level
-numbers: blastradius suggests test files, not individual test functions. The static numbers are without coverage, the default. An improvement in progress targets
-the biggest remaining static cause of misses: calls on local variables in Python.
+numbers: blastradius suggests test files, not individual test functions. The static numbers are without coverage, the default. Since this measurement, Python calls on
+local variables and implicit methods (`__repr__`, `__eq__`, operators) are linked; a re-measure
+is planned.
 
 **Reproduce it:** the harness is in [`scripts/measure/`](scripts/measure/). Point
 `BLASTRADIUS_M9_ROOT` at clones of the four repositories at the commits above, then run
@@ -261,4 +262,4 @@ results), `test/unit/` (tests), `docs/` (spec and contracts).
 
 ## License
 
-Not chosen yet.
+[MIT](LICENSE)
