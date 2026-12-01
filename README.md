@@ -16,8 +16,8 @@ You run one command, and it reports:
 It works on **TypeScript, JavaScript, Python and Go** in one pass. No server, no account, no
 network access, no AI at runtime.
 
-> **Status: pre-alpha, under active development.** The CLI skeleton, the analysis helpers and
-> the output renderers exist; `br changed` does not work end to end yet. See [Status](#status).
+> **Status: pre-1.0.** Every command works for TypeScript, JavaScript, Python and Go, and its
+> accuracy is [measured on real repositories](#measured-accuracy). See [Status](#status).
 
 ---
 
@@ -78,6 +78,7 @@ TypeScript, JavaScript, Python and Go.
 | `br changed [--since <ref>] [--json] [--fail-on none\|med\|high]` | Analyse uncommitted changes (or changes since a ref) |
 | `br uses <symbol\|file:line>` | What depends on one symbol |
 | `br test [--dry-run]` | Run only the affected tests |
+| `br coverage collect [--lang ts|py|go]` | Run the test suite once and record which tests ran which lines (optional, see below) |
 | `br report [--out file.html]` | Write the offline HTML chart |
 | `br map [--json]` | The whole dependency map |
 | `br doctor` | Show the detected environment |
@@ -105,6 +106,16 @@ two proven hops away; **med** for other proven dependents; **low** when any hop 
 Safety: blastradius never executes the code it analyses, never runs `go mod download` (every Go
 call sets `GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-mod=readonly`), and never touches the network.
 Your test runner is invoked only when you run `br test` or pass `--runner-assist`.
+
+**Coverage fusion (optional).** Some links can't be followed statically: pytest fixtures,
+interface calls, reflection, string registries. `br coverage collect` runs your test suite once
+(coverage.py contexts for Python, one profile per package for Go, one V8 run per test file for
+Vitest or Jest) and writes `.blastradius/coverage-map.json`. From then on, `br changed` also
+suggests every test that executed a changed line, with the reason `covers <file>:<line>`.
+Coverage only adds tests; it never removes one. `br changed` only reads the map, never runs
+anything, and ignores a map recorded for different file contents (one warning line). Collection
+installs nothing: it needs coverage.py and pytest, Go, or Vitest (with `@vitest/coverage-v8`)
+or Jest already installed. It costs one full test run (aiohttp: 8.5 minutes).
 
 Using it in hooks and CI: [`docs/usage.md`](docs/usage.md). Data formats: [`docs/CONTRACTS.md`](docs/CONTRACTS.md).
 
@@ -141,7 +152,7 @@ also how you force degraded mode on purpose.
 | M2 TypeScript adapter | ✅ done: compiler-API graph, entries, change detection, monorepos (workspaces, project references, nested tsconfigs) |
 | M3 Python adapter | ✅ done: imports, calls, pytest fixtures, routes/tasks/CLI entry points, change detection, degraded mode without Python |
 | M4 Go adapter | ✅ done: package and symbol graph, offline (cold module cache works), degraded mode without Go |
-| M5 `br changed` | ✅ done for TypeScript, Python and Go. Warm: 1.7 s (small TS project), 3.8 s (date-fns), 4.0 s (werkzeug), 3.4 s (echo); peak memory 95–458 MiB |
+| M5 `br changed` | ✅ done for TypeScript, Python and Go. Warm, right after an edit: 0.6–1.2 s on small projects, 1.2 s (date-fns), 1.2 s (werkzeug), 2.9 s (echo), measured on a busy machine; peak memory 95–458 MiB |
 | M6 Risk ranking | ✅ ranking, why phrases and package roll-up done, verified on all six answer keys (end to end with M5) |
 | M7 Test selection and runners | ✅ done: 8 runners, gated validation, merged sources; every printed command runs as printed (verified on date-fns, werkzeug, echo) |
 | M8 Report + JSON | ✅ text, JSON (schema-valid) and HTML output wired into the CLI |
@@ -185,10 +196,21 @@ tests that really failed, the share blastradius suggested.
 - **echo:** 8 misses, 2 of them through dynamic calls (interface and reflection), which are
   listed under "Can't prove".
 
+**With coverage fusion.** After one `br coverage collect` at the same commit, the same bugs
+scored again:
+
+| Repository | Precision | Recall |
+|---|---|---|
+| aiohttp | 0.35 → 0.60 | 0.24 → **0.99** |
+| werkzeug | 0.59 → 0.58 | 0.79 → 0.85 |
+
+On aiohttp, misses fell from 63 to 1, including all 22 that came through fixtures. The cost is
+more suggested tests that didn't fail (37 → 55), because a test that ran a line doesn't always
+check it.
+
 **Caveats.** These are 99 bugs across four repositories, so small samples. They're file-level
-numbers: blastradius suggests test files, not individual test functions. Improvements in progress
-target the two biggest causes of misses: calls on local variables in Python, and test selection
-from recorded coverage for fixture-heavy suites.
+numbers: blastradius suggests test files, not individual test functions. The static numbers are without coverage, the default. An improvement in progress targets
+the biggest remaining static cause of misses: calls on local variables in Python.
 
 **Reproduce it:** the harness is in [`scripts/measure/`](scripts/measure/). Point
 `BLASTRADIUS_M9_ROOT` at clones of the four repositories at the commits above, then run
