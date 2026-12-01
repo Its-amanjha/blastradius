@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 
@@ -9,6 +9,15 @@ import path from "node:path";
  */
 
 const FORMAT = 1;
+
+/** Warnings owed to the command layer, drained once per run. */
+const warnings = new Set<string>();
+
+export function drainCacheWarnings(): string[] {
+  const pending = [...warnings];
+  warnings.clear();
+  return pending;
+}
 
 interface Entry {
   hash: string;
@@ -45,7 +54,9 @@ export class Cache {
         }
       }
     } catch {
-      // missing or corrupt: start empty
+      if (existsSync(file)) {
+        warnings.add("cache: .blastradius/cache.json could not be read; ignoring it and rebuilding.");
+      }
     }
     const cache = new Cache(file, content);
     const journal = cache.journal();
@@ -133,6 +144,7 @@ export class Cache {
       }
       return true;
     } catch {
+      warnings.add("cache: .blastradius cannot be written; continuing without a cache.");
       return false;
     }
   }

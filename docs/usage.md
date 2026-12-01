@@ -95,6 +95,23 @@ provider) or Jest already installed. It costs one full test run — about 8.5 mi
 line, with reason `covers <file>:<line>` and a `coverage` label. It never removes a test found by
 the graph. A map recorded for different file contents is ignored with one warning line.
 
+## Troubleshooting
+
+Every failure is one line on stderr with exit code `3`; the message names the thing that is wrong
+and the fix.
+
+| Message | What to do |
+|---|---|
+| `No Git repository found in the current directory.` | `changed`, `test` and `report` need a work tree. `map`, `uses`, `doctor` and `coverage collect` work without one. |
+| `--since X: no such ref. Run git fetch --tags, or pass a commit.` | Fetch the ref or pass a commit that exists. |
+| `--since HEAD~5: history is shallow. Run git fetch --unshallow, or pass an available commit.` | A shallow clone has no older commits. |
+| `cache: .blastradius cannot be written; continuing without a cache.` | Make `.blastradius` writable, or accept slower runs. The analysis still completes. |
+| `cache: .blastradius/cache.json could not be read; ignoring it and rebuilding.` | The cache is rebuilt on the next run. |
+| `coverage: .blastradius/coverage-map.json could not be read; ignoring it and rebuilding.` | Run `br coverage collect` again. |
+| `Nothing to analyse: no supported files or changes.` | No supported source files were found; exit code is `0`. |
+
+Ctrl+C stops the run promptly and leaves no half-written cache file.
+
 ## Exit codes
 
 | Code | Meaning |
