@@ -5,7 +5,8 @@
     "`self.router = UrlDispatcher()` in a method, then `self.router.add_get(...)` in another method of the same class, is an `inferred` edge to `UrlDispatcher.add_get`",
     "the binding is found through a base class (`Base.__init__` binds it, `App.setup` uses it)",
     "regression: an attribute receiver produced no edge and no `Can't prove` line at all",
-    "never a guess: an attribute bound from a factory call or inside a branch stays unresolved and is listed under `Can't prove`"
+    "never a guess: an attribute bound from a factory call or inside a branch stays unresolved and is listed under `Can't prove`",
+    "a one-line `@property` that only returns the attribute is followed, so `self.table.add_get(...)` resolves"
   ],
   "nodes": [
     {
@@ -13,6 +14,30 @@
       "kind": "function",
       "exported": true,
       "line": 4
+    },
+    {
+      "id": "shop/props.py#Owner",
+      "kind": "class",
+      "exported": true,
+      "line": 6
+    },
+    {
+      "id": "shop/props.py#Owner.__init__",
+      "kind": "method",
+      "exported": false,
+      "line": 9
+    },
+    {
+      "id": "shop/props.py#Owner.register",
+      "kind": "method",
+      "exported": true,
+      "line": 16
+    },
+    {
+      "id": "shop/props.py#Owner.table",
+      "kind": "method",
+      "exported": true,
+      "line": 13
     },
     {
       "id": "shop/router.py#App",
@@ -101,6 +126,22 @@
   ],
   "edges": [
     {
+      "from": "shop/props.py#Owner.__init__",
+      "to": "shop/router.py#UrlDispatcher.__init__",
+      "kind": "calls",
+      "confidence": "resolved",
+      "file": "shop/props.py",
+      "line": 10
+    },
+    {
+      "from": "shop/props.py#Owner.register",
+      "to": "shop/router.py#UrlDispatcher.add_get",
+      "kind": "calls",
+      "confidence": "inferred",
+      "file": "shop/props.py",
+      "line": 17
+    },
+    {
       "from": "shop/router.py#App",
       "to": "shop/router.py#Base",
       "kind": "extends",
@@ -171,6 +212,12 @@
         "changeType": "body"
       },
       "affected": [
+        {
+          "id": "shop/props.py#Owner.register",
+          "distance": 1,
+          "risk": "med",
+          "confidence": "inferred"
+        },
         {
           "id": "shop/router.py#App.setup",
           "distance": 1,

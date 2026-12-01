@@ -322,7 +322,8 @@ function unprovenReceiverReason(
     const classQual = classOfScope(call.scope, project.declsOf(file));
     if (!classQual) return null;
     const bindings = project.selfAttributeBindings(file, classQual, segments[1]!);
-    return bindings.length > 0 ? `call on a receiver of unknown type (${callee})` : null;
+    const named = bindings.some((binding) => namesProjectDeclaration(project, binding.file, binding.assign.value));
+    return named ? `call on a receiver of unknown type (${callee})` : null;
   }
 
   const owner = project.declsOf(file).get(call.scope);
@@ -333,9 +334,18 @@ function unprovenReceiverReason(
     if (info && info.decl.kind === "class") return `call on a receiver of unknown type (${callee})`;
   }
   if (segments.length > 2) return null; // `a.b.c()`: only a one-step receiver is tracked
-  return project.localBindings(file, call.scope, head).length > 0
-    ? `call on a receiver of unknown type (${callee})`
-    : null;
+  const bindings = project.localBindings(file, call.scope, head);
+  const named = bindings.some((binding) => namesProjectDeclaration(project, file, binding.value));
+  return named ? `call on a receiver of unknown type (${callee})` : null;
+}
+
+/**
+ * True when a recorded binding value names a declaration in this project. A binding to a literal,
+ * a parameter, an attribute read or a third-party call names nothing, and a call on such a receiver
+ * (`traces = []` then `traces.append(...)`) is not worth a `Can't prove` line.
+ */
+function namesProjectDeclaration(project: Project, file: string, value: string | null): boolean {
+  return value !== null && project.resolveName(file, value) !== null;
 }
 
 /** A function or class passed as a value (never at module level, so registration calls stay clean). */
@@ -495,11 +505,19 @@ function boundOutside(project: Project, file: string, facts: FileFacts, scope: s
 
 /**
  * The class `self.<attr>` holds, from `self.<attr> = Class(...)` in a method of the class or of one
- * of its bases. Conflicting or unprovable bindings give nothing.
+ * of its bases, or from a one-line `@property` that only returns such an attribute. Conflicting or
+ * unprovable bindings give nothing.
  */
-function selfAttributeClass(project: Project, file: string, classQual: string, attr: string): ResolvedName | null {
+function selfAttributeClass(
+  project: Project,
+  file: string,
+  classQual: string,
+  attr: string,
+  depth = 0,
+): ResolvedName | null {
+  if (depth > 4) return null;
   const bindings = project.selfAttributeBindings(file, classQual, attr);
-  if (bindings.length === 0) return null;
+  if (bindings.length === 0) return propertyClass(project, file, classQual, attr, depth);
   const classes = new Map<string, ResolvedName>();
   for (const binding of bindings) {
     if (binding.assign.branch || binding.assign.value === null) return null;
@@ -508,6 +526,36 @@ function selfAttributeClass(project: Project, file: string, classQual: string, a
     classes.set(`${cls.file}#${cls.qualname}`, cls);
   }
   return classes.size === 1 ? [...classes.values()][0]! : null;
+}
+
+/**
+ * `@property def router(self): return self._router` next to `self._router = UrlDispatcher()` makes
+ * `self.router` and `app.router` hold a `UrlDispatcher`. Only a property whose body has exactly one
+ * `return <dotted name>` is followed; anything else stays unprovable.
+ */
+function propertyClass(
+  project: Project,
+  file: string,
+  classQual: string,
+  attr: string,
+  depth: number,
+): ResolvedName | null {
+  const member = findInHierarchy(project, file, classQual, attr);
+  if (!member) return null;
+  const info = project.decl(member.file, member.qualname);
+  if (!info) return null;
+  const isProperty = info.decl.decorators.some((d) => {
+    const tail = d.slice(d.lastIndexOf(".") + 1);
+    return tail === "property" || tail === "cached_property";
+  });
+  if (!isProperty || info.decl.params.length !== 1) return null;
+  const returned = info.decl.returns ?? [];
+  if (returned.length !== 1) return null;
+  const text = returned[0]!;
+  if (text.startsWith("self.")) {
+    return selfAttributeClass(project, member.file, classQual, text.slice("self.".length), depth + 1);
+  }
+  return classNamed(project, member.file, text);
 }
 
 /**

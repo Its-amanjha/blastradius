@@ -14,7 +14,7 @@ import { Cache } from "../../core/cache.js";
 import { run } from "../../core/proc.js";
 import type { PythonToolchain } from "./toolchain.js";
 
-export const HELPER_VERSION = 4;
+export const HELPER_VERSION = 5;
 export const CACHE_NAMESPACE = `python@${HELPER_VERSION}`;
 /** dist/adapters/python/facts.js -> <package root>/helpers/py/br_ast.py */
 export const HELPER_PATH = fileURLToPath(new URL("../../../helpers/py/br_ast.py", import.meta.url));
@@ -46,6 +46,8 @@ export interface PyDecl {
   paramAnnotations?: Record<string, string>;
   bases: string[];
   signature: string;
+  /** Dotted texts of the `return <name>` statements in the body, in source order. */
+  returns?: string[];
 }
 
 export interface PyImportName {
