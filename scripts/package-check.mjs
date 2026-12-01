@@ -3,7 +3,9 @@
  * Packaging gate: the tarball npm would publish has to be enough to run the tool.
  *
  *   npm run build is done for you (skip with --no-build)
+ *   metadata fields    -> the npm page, checked before anything is packed
  *   npm pack           -> the exact tarball a release would upload
+ *   npm publish --dry-run -> the release command itself, without a registry write
  *   tar listing        -> every runtime asset must be inside, nothing else
  *   npm install -g in a throwaway prefix -> the installed copy is what we exercise
  *   blastradius --version / br doctor / br changed --json on three fixtures
@@ -122,6 +124,36 @@ const FORBIDDEN = [
   /\.tsbuildinfo$/,
   /^package\/src\//,
 ];
+
+/** The npm page metadata. A missing field is a broken publish, so each one is required. */
+const METADATA = {
+  license: "MIT",
+  repository: { type: "git", url: "git+https://github.com/Its-amanjha/blastradius.git" },
+  homepage: "https://github.com/Its-amanjha/blastradius#readme",
+  bugs: "https://github.com/Its-amanjha/blastradius/issues",
+  author: "Aman Kumar Jha",
+};
+
+function checkMetadata() {
+  step("package metadata (the npm page)");
+  for (const [field, expected] of Object.entries(METADATA)) {
+    const actual = manifest[field];
+    if (JSON.stringify(actual) === JSON.stringify(expected)) pass(`${field}: ${JSON.stringify(expected)}`);
+    else fail(`${field} is ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`);
+  }
+  const keywords = manifest.keywords;
+  if (!Array.isArray(keywords)) {
+    fail(`keywords is ${JSON.stringify(keywords)}, expected 6 to 10 plain words`);
+    return;
+  }
+  const bad = keywords.filter(word => typeof word !== "string" || !/^[a-z0-9][a-z0-9-]*$/.test(word));
+  if (keywords.length < 6 || keywords.length > 10) fail(`keywords has ${keywords.length} entries, expected 6 to 10`);
+  else if (bad.length > 0) fail(`keywords has entries that are not plain words: ${JSON.stringify(bad)}`);
+  else if (new Set(keywords).size !== keywords.length) fail("keywords repeats an entry");
+  else pass(`keywords: ${keywords.length} plain words (${keywords.join(", ")})`);
+  if (/^\d+\.\d+\.\d+$/.test(manifest.version ?? "")) pass(`version: ${manifest.version}`);
+  else fail(`version is ${JSON.stringify(manifest.version)}, expected x.y.z`);
+}
 
 /** Read the archive itself when tar is available, so the list is the real archive. */
 function tarListing(tgz) {
@@ -271,6 +303,22 @@ try {
     pass("tsc -p tsconfig.json");
   }
 
+  checkMetadata();
+
+  step("npm publish --dry-run");
+  // --dry-run stops before any registry write and never needs a login, so this stays
+  // offline: it only proves the release command itself exits zero.
+  const dryRun = npm(["publish", "--dry-run"]);
+  const dryLines = (dryRun.stdout + dryRun.stderr).trim().split(/\r?\n/).filter(Boolean);
+  if (!dryRun.ok) {
+    fail(`npm publish --dry-run exited ${dryRun.status}: ${dryLines.slice(-3).join(" | ")}`);
+  } else if (!new RegExp(`\\+ ${manifest.name}@${manifest.version.replace(/\./g, "\\.")}\\b`).test(dryRun.stdout)) {
+    fail(`npm publish --dry-run did not report ${manifest.name}@${manifest.version}: ${dryLines.slice(-3).join(" | ")}`);
+  } else {
+    pass(`npm publish --dry-run exits 0 and reports ${manifest.name}@${manifest.version}`);
+    note(dryLines.slice(-1)[0] ?? "");
+  }
+
   step("npm pack");
   const packDir = path.join(work, "pack");
   mkdirSync(packDir, { recursive: true });
@@ -321,6 +369,9 @@ try {
   const doctor = runInstalled(prefix, "br", ["doctor"], { cwd: work });
   if (doctor.ok && /environment/.test(doctor.stdout)) pass("br doctor finds an environment");
   else fail(`br doctor exited ${doctor.status}: ${(doctor.stderr || doctor.stdout).slice(0, 300)}`);
+  const help = runInstalled(prefix, "br", ["--help"], { cwd: work });
+  if (help.ok && /changed/.test(help.stdout) && /doctor/.test(help.stdout)) pass("br --help lists the commands");
+  else fail(`br --help exited ${help.status}: ${(help.stderr || help.stdout).slice(0, 300)}`);
 
   step("br changed from the installed copy: typescript and python");
   changedReport(prefix, prepareFixture(work, "ts-checkout"));

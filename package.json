@@ -2,6 +2,25 @@
   "name": "blastradius",
   "version": "0.1.0",
   "description": "Tells you what your change affected: ranked dependents, the tests to run, and what it could not prove.",
+  "license": "MIT",
+  "author": "Aman Kumar Jha",
+  "keywords": [
+    "impact-analysis",
+    "blast-radius",
+    "test-selection",
+    "dependency-graph",
+    "typescript",
+    "javascript",
+    "python",
+    "go",
+    "cli"
+  ],
+  "homepage": "https://github.com/Its-amanjha/blastradius#readme",
+  "bugs": "https://github.com/Its-amanjha/blastradius/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Its-amanjha/blastradius.git"
+  },
   "type": "module",
   "bin": {
     "blastradius": "./dist/cli.js",
