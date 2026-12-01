@@ -1,3 +1,4 @@
+import { extractCallerSpellings, type CallerSpellings } from "./caller-names.js";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
@@ -20,6 +21,8 @@ interface ClassShape {
 }
 
 interface Facts {
+  shallow?: boolean;
+  spellings?: CallerSpellings;
   semanticHash: string;
   shape?: SourceShape;
   moduleHash: string;
@@ -80,6 +83,7 @@ export class Analysis {
 
   moduleGraph(files: FileRef[]): Graph {
     const { cache } = this;
+    const shallow = (this.ctx as AdapterContext & { largeCallerSearch?: boolean }).largeCallerSearch === true;
     const candidates = [...files].filter(file => claims(file.path)).sort((a, b) => a.path.localeCompare(b.path));
     const edges: GraphEdge[] = [];
     const unverified: Unverified[] = [];
@@ -91,18 +95,19 @@ export class Analysis {
       this.files.set(file.path, file);
       this.sources.add(path.resolve(file.abs));
       const cached = cache.get(namespace, file.path, file.hash) as Facts | undefined;
-      if (cached) this.facts.set(file.path, cached);
+      if (cached && (shallow ? cached.spellings : !cached.shallow)) this.facts.set(file.path, cached);
       else {
         const text = this.inputs.readSource(file.abs);
         if (text === undefined) throw new Error(`Cannot read ${file.path}`);
-        const facts = extractFacts(file.path, text);
+        const facts = shallow ? extractImportFacts(file.path, text, file.hash) : extractFacts(file.path, text);
         rememberFacts(cache, file, facts);
         this.facts.set(file.path, facts);
       }
     }
     this.workspaceKey = inventoryKey(this.ctx.root, semanticRefs(cache, candidates));
     const moduleKey = inventoryKey(this.ctx.root, semanticRefs(cache, candidates, "moduleHash"));
-    const saved = cache.get(moduleNamespace, "workspace", moduleKey) as CachedModules | undefined;
+    const moduleStorage = shallow ? moduleNamespace + ":caller" : moduleNamespace;
+    const saved = cache.get(moduleStorage, "workspace", moduleKey) as CachedModules | undefined;
     cache.prune(namespace, this.files.keys());
     this.projects.initialize(candidates);
 
@@ -158,7 +163,7 @@ export class Analysis {
     for (const [dir, manifest] of packages) this.packageEntries(dir, manifest);
     const graph = sortGraph({ nodes: [...this.fileNodes.values()], edges, unverified });
     this.setSymbolKey(graph);
-    if (!this.ctx.analysisBudget?.exhausted) cache.set(moduleNamespace, "workspace", moduleKey, {
+    if (!this.ctx.analysisBudget?.exhausted) cache.set(moduleStorage, "workspace", moduleKey, {
       graph, publicFiles: [...this.publicFiles], warnings: [...this.warnings], inputs: this.inputs.snapshot(),
       contentInputs: [...this.inputs.contentInputs],
     } satisfies CachedModules);
@@ -219,6 +224,29 @@ export function sortGraph(graph: Graph): Graph {
   graph.unverified.sort((a, b) => a.file.localeCompare(b.file) || (a.line ?? 0) - (b.line ?? 0) ||
     a.reason.localeCompare(b.reason));
   return graph;
+}
+
+export function extractImportFacts(file: string, text: string, hash: string): Facts {
+  // These syntactic forms need information the dependency scanner omits.
+  if (/\b(?:export\s*\*\s+as|declare\s+(?:global|module)|class\s+[\w$]+\s+(?:extends|implements)|new\s+Worker)\b/.test(text)) {
+    return { ...extractFacts(file, text), spellings: extractCallerSpellings(text) };
+  }
+  let offset = 0;
+  let line = 1;
+  const imports = (/\b(?:import|require|export|define)\b/.test(text) ? ts.preProcessFile(text, true, true).importedFiles : [])
+    .sort((a, b) => a.pos - b.pos)
+    .map(item => {
+      for (let pos = text.indexOf("\n", offset); pos >= 0 && pos < item.pos; pos = text.indexOf("\n", pos + 1)) {
+        line++;
+        offset = pos + 1;
+      }
+      const requireMode = /\brequire\s*\(\s*$/.test(text.slice(Math.max(0, item.pos - 48), item.pos));
+      return { specifier: item.fileName, line, requireMode: requireMode || undefined };
+    });
+  const shebang = text.startsWith("#!");
+  const script = !/\b(?:import|export|require|module\.exports)\b/.test(text);
+  return { shallow: true, spellings: extractCallerSpellings(text), semanticHash: hash, moduleHash: digest([imports, shebang]), imports,
+    called: [], guessCalls: [], unverified: [], classes: [], workers: [], shebang, script, augmentation: false };
 }
 
 export function extractFacts(file: string, text: string): Facts {

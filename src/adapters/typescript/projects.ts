@@ -98,6 +98,7 @@ export class Projects {
   private readonly packages = new Map<string, { dir: string; manifest: Manifest }>();
   private readonly nearestPackages = new Map<string, { dir: string; manifest: Manifest } | undefined>();
   private readonly inventory = new Set<string>();
+  private readonly workspaceResolutions = new WeakMap<Project, Map<string, ts.ResolvedModuleFull | undefined>>();
   private readonly resolutions = new Map<string, ts.ResolvedModuleWithFailedLookupLocations>();
   private readonly warnings = new Set<string>();
 
@@ -222,6 +223,15 @@ export class Projects {
     const key = JSON.stringify([canonical(file), name, mode]);
     const cached = this.resolutions.get(key);
     if (cached) return cached;
+    if (/^internal\/[\w/-]+$/.test(name) &&
+        this.inventory.has(canonical(path.join(this.root, "lib/internal/bootstrap/node.js")))) {
+      const resolvedFileName = path.join(this.root, "lib", name + ".js");
+      if (this.inventory.has(canonical(resolvedFileName))) {
+        const result = { resolvedModule: { resolvedFileName, extension: ts.Extension.Js, isExternalLibraryImport: false } };
+        this.resolutions.set(key, result);
+        return result;
+      }
+    }
     const project = this.forFile(file);
     let result = ts.resolveModuleName(name, file, project.options, this.host, project.resolution, undefined, mode);
     const declaration = result.resolvedModule?.resolvedFileName;
@@ -232,7 +242,11 @@ export class Projects {
     const nativeFile = result.resolvedModule?.resolvedFileName;
     const workspace = this.packages.has(parts(name)[0]);
     if (workspace && (!nativeFile || !claims(nativeFile) || !this.inventory.has(canonical(nativeFile)))) {
-      const fallback = this.workspaceSource(name, project, mode);
+      const fallbackKey = JSON.stringify([name, mode]);
+      const workspace = this.workspaceResolutions.get(project) ?? new Map<string, ts.ResolvedModuleFull | undefined>();
+      this.workspaceResolutions.set(project, workspace);
+      if (!workspace.has(fallbackKey)) workspace.set(fallbackKey, this.workspaceSource(name, project, mode));
+      const fallback = workspace.get(fallbackKey);
       if (fallback) result = { ...result, resolvedModule: fallback };
     }
     this.resolutions.set(key, result);
@@ -300,7 +314,7 @@ export class Projects {
       if (error.code === 18003) continue; // inventory is intentionally limited to repository files
       this.note(ts.flattenDiagnosticMessageText(error.messageText, "\n"));
     }
-    const options = { ...defaults, ...parsed.options, allowJs: true, noEmit: true, skipLibCheck: true };
+    const options = { ...defaults, ...parsed.options, allowJs: true, noEmit: true, skipLibCheck: true, traceResolution: false };
     if (options.moduleResolution === ts.ModuleResolutionKind.NodeNext) options.module = ts.ModuleKind.NodeNext;
     if (options.moduleResolution === ts.ModuleResolutionKind.Node16) options.module = ts.ModuleKind.Node16;
     const project = this.makeProject(dir, options);

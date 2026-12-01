@@ -7,7 +7,7 @@ import type { CoverageHit } from "../coverage/map.js";
 import { AnalysisBudget, type AnalysisLimits } from "./budget.js";
 import { Cache } from "./cache.js";
 import { FileStamps } from "./file-stamps.js";
-import { createGitRunner, headSha, isDirty, listFiles, repository, showFiles, workingChanges } from "./git.js";
+import { createGitRunner, headSha, isDirty, listFiles, listIndexIdentities, repository, showFiles, workingChanges } from "./git.js";
 import type { ChangedSymbol, Graph, GraphEdge, GraphNode, Report, TestCandidate, TestEntry, Unverified } from "./model.js";
 import { compareStrings, toPosix } from "./paths.js";
 
@@ -87,7 +87,8 @@ async function analyzeWithinBudget(opts: AnalyzeOptions, adapters: readonly Adap
     localStamps.stamp(path.join(requested, item[0])) === item[1]);
   // A previous root lookup lets us start read-only Git work immediately. The
   // fresh lookup still verifies the root and the status query verifies HEAD.
-  const narrowDiff = localCache.get("git-size@1", "worktree", requested) === "large";
+  const narrowDiff = localCache.get("git-size@1", "worktree", requested) === "large" ||
+    ref === "HEAD" && (localStamps.get(path.join(requested, ".git", "index"))?.size ?? 0) >= 1_000_000;
   const localChanges = !opts.graphOnly && (head === null || typeof head === "string" && /^[a-f0-9]{40,64}$/.test(head))
     ? workingChanges(requested, head, ref, git, preferStatus, narrowDiff).then(result => ({ result }), error => ({ error }))
     : undefined;
@@ -105,7 +106,8 @@ async function analyzeWithinBudget(opts: AnalyzeOptions, adapters: readonly Adap
   const changes = repo && !opts.graphOnly ? root === requested && localChanges ? localChanges.then(value => {
     if ("error" in value) throw value.error;
     return value.result;
-  }) : workingChanges(root, repo.sha, ref, git) : undefined;
+  }) : workingChanges(root, repo.sha, ref, git, false,
+    ref === "HEAD" && (localStamps.get(repo.index)?.size ?? 0) >= 1_000_000) : undefined;
   // Awaited later, after other work: mark it handled now so an early failure (a bad --since ref)
   // reaches the command as a normal error instead of an unhandled rejection (exit 1).
   changes?.catch(() => {});
@@ -115,7 +117,7 @@ async function analyzeWithinBudget(opts: AnalyzeOptions, adapters: readonly Adap
   const cacheDir = path.join(root, ".blastradius");
   const cache = root === requested ? localCache : Cache.load(cacheDir);
   const fileStamps = root === requested ? localStamps : new FileStamps();
-  const ctx: AdapterContext & { diffs?: readonly FileDiff[] } = { root, cacheDir, cache, fileStamps,
+  const ctx: AdapterContext & { diffs?: readonly FileDiff[]; largeCallerSearch?: boolean } = { root, cacheDir, cache, fileStamps,
     runnerGateOpen: opts.runnerGateOpen, warn, analysisBudget: limit };
   const issue = (adapter: Adapter, text: string): void => {
     const messages = issues.get(adapter.id) ?? new Set<string>();
@@ -235,11 +237,32 @@ async function analyzeWithinBudget(opts: AnalyzeOptions, adapters: readonly Adap
     limit.omit(claimed.slice(Math.max(maxFiles, touched.size)), "file limit");
     claimed = claimed.slice(0, Math.max(maxFiles, touched.size));
   }
+  type TargetedAdapter = Adapter & { targetedUses?: (count: number) => boolean };
+  const prefersTargetedUses = (adapter: Adapter, count: number) => opts.mode.kind === "changed" &&
+    (adapter as TargetedAdapter).targetedUses?.(count) === true;
+  const initialTargets = new Set(enabled.filter(adapter => prefersTargetedUses(adapter,
+    claimed.filter(file => owners.get(file) === adapter).length)));
+  const cleanRefs = new Map<string, FileRef>();
+  if (initialTargets.size && ref === "HEAD" && state?.trackedChanges && inventoryKey) {
+    const previous = cache.get("git-index-identities@1", "tracked", inventoryKey) as Array<[string, string]> | undefined;
+    const entries = previous ?? listIndexIdentities(root, git);
+    if (!previous && entries.length) cache.set("git-index-identities@1", "tracked", inventoryKey, entries);
+    const dirtyPaths = new Set([...state.trackedChanges, ...state.untracked, ...diffs.flatMap(diff =>
+      [diff.file, ...(diff.oldFile ? [diff.oldFile] : [])])]);
+    const allowed = new Set(claimed);
+    for (const [file, oid] of entries) {
+      const owner = owners.get(file);
+      if (owner && initialTargets.has(owner) && allowed.has(file) && !dirtyPaths.has(file)) {
+        cleanRefs.set(file, { path: file, abs: path.join(root, file), hash: "git:" + oid });
+      }
+    }
+    claimed = claimed.filter(file => !cleanRefs.has(file));
+  }
   limit.checkpoint(10);
-  if (large && maxFiles !== undefined) {
+  if (large) {
     // Reserve time for module and symbol analysis on the files already read.
     const sliceMs = opts.mode.kind === "map" ? 20_000 : 6000;
-    const cutoff = performance.now() + Math.floor(limit.remaining(sliceMs * 2) / 2);
+    const cutoff = maxFiles === undefined ? Infinity : performance.now() + Math.floor(limit.remaining(sliceMs * 2) / 2);
     let offset = 0;
     while (offset < claimed.length && limit.checkpoint() && performance.now() < cutoff) {
       const batch = claimed.slice(offset, offset + 128);
@@ -256,13 +279,16 @@ async function analyzeWithinBudget(opts: AnalyzeOptions, adapters: readonly Adap
     await prefetchHashes(root, claimed, cache, fileStamps);
   }
   ctx.allSymbols = opts.mode.kind === "map" && (large || claimed.length > 256);
-  const allowed = maxFiles === undefined ? undefined : new Set(claimed);
+  const allowed = !large && maxFiles === undefined ? undefined : new Set(claimed);
   const discovery = discover(root, enabled.map(adapter => ({
     ...adapter, claims: file => owners.get(file) === adapter && (!allowed || allowed.has(file)),
   })), { cache, stamps: fileStamps, inventory: projectFiles });
+  for (const ref of cleanRefs.values()) discovery.byAdapter.get(owners.get(ref.path)!.id)?.push(ref);
   if (enabled.some(adapter => discovery.byAdapter.get(adapter.id)?.length)) {
     try { mkdirSync(cacheDir, { recursive: true }); } catch { /* caching is best effort */ }
   }
+  ctx.largeCallerSearch = enabled.some(adapter =>
+    prefersTargetedUses(adapter, discovery.byAdapter.get(adapter.id)?.length ?? 0));
   limit.checkpoint(25);
   const changed: ChangedSymbol[] = [];
   for (const adapter of enabled) {
@@ -362,11 +388,14 @@ async function analyzeWithinBudget(opts: AnalyzeOptions, adapters: readonly Adap
     }
   }
   limit.checkpoint(45);
+  const targeted = new Set(active.filter(item => prefersTargetedUses(item.adapter, item.files.length) &&
+    changed.every(symbol => symbol.language !== item.adapter.id || symbol.id.includes("#")))
+    .map(item => item.adapter));
   const candidatePaths = new Set(changedFiles);
   for (const diff of diffs) if (diff.oldFile) candidatePaths.add(diff.oldFile);
   if (full) {
     for (const item of active) for (const file of item.files) candidatePaths.add(file.path);
-  } else {
+  } else if (active.some(item => !targeted.has(item.adapter))) {
     const packages = [...nodes.values()].filter(node => node.granularity === "package");
     const packageDir = (node: GraphNode): string => node.id.startsWith("pkg:") ?
       node.id.slice(4) || "." : path.posix.dirname(node.file);
@@ -386,20 +415,28 @@ async function analyzeWithinBudget(opts: AnalyzeOptions, adapters: readonly Adap
       }
     }
   }
-  const candidates = active.map(item => ({ ...item, files: item.files.filter(file => candidatePaths.has(file.path)) }));
-  for (const old of historical.values()) old.files = old.files.filter(file => candidatePaths.has(file.path));
+  const candidates = active.map(item => ({ ...item, files: targeted.has(item.adapter) ? item.files : item.files.filter(file => candidatePaths.has(file.path)) }));
+  for (const [adapter, old] of historical) {
+    if (!targeted.has(adapter)) old.files = old.files.filter(file => candidatePaths.has(file.path));
+  }
+  const queryKinds = targeted.size && active.every(item => targeted.has(item.adapter))
+    ? kinds.filter(kind => kind !== "imports") : kinds;
   const starts = [...new Set(seeds.map(node => node.id))];
   let frontier = starts;
   let traversal: ReturnType<typeof reverseBfs> = { reached: [], truncated: false };
   const queried = new Set<string>();
   for (let hop = 1; hop <= (full ? 1 : depth) && (frontier.length || ctx.allSymbols); hop++) {
     for (const item of candidates) {
-      const ids = frontier.filter(id => nodes.get(id)?.language === item.adapter.id);
+      const ids = frontier.filter(id => nodes.get(id)?.language === item.adapter.id &&
+        (!targeted.has(item.adapter) || id.includes("#")));
       if (!ids.length && !ctx.allSymbols) continue;
       if (!limit.checkpoint()) { limit.omit(item.files.map(file => file.path)); continue; }
       if (item.files.length) {
         const uses = await safely(item.adapter, () => item.adapter.resolveUses(ids, item.files, ctx));
-        if (uses) merge(uses);
+        if (uses) {
+          merge(uses);
+          if (targeted.has(item.adapter)) for (const site of uses.unverified) candidatePaths.add(site.file);
+        }
       }
       const old = historical.get(item.adapter);
       if (old) {
@@ -409,12 +446,15 @@ async function analyzeWithinBudget(opts: AnalyzeOptions, adapters: readonly Adap
     }
     if (full) break;
     for (const id of frontier) queried.add(id);
-    traversal = reverseBfs(store, starts, { maxDepth: hop, budget, kinds });
+    traversal = reverseBfs(store, starts, { maxDepth: hop, budget, kinds: queryKinds });
     if (traversal.truncated) {
       warn(`Analysis truncated at ${budget} dependents.`);
       break;
     }
-    frontier = traversal.reached.filter(item => !queried.has(item.id)).map(item => item.id);
+    frontier = traversal.reached.filter(item => !queried.has(item.id) &&
+      (!targeted.size || item.confidence === "resolved" || item.confidence === "inferred" ||
+        !candidates.some(candidate => targeted.has(candidate.adapter) &&
+          candidate.adapter.id === nodes.get(item.id)?.language))).map(item => item.id);
   }
 
   const paths = [...fileStamps.requested].map(file => toPosix(path.relative(root, file))).filter(validFile).sort(compareStrings);

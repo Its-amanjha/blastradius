@@ -63,6 +63,18 @@ function splitZ(s: string): string[] {
   return s.split("\0").filter(Boolean);
 }
 
+/** Index identities for regular tracked files which Git can verify with status. */
+export function listIndexIdentities(root: string, execute = git): Array<[string, string]> {
+  const result = execute(root, ["ls-files", "-v", "--stage", "-z", "--", "."]);
+  if (!result.ok) return [];
+  const out: Array<[string, string]> = [];
+  for (const entry of splitZ(result.stdout)) {
+    const match = /^H 100(?:644|755) ([a-f0-9]{40,64}) 0\t([\s\S]+)$/.exec(entry);
+    if (match) out.push([match[2]!, match[1]!]);
+  }
+  return out;
+}
+
 /** Tracked + untracked-not-ignored files under `root`, posix, relative to `root`. Null on failure. */
 export function listFiles(root: string, untracked?: string[], execute = git): string[] | null {
   const modes = untracked ? ["--cached"] : ["--cached", "--others", "--exclude-standard"];

@@ -1,6 +1,7 @@
 import type { Adapter, AdapterContext, FileRef } from "../../core/adapter.js";
 import path from "node:path";
 import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { Cache } from "../../core/cache.js";
 import { FileStamps } from "../../core/file-stamps.js";
 import type { ChangedSymbol, Graph } from "../../core/model.js";
@@ -46,6 +47,25 @@ function start(ctx: AdapterContext, files: FileRef[]): Run {
 function prepare(run: Run, coldModules = false) {
   return run.runtime ??= loadRuntime().then(async ({ createRuntime }) => {
     const engine = createRuntime(run.ctx);
+    if (coldModules && (run.ctx as AdapterContext & { largeCallerSearch?: boolean }).largeCallerSearch) {
+      const { extractImportFacts } = await import("./modules.js");
+      const missing = run.files.filter(file => !run.cache.get(factsNamespace, file.path, file.hash));
+      for (let offset = 0; offset < missing.length; offset += 64) {
+        const budget = run.ctx.analysisBudget;
+        if (budget && !budget.checkpoint()) break;
+        const batch = missing.slice(offset, offset + 64);
+        const bytes = await Promise.all(batch.map(file =>
+          Object.hasOwn(run.ctx.historicalSources ?? {}, file.path) ? undefined :
+            readFile(file.abs).catch(() => undefined)));
+        for (const [index, file] of batch.entries()) {
+          const content = bytes[index];
+          const override = run.ctx.historicalSources?.[file.path];
+          const text = override ?? (content && content[0] !== 0xfe && content[0] !== 0xff
+            ? content.toString("utf8").replace(/^\uFEFF/, "") : engine.analysis.inputs.readSource(file.abs));
+          if (text !== undefined) rememberFacts(run.cache, file, extractImportFacts(file.path, text, file.hash));
+        }
+      }
+    }
     if (coldModules) await engine.analysis.inputs.prefetchDirectories(run.ctx.root, run.files.map(file => file.abs));
     return { engine, graph: engine.analysis.moduleGraph(run.files) };
   });
@@ -66,6 +86,7 @@ export const typescriptAdapter: Adapter = {
   async moduleGraph(files, ctx) {
     const candidates = files.filter(file => claims(file.path));
     const run = start(ctx, candidates);
+    const scoped = (ctx as AdapterContext & { largeCallerSearch?: boolean }).largeCallerSearch;
     let missing = candidates.filter(file => !run.cache.get(factsNamespace, file.path, file.hash));
     if (missing.length && missing.length < candidates.length && missing.length <= 8) {
       missing = missing.filter(file => {
@@ -84,16 +105,17 @@ export const typescriptAdapter: Adapter = {
       });
     }
     if (missing.length && missing.length < candidates.length && missing.length <= 8) {
-      const [{ extractFacts }, { CompilerInputs }] = await Promise.all([import("./modules.js"), import("./compiler-inputs.js")]);
+      const [{ extractFacts, extractImportFacts }, { CompilerInputs }] = await Promise.all([import("./modules.js"), import("./compiler-inputs.js")]);
       const inputs = new CompilerInputs(run.stamps);
       for (const file of missing) {
         const text = inputs.readSource(file.abs);
-        if (text !== undefined) rememberFacts(run.cache, file, extractFacts(file.path, text));
+        if (text !== undefined) rememberFacts(run.cache, file, scoped ? extractImportFacts(file.path, text, file.hash) : extractFacts(file.path, text));
       }
     }
     const workspace = inventoryKey(ctx.root, semanticRefs(run.cache, candidates));
     const moduleKey = inventoryKey(ctx.root, semanticRefs(run.cache, candidates, "moduleHash"));
-    const saved = run.cache.get(moduleNamespace, "workspace", moduleKey) as CachedModules | undefined;
+    const moduleStorage = scoped ? moduleNamespace + ":caller" : moduleNamespace;
+    const saved = run.cache.get(moduleStorage, "workspace", moduleKey) as CachedModules | undefined;
     if (saved && isGraph(saved.graph) && Array.isArray(saved.publicFiles) && Array.isArray(saved.contentInputs) &&
       candidates.every(file => run.cache.get(factsNamespace, file.path, file.hash)) &&
       await validate(run, saved.inputs, structuralSources(run.sourcePaths, saved))) {

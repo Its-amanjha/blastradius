@@ -106,7 +106,10 @@ export class Declarations {
         kind = "function";
         stop = init.body.getStart(source);
       } else if (ts.isVariableStatement(statement) && ts.isSourceFile(statement.parent) &&
-        statement.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword)) {
+        (statement.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword) ||
+          init && ts.isCallExpression(init) &&
+          source.statements.some(item => ts.isExportAssignment(item) && ts.isIdentifier(item.expression) &&
+            ts.isIdentifier(ast.name) && item.expression.text === ast.name.text))) {
         kind = "variable";
         stop = ast.initializer ? (ast.type ?? ast.name).end : ast.end;
       } else return undefined;

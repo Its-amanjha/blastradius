@@ -1,3 +1,4 @@
+import { callerNames, forwardingOnly, mentions, mightMention } from "./caller-names.js";
 import { Session } from "node:inspector";
 import { getHeapStatistics, setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
@@ -98,6 +99,7 @@ interface ProjectIndex {
 
 export class Symbols {
   private readonly projects = new Map<Project, ProjectIndex>();
+  private readonly scopedSources = new WeakMap<Project, CompilerSources>();
   private cachedResults?: Record<string, Graph>;
   private cachedInputs: Inputs = [];
   private readonly guessFiles = new Map<string, string[]>();
@@ -110,10 +112,17 @@ export class Symbols {
   private collectorInitialized = false;
 
   private readonly barrels: BarrelPlanner;
+  private names?: Set<string>;
+  private restrictImports = false;
+  private relevantModules?: ReadonlySet<string>;
+  /** Identifier lookups for regression tests. Report output does not include this. */
+  checkedIdentifiers = 0;
 
   constructor(private readonly analysis: Analysis) {
     this.barrels = new BarrelPlanner(analysis);
   }
+
+  private get heapLimit(): number { return (this.names ? 740 : 300) * MiB; }
 
   private collectorForBatch() {
     let last = 0;
@@ -140,7 +149,7 @@ export class Symbols {
       getSourceFile: (...args: Parameters<ts.CompilerHost["getSourceFile"]>) => {
         if (++loaded % 8 === 0) {
           analysis.ctx.analysisBudget?.assertAvailable();
-          if (collect(265 * MiB) > 300 * MiB && splittable) throw new SplitCompilation();
+          if (collect(this.heapLimit - 35 * MiB) > this.heapLimit && splittable) throw new SplitCompilation();
         }
         const key = this.barrels.fsKey(args[0]);
         const view = projected.get(key);
@@ -162,9 +171,14 @@ export class Symbols {
       resolveModuleNameLiterals: (literals: readonly ts.StringLiteralLike[], file: string,
         _redirected: ts.ResolvedProjectReference | undefined, _options: ts.CompilerOptions, source: ts.SourceFile) =>
         literals.map(literal => {
+          if (this.restrictImports && this.names && !this.canImportTarget(literal, this.names)) return { resolvedModule: undefined };
           const result = analysis.projects.resolve(literal.text, file,
             ts.getModeForUsageLocation(source, literal, analysis.projects.forFile(file).options));
           const resolved = result.resolvedModule?.resolvedFileName;
+          if (resolved && this.relevantModules) {
+            const relative = relativeFile(analysis.ctx.root, resolved);
+            if (!relative || !this.relevantModules.has(relative)) return { resolvedModule: undefined };
+          }
           const view = resolved && projected.size && projected.get(this.barrels.fsKey(resolved));
           if (view) {
             const requested = requestedExports(literal);
@@ -173,6 +187,30 @@ export class Symbols {
           return result;
         }),
     } satisfies Partial<ts.CompilerHost>);
+  }
+
+  // Explicit bindings with unrelated spellings cannot resolve a plain target
+  // declaration. Retain side-effect, namespace and unknown import forms.
+  private canImportTarget(literal: ts.StringLiteralLike, names: ReadonlySet<string>): boolean {
+    const parent = literal.parent;
+    if (ts.isImportDeclaration(parent) && parent.importClause) {
+      const { name, namedBindings } = parent.importClause;
+      if (name && names.has(name.text)) return true;
+      if (!namedBindings) return !name;
+      if (!ts.isNamedImports(namedBindings)) return true;
+      return namedBindings.elements.some(item => names.has(item.name.text) ||
+        item.propertyName?.text !== "default" && names.has((item.propertyName ?? item.name).text));
+    }
+    if (ts.isExportDeclaration(parent) && parent.exportClause && ts.isNamedExports(parent.exportClause)) {
+      return parent.exportClause.elements.some(item => names.has(item.name.text) ||
+        item.propertyName?.text !== "default" && names.has((item.propertyName ?? item.name).text));
+    }
+    if (ts.isCallExpression(parent) && ts.isVariableDeclaration(parent.parent) &&
+        ts.isObjectBindingPattern(parent.parent.name)) {
+      const requested = requestedExports(literal);
+      return !requested || requested.some(name => names.has(name));
+    }
+    return true;
   }
 
   async resolve(targets: string[], candidates: FileRef[]): Promise<Graph> {
@@ -218,6 +256,24 @@ export class Symbols {
     }
     const targetSet = new Set(targets);
     const targetFiles = new Set(targets.map(id => id.split("#", 1)[0] ?? id));
+    const scoped = !full && candidates.length >= 4000 && targets.every(id => id.includes("#"));
+    this.names = undefined;
+    this.relevantModules = undefined;
+    this.restrictImports = scoped && targets.every(id => !id.split("#")[1]?.includes("."));
+    if (scoped) {
+      this.projects.clear();
+      const relevant = new Set(targetFiles);
+      for (const file of targetFiles) for (const importer of this.importers(file)) relevant.add(importer);
+      if (this.restrictImports) this.relevantModules = relevant;
+      const names = callerNames(analysis, relevant, targets, file => this.reverseImports?.get(file) ?? []);
+      this.names = names;
+      candidates = candidates.filter(file => {
+        if (targetFiles.has(file.path)) return true;
+        if (!relevant.has(file.path) || !mightMention(analysis.facts.get(file.path)?.spellings, names)) return false;
+        const text = analysis.inputs.readSource(file.abs);
+        return text !== undefined && mentions(text, names) && !forwardingOnly(file.path, text);
+      });
+    }
     const provided = new Map(candidates.map(file => [file.path, file]));
     const guessed = new Map<string, string[]>();
     for (const id of targets) {
@@ -238,6 +294,38 @@ export class Symbols {
       }
     }
 
+    if (scoped) {
+      const namesToGuess = new Map<string, { ids: string[]; call: RegExp }>();
+      for (const id of targets) {
+        const name = id.split("#")[1]?.split(".").at(-1);
+        if (!name) continue;
+        const prior = namesToGuess.get(name);
+        if (prior) prior.ids.push(id);
+        else {
+          const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, char => "\\" + char);
+          namesToGuess.set(name, { ids: [id], call: new RegExp("(^|[^.\\w$])" + escaped + "\\s*\\(") });
+        }
+      }
+      for (const [file, facts] of analysis.facts) {
+        if (analysis.ctx.analysisBudget && !analysis.ctx.analysisBudget.checkpoint()) {
+          analysis.ctx.analysisBudget.omit(analysis.files.keys());
+          break;
+        }
+        if (!facts.shallow || provided.has(file) || !mightMention(facts.spellings, namesToGuess.keys())) continue;
+        const ref = analysis.files.get(file);
+        const text = ref && analysis.inputs.readSource(ref.abs);
+        if (!text) continue;
+        for (const { ids, call } of namesToGuess.values()) {
+          if (!call.test(text)) continue;
+          for (const id of ids) {
+            if (this.importers(id.split("#", 1)[0]!).has(file)) continue;
+            const list = guessed.get(file) ?? [];
+            list.push(id);
+            guessed.set(file, list);
+          }
+        }
+      }
+    }
     const files = new Map(provided);
     for (const file of guessed.keys()) {
       const ref = analysis.files.get(file);
@@ -455,7 +543,8 @@ export class Symbols {
     const files = canReuse ? prior.files : new Map<string, FileUses>();
     const publicEntries = canReuse ? prior.publicEntries : new Map<string, EntryInfo>();
     const pending = [...roots].filter(file => !files.has(file));
-    const sources = new CompilerSources();
+    const sources = (this.names && this.scopedSources.get(project)) || new CompilerSources();
+    if (this.names) this.scopedSources.set(project, sources);
     const batches: string[][] = [];
     let ordinary: string[] = [];
     for (const file of pending) {
@@ -477,8 +566,8 @@ export class Symbols {
         budget?.assertAvailable();
         const roots = new Set([...ambient, ...batch]);
         const projected = this.barrels.project(roots);
-        if (batch.length > 1 && this.exceedsDependencyBudget(roots, projected)) throw new SplitCompilation();
-        if (batch.length === 1 && (this.analysis.dependencies.get(batch[0]!)?.length ?? 0) >= 64 &&
+        if (!this.restrictImports && batch.length > (this.names ? 24 : 1) && this.exceedsDependencyBudget(roots, projected)) throw new SplitCompilation();
+        if (!this.names && batch.length === 1 && (this.analysis.dependencies.get(batch[0]!)?.length ?? 0) >= 64 &&
           getHeapStatistics().used_heap_size > 180 * MiB) {
           // A complete wide export surface is unlikely to fit in the source
           // cache. Make room before it loads alongside the existing entries.
@@ -491,13 +580,13 @@ export class Symbols {
         } catch (error) {
           if (!(error instanceof ProjectionMismatch)) throw error;
           if (batch.length > 1 && this.exceedsDependencyBudget(roots, new Map())) throw new SplitCompilation();
-          await this.collectReleasedCompilerMemory(sources);
+          await this.collectReleasedCompilerMemory(sources, this.names ? 590 * MiB : undefined);
           indexed = this.indexBatch(project, roots, batch, new Map(), sources);
         }
         for (const [file, uses] of indexed.files) files.set(file, uses);
         for (const [id, entry] of indexed.publicEntries) publicEntries.set(id, entry);
       } catch (error) {
-        if (error instanceof BudgetExceeded) {
+        if (error instanceof BudgetExceeded || error instanceof ts.OperationCanceledException) {
           budget?.omit(batches.slice(index).flat());
           break;
         }
@@ -506,7 +595,7 @@ export class Symbols {
         batches.splice(index, 1, batch.slice(0, half), batch.slice(half));
         index--;
       }
-      await this.collectReleasedCompilerMemory(sources);
+      await this.collectReleasedCompilerMemory(sources, this.names ? 590 * MiB : undefined);
     }
     return { files, publicEntries, ambient };
   }
@@ -534,10 +623,14 @@ export class Symbols {
     for (const file of seen) {
       const facts = analysis.facts.get(file);
       const options = analysis.projects.forFile(file).options;
-      if (facts?.augmentation || facts?.script && options.moduleDetection !== ts.ModuleDetectionKind.Force) {
+      const ref = this.restrictImports && facts?.script ? analysis.files.get(file) : undefined;
+      const commonJs = ref && /\b(?:require\s*\(|module\.exports\b)/.test(analysis.inputs.readSource(ref.abs) ?? "");
+      if (facts?.augmentation || facts?.script && !commonJs && options.moduleDetection !== ts.ModuleDetectionKind.Force) {
         ambient.add(file);
       }
-      for (const dep of analysis.dependencies.get(file) ?? []) seen.add(dep);
+      for (const dep of analysis.dependencies.get(file) ?? []) {
+        if (!this.relevantModules || this.relevantModules.has(dep) || analysis.facts.get(dep)?.augmentation) seen.add(dep);
+      }
     }
     return ambient;
   }
@@ -552,17 +645,24 @@ export class Symbols {
       options: project.options,
       host: this.compilerHost(project, collect, batch.length > 1, projected, sources),
     });
-    if (collect(265 * MiB) > 300 * MiB && batch.length > 1) throw new SplitCompilation();
+    if (collect(this.heapLimit - 35 * MiB) > this.heapLimit && batch.length > 1) throw new SplitCompilation();
     const checker = program.getTypeChecker();
-    collect(280 * MiB);
+    collect(this.heapLimit - 20 * MiB);
     const files = new Map<string, FileUses>();
     try {
-      const publicEntries = this.publicEntries(program, checker, projected);
+      const budget = this.analysis.ctx.analysisBudget;
+      const token: ts.CancellationToken = {
+        isCancellationRequested: () => !!budget && !budget.checkpoint(),
+        throwIfCancellationRequested: () => {
+          if (budget && !budget.checkpoint()) throw new ts.OperationCanceledException();
+        },
+      };
+      const publicEntries = checker.runWithCancellationToken(token, () => this.publicEntries(program, checker, projected));
       for (const file of batch) {
         this.analysis.ctx.analysisBudget?.assertAvailable();
-        collect(280 * MiB);
+        collect(this.heapLimit - 20 * MiB);
         const source = program.getSourceFile(path.join(root, file));
-        files.set(file, source ? this.index(source, file, checker) : {
+        files.set(file, source ? checker.runWithCancellationToken(token, () => this.index(source, file, checker)) : {
           nodes: new Map(), edges: [], entries: new Map(), unresolved: [], dispatch: [],
         });
       }
@@ -582,7 +682,7 @@ export class Symbols {
       await new Promise<void>(resolve => session.post("HeapProfiler.collectGarbage", () => resolve()));
       // Bound compiler-owned objects can cost more than the syntax estimate.
       // Drop the cache when retained state crowds out the next Program.
-      if (getHeapStatistics().used_heap_size > 200 * MiB && sources.clear()) {
+      if (getHeapStatistics().used_heap_size > minimum - 40 * MiB && sources.clear()) {
         await new Promise<void>(resolve => session.post("HeapProfiler.collectGarbage", () => resolve()));
       }
     } catch {
@@ -645,6 +745,11 @@ export class Symbols {
       const decls = this.decls(source, file);
       const found = decls.get(declaration);
       if (found) return found.node;
+      if (ts.isShorthandPropertyAssignment(declaration)) {
+        const value = checker.getShorthandAssignmentValueSymbol(declaration)?.valueDeclaration;
+        const local = value && value.getSourceFile() === source && decls.get(value);
+        if (local) return local.node;
+      }
       if (ts.isExportAssignment(declaration)) {
         const actual = checker.getSymbolAtLocation(declaration.expression);
         if (actual && actual !== symbol) {
@@ -676,7 +781,10 @@ export class Symbols {
     this.nextEntries(source, file, checker, indexed.entries);
     const facts = this.analysis.facts.get(file) ?? extractFacts(file, source.text);
     if (!this.analysis.facts.has(file)) this.analysis.facts.set(file, facts);
-    const called = new Set(facts.called);
+    const called = new Set(facts.shallow ? this.names : facts.called);
+    if (facts.shallow && /\b(?:import|require)\s*\(|\[/.test(source.text)) {
+      this.analysis.facts.set(file, { ...extractFacts(file, source.text), spellings: facts.spellings });
+    }
     const routes = new Map<ts.Node, GraphNode>();
     const add = (from: GraphNode, to: GraphNode, kind: EdgeKind, confidence: GraphEdge["confidence"],
       site: ts.Node): void => {
@@ -688,13 +796,15 @@ export class Symbols {
       // re-exported by a barrel, every consumer of the package followed. A barrel is a transport:
       // the names it passes on resolve to the declaration that owns them (see `declaredNode`), so
       // its consumers are reached through the real symbol, not through "imports the barrel file".
-      if (from.id === file && to.file === file && to.exported) return;
+      if (from.id === file && to.file === file && (to.exported || exportsCommonJsValue(site))) return;
       indexed.nodes.set(from.id, from);
       indexed.nodes.set(to.id, to);
       indexed.edges.push({ from: from.id, to: to.id, kind, confidence, file,
         line: lineOf(source, site.getStart(source)) });
     };
+    let visited = 0;
     walk(source, node => {
+      if (++visited % 128 === 0) this.analysis.ctx.analysisBudget?.assertAvailable();
       const decl = decls.get(node);
       if (decl) {
         indexed.nodes.set(decl.node.id, decl.node);
@@ -702,7 +812,7 @@ export class Symbols {
           const classDecl = decls.get(node.parent);
           // A changed method is also a change to its class, so instantiation sites are reached.
           if (classDecl?.node.kind === "class") add(classDecl.node, decl.node, "references", "inferred", node);
-          this.overrideEdges(decl.node, node, node.name, checker, add);
+          if (!this.names || this.names.has(decl.node.name)) this.overrideEdges(decl.node, node, node.name, checker, add);
         }
       }
       if (ts.isCallExpression(node)) {
@@ -725,6 +835,7 @@ export class Symbols {
       if (isDeclarationName(node) || ts.isJsxClosingElement(node.parent) ||
         ts.isPropertyAccessExpression(node.parent) && node.parent.name !== node &&
         ts.isJsxClosingElement(node.parent.parent)) return;
+      if (this.names && !this.names.has(node.text)) return;
       const from = owner.isTest ? owner : decls.enclosing(node)?.node ?? owner;
       const importName = ts.isImportSpecifier(node.parent) || ts.isImportClause(node.parent) ||
         ts.isNamespaceImport(node.parent);
@@ -733,6 +844,7 @@ export class Symbols {
       const use = useSite(node);
       if (routes.has(use.expression)) return;
       const kind = use.kind;
+      this.checkedIdentifiers++;
       const symbolAt = ts.isShorthandPropertyAssignment(node.parent) ?
         checker.getShorthandAssignmentValueSymbol(node.parent) : checker.getSymbolAtLocation(node);
       const to = this.target(checker, symbolAt);
@@ -799,6 +911,7 @@ export class Symbols {
     const [pattern, arg] = call.arguments;
     if (!pattern || !arg || !ts.isStringLiteralLike(pattern) || !pattern.text.startsWith("/")) return;
     const handler = unwrap(arg);
+    if (this.names && !this.names.has(handler.getText().split(".").at(-1)!)) return undefined;
     const target = this.target(checker, checker.getSymbolAtLocation(handler.kind === ts.SyntaxKind.PropertyAccessExpression
       ? (handler as ts.PropertyAccessExpression).name : handler));
     if (target) return { handler, target, label: `${callee.name.text.toUpperCase()} ${pattern.text}` };
@@ -905,4 +1018,14 @@ function useSite(node: ts.Node): { kind: EdgeKind; expression: ts.Node } {
 
 function unwrapIfExpression(node: ts.Node): ts.Node {
   return unwrap(node as ts.Expression);
+}
+
+
+/** Assigning a CommonJS export exposes a declaration without calling it. */
+function exportsCommonJsValue(site: ts.Node): boolean {
+  const holder = site.parent;
+  const expression = ts.isPropertyAssignment(holder) || ts.isShorthandPropertyAssignment(holder)
+    ? holder.parent.parent : holder;
+  if (!ts.isBinaryExpression(expression) || expression.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return false;
+  return /^(?:module\.exports|exports)(?:\.|\[|$)/.test(expression.left.getText());
 }
