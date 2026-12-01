@@ -20,7 +20,7 @@ function warningsFor(report: Report): string[] {
     try {
       JSON.parse(readFileSync(map, "utf8"));
     } catch {
-      notes.push("coverage: .blastradius/coverage-map.json could not be read; ignoring it and rebuilding.");
+      notes.push("coverage: .blastradius/coverage-map.json could not be read; ignoring it. Run br coverage collect to rebuild it.");
     }
   }
   return [...new Set(notes)];

@@ -107,7 +107,7 @@ and the fix.
 | `--since HEAD~5: history is shallow. Run git fetch --unshallow, or pass an available commit.` | A shallow clone has no older commits. |
 | `cache: .blastradius cannot be written; continuing without a cache.` | Make `.blastradius` writable, or accept slower runs. The analysis still completes. |
 | `cache: .blastradius/cache.json could not be read; ignoring it and rebuilding.` | The cache is rebuilt on the next run. |
-| `coverage: .blastradius/coverage-map.json could not be read; ignoring it and rebuilding.` | Run `br coverage collect` again. |
+| `coverage: .blastradius/coverage-map.json could not be read; ignoring it. Run br coverage collect to rebuild it.` | Run `br coverage collect`. |
 | `Nothing to analyse: no supported files or changes.` | No supported source files were found; exit code is `0`. |
 
 Ctrl+C stops the run promptly and leaves no half-written cache file.
