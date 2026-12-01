@@ -20,7 +20,7 @@ import sys
 import tokenize
 
 HELPER = "br_ast"
-VERSION = 3
+VERSION = 4
 
 
 class _SourceError(Exception):
@@ -84,6 +84,28 @@ def call_name(node):
         return expr_text(node.func)
     if isinstance(node, ast.Await):
         return call_name(node.value)
+    return None
+
+
+def assigned_value_text(node):
+    """Dotted callee when the assigned value is directly a call, else None."""
+    if isinstance(node, ast.Await):
+        return assigned_value_text(node.value)
+    if isinstance(node, ast.Call):
+        return expr_text(node.func)
+    return None
+
+
+def local_binding_name(target):
+    """`obj` for a Name target, `self.router` for a `self.<attr>` target, else None."""
+    if isinstance(target, ast.Name):
+        return target.id
+    if (
+        isinstance(target, ast.Attribute)
+        and isinstance(target.value, ast.Name)
+        and target.value.id == "self"
+    ):
+        return "self." + target.attr
     return None
 
 
@@ -289,6 +311,7 @@ class Collector(ast.NodeVisitor):
         self.calls = []
         self.subscripts = []
         self.assigns = []
+        self.local_assigns = []
         self.dynamic = []
         self.dunder_all = []
         self.dunder_all_line = None
@@ -297,6 +320,7 @@ class Collector(ast.NodeVisitor):
         self.main_block_line = None
         self._frames = []  # (kind, qualname): kind is "class" or "function"
         self._ctrl = []  # enclosing "try" / "if" statements
+        self._branch_depth = 0  # nesting inside if/try/for/while/match
         self._main_depth = 0  # nesting inside a module-level __main__ block
         self._dynamic_seen = set()
 
@@ -468,7 +492,9 @@ class Collector(ast.NodeVisitor):
 
     def visit_Try(self, node):
         self._ctrl.append("try")
+        self._branch_depth += 1
         self.generic_visit(node)
+        self._branch_depth -= 1
         self._ctrl.pop()
 
     def visit_TryStar(self, node):  # Python >= 3.11
@@ -483,10 +509,30 @@ class Collector(ast.NodeVisitor):
         self._ctrl.append("if")
         if is_main:
             self._main_depth += 1
+        self._branch_depth += 1
         self.generic_visit(node)
+        self._branch_depth -= 1
         if is_main:
             self._main_depth -= 1
         self._ctrl.pop()
+
+    def _visit_branch(self, node):
+        """A binding made here may not be the one in force at the call site."""
+        self._branch_depth += 1
+        self.generic_visit(node)
+        self._branch_depth -= 1
+
+    def visit_For(self, node):
+        self._visit_branch(node)
+
+    def visit_AsyncFor(self, node):
+        self._visit_branch(node)
+
+    def visit_While(self, node):
+        self._visit_branch(node)
+
+    def visit_Match(self, node):  # Python >= 3.10
+        self._visit_branch(node)
 
     # -- calls --------------------------------------------------------------
 
@@ -557,7 +603,35 @@ class Collector(ast.NodeVisitor):
 
     def _assignment(self, node, targets, value):
         if self._frames:
-            return  # module level only (CONTRACTS C3)
+            self._local_assignment(node, targets, value)
+            return
+        self._module_assignment(node, targets, value)
+
+    def _local_assignment(self, node, targets, value):
+        """A binding written inside a def: `obj = Class(...)`, `self.router = Class(...)`.
+
+        Additive to C3 (see helpers/py/README.md): the same fields as a module-level
+        assign, plus `scope`, plus `branch` for a binding made inside an if/try/for/while/match.
+        """
+        if self._frames[-1][0] != "function" or value is None:
+            return  # a class-body attribute is not a local binding
+        scope = self._frames[-1][1]
+        text = assigned_value_text(value)
+        branch = self._branch_depth > 0
+        for target in targets:
+            name = local_binding_name(target)
+            if name is None:
+                continue
+            self.local_assigns.append({
+                "line": node.lineno,
+                "_col": node.col_offset,
+                "scope": scope,
+                "name": name,
+                "value": text,
+                "branch": branch,
+            })
+
+    def _module_assignment(self, node, targets, value):
         for target in targets:
             if not isinstance(target, ast.Name):
                 continue
@@ -606,6 +680,7 @@ def collect(text, filename):
         "calls": _sorted(collector.calls),
         "subscripts": _sorted(collector.subscripts),
         "assigns": _sorted(collector.assigns),
+        "localAssigns": _sorted(collector.local_assigns),
         "dunderAll": list(collector.dunder_all),
         "dunderAllLine": collector.dunder_all_line,
         "dunderAllLiteral": collector.dunder_all_literal,
@@ -624,6 +699,7 @@ def empty_entry(file):
         "calls": [],
         "subscripts": [],
         "assigns": [],
+        "localAssigns": [],
         "dunderAll": [],
         "dunderAllLine": None,
         "dunderAllLiteral": None,

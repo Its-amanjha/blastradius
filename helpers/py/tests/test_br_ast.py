@@ -332,6 +332,72 @@ class AssignTests(unittest.TestCase):
         )
 
 
+class LocalAssignTests(unittest.TestCase):
+    """Function-local and `self.<attr>` bindings (additive field `localAssigns`)."""
+
+    def test_local_bindings_carry_their_scope(self):
+        facts = facts_of(
+            "def handle(code):\n"                 # 1
+            "    obj = Response(code)\n"          # 2
+            "    other: Response = pack.Response()\n"  # 3
+            "    return obj, other\n"
+            "\n"
+            "class App:\n"                        # 6
+            "    def __init__(self):\n"           # 7
+            "        self.router = UrlDispatcher()\n"  # 8
+        )
+        self.assertEqual(
+            [(a["line"], a["scope"], a["name"], a["value"], a["branch"]) for a in facts["localAssigns"]],
+            [
+                (2, "handle", "obj", "Response", False),
+                (3, "handle", "other", "pack.Response", False),
+                (8, "App.__init__", "self.router", "UrlDispatcher", False),
+            ],
+        )
+
+    def test_a_value_that_is_not_a_direct_call_is_null(self):
+        facts = facts_of(
+            "def f(items, make):\n"
+            "    a = 1\n"
+            "    b = items[0]\n"
+            "    c = make()\n"
+            "    d: Response\n"
+            "    e = None\n"
+        )
+        self.assertEqual(
+            [(a["name"], a["value"]) for a in facts["localAssigns"]],
+            [("a", None), ("b", None), ("c", "make"), ("e", None)],
+        )
+
+    def test_branch_bindings_are_flagged(self):
+        facts = facts_of(
+            "def f(flag, items):\n"                  # 1
+            "    if flag:\n"                          # 2
+            "        obj = A()\n"                     # 3
+            "    for item in items:\n"                # 4
+            "        box = B()\n"                     # 5
+            "    try:\n"                             # 6
+            "        opt = C()\n"                     # 7
+            "    except Exception:\n"                  # 8
+            "        opt = D()\n"                     # 9
+            "    while flag:\n"                       # 10
+            "        loop = E()\n"                    # 11
+            "    plain = F()\n"                       # 12
+        )
+        self.assertEqual(
+            [(a["name"], a["branch"]) for a in facts["localAssigns"]],
+            [("obj", True), ("box", True), ("opt", True), ("opt", True), ("loop", True), ("plain", False)],
+        )
+
+    def test_class_body_bindings_are_not_local_bindings(self):
+        facts = facts_of("class C:\n    inner = Factory()\n\n    def m(self):\n        self.x = Factory()\n")
+        self.assertEqual([(a["scope"], a["name"]) for a in facts["localAssigns"]], [("C.m", "self.x")])
+
+    def test_module_assigns_keep_their_documented_shape(self):
+        facts = facts_of("router = APIRouter()\ndef f():\n    local = Factory()\n")
+        self.assertEqual(facts["assigns"], [{"line": 1, "name": "router", "value": "APIRouter"}])
+
+
 class DunderAndMainTests(unittest.TestCase):
     def test_dunder_all(self):
         facts = facts_of(
@@ -403,7 +469,7 @@ class FileTests(unittest.TestCase):
         self.assertIsNotNone(entry["error"])
         self.assertEqual(entry["error"]["line"], 1)
         self.assertTrue(entry["error"]["msg"])
-        for key in ("decls", "imports", "calls", "assigns", "dunderAll", "dynamic"):
+        for key in ("decls", "imports", "calls", "assigns", "localAssigns", "dunderAll", "dynamic"):
             self.assertEqual(entry[key], [], key)
         self.assertFalse(entry["mainBlock"])
 
@@ -478,6 +544,7 @@ class ProcessTests(unittest.TestCase):
         self.assertEqual(first["decls"][0]["qualname"], "run")
         self.assertEqual(first["imports"][0]["module"], "b")
         self.assertEqual(first["calls"][0]["callee"], "b.f")
+        self.assertEqual(first["localAssigns"], [])
         self.assertIsNotNone(document["files"][2]["error"])
 
     def test_deterministic_bytes(self):
