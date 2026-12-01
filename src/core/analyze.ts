@@ -456,7 +456,7 @@ async function analyzeWithinBudget(opts: AnalyzeOptions, adapters: readonly Adap
   if (!runners && (ranked.graphTests.length || opts.runnerGateOpen)) warn("Test selection and execution are unavailable.");
 
   const report: Report = {
-    tool: "blastradius", version, source: { root, sha: state ? state.sha : opts.graphOnly ? repo?.sha ?? null : repo ? headSha(root, git) : null,
+    tool: "blastradius", version, source: { root: toPosix(root), sha: state ? state.sha : opts.graphOnly ? repo?.sha ?? null : repo ? headSha(root, git) : null,
       dirty, ref: opts.mode.kind === "changed" ? opts.mode.ref : "HEAD", languages },
     changedFiles, changed: changedNodes,
     affected: ranked.affected.filter(node => nodes.has(node.id) && validFile(node.file)),
