@@ -11,7 +11,7 @@ import { hashFile } from "../../core/discover.js";
 import { weaker } from "../../core/graph.js";
 import type { Confidence, GraphEdge, GraphNode, NodeId, NodeKind, Unverified } from "../../core/model.js";
 import { compareStrings } from "../../core/paths.js";
-import type { FileFacts, PyDecl, PyImport } from "./facts.js";
+import type { FileFacts, PyDecl, PyImport, PyLocalAssign } from "./facts.js";
 import { loadFacts } from "./facts.js";
 import { ModuleIndex, isConftest, isTestFile, type ModuleResolution } from "./modules.js";
 import type { PythonToolchain } from "./toolchain.js";
@@ -65,6 +65,12 @@ export function isFixtureDecl(decl: PyDecl): boolean {
 }
 
 /** "Cart.total" -> "Cart"; module scope and functions -> null. */
+/** "Cart.total" -> "Cart"; a module-scope name -> "". */
+export function ownerScope(scope: string): string {
+  const idx = scope.lastIndexOf(".");
+  return idx < 0 ? "" : scope.slice(0, idx);
+}
+
 export function classOfScope(scope: string, declByQualname: Map<string, DeclInfo>): string | null {
   const idx = scope.lastIndexOf(".");
   if (idx < 0) return null;
@@ -404,6 +410,37 @@ export class Project {
     for (const base of info.decl.bases) {
       const resolved = this.resolveName(file, base);
       if (resolved) out.push(resolved);
+    }
+    return out;
+  }
+
+  /** Function-local bindings of `name` written in `scope`, in source order. */
+  localBindings(file: string, scope: string, name: string): PyLocalAssign[] {
+    const facts = this.factsOf(file);
+    if (!facts || facts.error !== null) return [];
+    return facts.localAssigns.filter((assign) => assign.scope === scope && assign.name === name);
+  }
+
+  /**
+   * `self.<attr> = ...` written by a method of `classQual` or of one of its bases, with the file
+   * each binding was written in (a base class may live elsewhere).
+   */
+  selfAttributeBindings(
+    file: string,
+    classQual: string,
+    attr: string,
+    depth = 0,
+  ): Array<{ file: string; assign: PyLocalAssign }> {
+    if (depth > 6) return [];
+    const name = `self.${attr}`;
+    const out: Array<{ file: string; assign: PyLocalAssign }> = [];
+    const facts = this.factsOf(file);
+    for (const assign of facts?.localAssigns ?? []) {
+      if (assign.name !== name || ownerScope(assign.scope) !== classQual) continue;
+      out.push({ file, assign });
+    }
+    for (const base of this.baseClasses(file, classQual)) {
+      out.push(...this.selfAttributeBindings(base.file, base.qualname, attr, depth + 1));
     }
     return out;
   }

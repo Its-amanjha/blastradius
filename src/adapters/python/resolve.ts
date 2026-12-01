@@ -120,7 +120,7 @@ export function guessFromOtherFiles(project: Project, others: FileRef[], targets
       const callee = call.callee;
       if (callee === null || call.scope === "<module>" || callee.includes(".")) continue;
       const ids = targets.byName.get(callee);
-      if (!ids || resolveCallee(project, ref.path, call.scope, callee)) continue;
+      if (!ids || resolveCallee(project, ref.path, call.scope, callee, call.line)) continue;
       for (const id of ids) {
         if (!nameMatchAllowed(project, ref.path, facts, call.scope, callee, id)) continue;
         const targetFile = id.slice(0, id.lastIndexOf("#"));
@@ -247,7 +247,7 @@ function resolveCalls(
     // module body is not a symbol the BFS can start from.
     if (call.scope === "<module>") continue;
 
-    const resolved = resolveCallee(project, file, call.scope, callee);
+    const resolved = resolveCallee(project, file, call.scope, callee, call.line);
     if (resolved) {
       // Calling a class instantiates it, so the edge belongs to `__init__` (a signature change
       // there is a breaking change at every construction site).
@@ -275,7 +275,7 @@ function resolveCalls(
     // Test and conftest files are skipped: their receivers are the test framework's objects, and
     // their fixtures are already matched by name, so listing them would bury the production sites.
     if (!isTestFile(file) && !isConftest(file)) {
-      const receiver = unknownReceiverReason(project, file, call.scope, callee);
+      const receiver = unprovenReceiverReason(project, file, facts, call);
       if (receiver !== null) project.addUnverified(file, call.line, receiver);
     }
 
@@ -298,23 +298,44 @@ function resolveCalls(
 }
 
 /**
- * `"call on a receiver of unknown type (d.method)"` when the receiver is a parameter whose
- * annotation names a project class: the class is known, the attribute behind the call is not, so
- * the call cannot be attributed to a declaration and is listed instead of dropped.
+ * Why a call on a receiver of unknown type cannot be attributed, or null when the receiver says
+ * nothing useful. Two cases are reported, and nothing else: a parameter whose annotation names a
+ * project class (the class is known, the attribute is not), and a name this file binds to
+ * something that is not provably a direct class call (a value from a factory, a branch, a
+ * literal). The second case is exactly where the local-receiver rule refuses to guess, so the
+ * site is listed instead of silently dropped. Test and conftest files are exempt.
  */
-function unknownReceiverReason(project: Project, file: string, scope: string, callee: string): string | null {
+function unprovenReceiverReason(
+  project: Project,
+  file: string,
+  facts: FileFacts,
+  call: PyCall,
+): string | null {
+  const callee = call.callee;
+  if (callee === null) return null;
   const segments = callee.split(".");
   if (segments.length < 2) return null;
   const head = segments[0]!;
-  if (head === "self" || head === "cls" || head === "super") return null;
-  const owner = project.declsOf(file).get(scope);
+  if (head === "cls" || head === "super") return null;
+  if (head === "self") {
+    if (segments.length < 3) return null;
+    const classQual = classOfScope(call.scope, project.declsOf(file));
+    if (!classQual) return null;
+    const bindings = project.selfAttributeBindings(file, classQual, segments[1]!);
+    return bindings.length > 0 ? `call on a receiver of unknown type (${callee})` : null;
+  }
+
+  const owner = project.declsOf(file).get(call.scope);
   const annotation = owner?.decl.paramAnnotations?.[head];
-  if (!annotation) return null;
-  const resolved = project.resolveName(file, annotation);
-  if (!resolved) return null;
-  const info = project.decl(resolved.file, resolved.qualname);
-  if (!info || info.decl.kind !== "class") return null;
-  return `call on a receiver of unknown type (${callee})`;
+  if (annotation) {
+    const resolved = project.resolveName(file, annotation);
+    const info = resolved ? project.decl(resolved.file, resolved.qualname) : null;
+    if (info && info.decl.kind === "class") return `call on a receiver of unknown type (${callee})`;
+  }
+  if (segments.length > 2) return null; // `a.b.c()`: only a one-step receiver is tracked
+  return project.localBindings(file, call.scope, head).length > 0
+    ? `call on a receiver of unknown type (${callee})`
+    : null;
 }
 
 /** A function or class passed as a value (never at module level, so registration calls stay clean). */
@@ -382,7 +403,13 @@ function dynamicMessage(facts: FileFacts, call: PyCall): string {
   return (reason && DYNAMIC_REASONS[reason]) || "computed call target";
 }
 
-function resolveCallee(project: Project, file: string, scope: string, callee: string): ResolvedName | null {
+function resolveCallee(
+  project: Project,
+  file: string,
+  scope: string,
+  callee: string,
+  line: number,
+): ResolvedName | null {
   const segments = callee.split(".");
   const head = segments[0]!;
   const rest = segments.slice(1).join(".");
@@ -426,7 +453,99 @@ function resolveCallee(project: Project, file: string, scope: string, callee: st
     return null;
   }
 
+  const bound = resolveBoundReceiver(project, file, scope, callee, line);
+  if (bound) return bound;
   return project.resolveName(file, callee);
+}
+
+/** The project class a dotted name holds, when that name is a class declaration. */
+function classNamed(project: Project, file: string, dotted: string): ResolvedName | null {
+  const resolved = project.resolveName(file, dotted);
+  if (!resolved) return null;
+  const info = project.decl(resolved.file, resolved.qualname);
+  if (!info || info.decl.kind !== "class") return null;
+  return { file: resolved.file, qualname: resolved.qualname, confidence: "inferred" };
+}
+
+/**
+ * `obj = Class(...)` in the same function. The last binding before the call line wins, unless more
+ * than one binding exists and any of them is conditional (which one is in force cannot be proven),
+ * or the only binding is conditional and the name may also hold a parameter, an import or a
+ * module-level value. A binding whose value is not a direct class call never resolves.
+ */
+function localReceiverClass(project: Project, file: string, scope: string, name: string, line: number): ResolvedName | null {
+  const all = project.localBindings(file, scope, name);
+  if (all.length === 0) return null;
+  const before = all.filter((binding) => binding.line <= line);
+  if (before.length === 0) return null;
+  if (all.length > 1 && all.some((binding) => binding.branch)) return null;
+  const last = before[before.length - 1]!;
+  const facts = project.factsOf(file);
+  if (last.branch && facts && boundOutside(project, file, facts, scope, name)) return null;
+  return last.value === null ? null : classNamed(project, file, last.value);
+}
+
+/** True when `name` may hold a value this scope does not bind: a parameter, an import, a module-level assign. */
+function boundOutside(project: Project, file: string, facts: FileFacts, scope: string, name: string): boolean {
+  const owner = project.declsOf(file).get(scope);
+  if (owner?.decl.params.includes(name)) return true;
+  if (importedHere(facts, name)) return true;
+  return facts.assigns.some((assign) => assign.name === name);
+}
+
+/**
+ * The class `self.<attr>` holds, from `self.<attr> = Class(...)` in a method of the class or of one
+ * of its bases. Conflicting or unprovable bindings give nothing.
+ */
+function selfAttributeClass(project: Project, file: string, classQual: string, attr: string): ResolvedName | null {
+  const bindings = project.selfAttributeBindings(file, classQual, attr);
+  if (bindings.length === 0) return null;
+  const classes = new Map<string, ResolvedName>();
+  for (const binding of bindings) {
+    if (binding.assign.branch || binding.assign.value === null) return null;
+    const cls = classNamed(project, binding.file, binding.assign.value);
+    if (!cls) return null;
+    classes.set(`${cls.file}#${cls.qualname}`, cls);
+  }
+  return classes.size === 1 ? [...classes.values()][0]! : null;
+}
+
+/**
+ * A call on a receiver whose class comes from a local variable or from a `self.<attr>` binding:
+ * `obj.set_cookie()` after `obj = Response(...)`, `self.router.add_get()` after
+ * `self.router = UrlDispatcher()`. Confidence is `inferred` (constructive, never a guess), and an
+ * attribute chain in the middle (`app.router.add_get`) is followed the same way.
+ */
+function resolveBoundReceiver(
+  project: Project,
+  file: string,
+  scope: string,
+  callee: string,
+  line: number,
+): ResolvedName | null {
+  const segments = callee.split(".");
+  if (segments.length < 2) return null;
+  const head = segments[0]!;
+  let owner: ResolvedName | null;
+  if (head === "self" || head === "cls") {
+    const classQual = classOfScope(scope, project.declsOf(file));
+    if (!classQual || segments.length < 3) return null; // `self.method()` is the hierarchy walk
+    owner = { file, qualname: classQual, confidence: "inferred" };
+  } else if (head === "super") {
+    return null;
+  } else {
+    owner = localReceiverClass(project, file, scope, head, line);
+  }
+  if (!owner) return null;
+  let ownerClass = owner;
+  for (const attr of segments.slice(1, -1)) {
+    const next = selfAttributeClass(project, ownerClass.file, ownerClass.qualname, attr);
+    if (!next) return null;
+    ownerClass = next;
+  }
+  const member = findInHierarchy(project, ownerClass.file, ownerClass.qualname, segments[segments.length - 1]!);
+  if (!member) return null;
+  return { file: member.file, qualname: member.qualname, confidence: "inferred" };
 }
 
 /** The same member on a base class of `classQual` (for `super().member()`). */

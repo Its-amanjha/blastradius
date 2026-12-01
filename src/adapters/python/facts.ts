@@ -85,6 +85,21 @@ export interface PyAssign {
   value: string;
 }
 
+/**
+ * A binding written inside a def (helper additive field `localAssigns`): `obj = Class(...)`, or
+ * `self.router = Class(...)` in a method. `value` is the dotted callee of a direct call, or
+ * `null` when the assigned value is anything else (a name that cannot be a class, a literal, a
+ * subscript, `await` of a non-name, …). `branch` is true for a binding made inside an
+ * if/try/for/while/match, so it may not be the one in force at the call site.
+ */
+export interface PyLocalAssign {
+  line: number;
+  scope: string;
+  name: string;
+  value: string | null;
+  branch: boolean;
+}
+
 export interface PyDynamic {
   line: number;
   scope: string;
@@ -99,6 +114,8 @@ export interface FileFacts {
   calls: PyCall[];
   subscripts: PySubscript[];
   assigns: PyAssign[];
+  /** Function-local and `self.<attr>` bindings (helper additive field). */
+  localAssigns: PyLocalAssign[];
   dunderAll: string[];
   dunderAllLine: number | null;
   /** True: written out as a literal; false: computed; null: no `__all__` assignment. */
@@ -136,6 +153,26 @@ function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
 }
 
+/** Only well-formed local bindings; a malformed entry is dropped, never guessed at. */
+function localAssigns(value: unknown): PyLocalAssign[] {
+  if (!Array.isArray(value)) return [];
+  const out: PyLocalAssign[] = [];
+  for (const raw of value) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const r = raw as Record<string, unknown>;
+    if (typeof r.scope !== "string" || typeof r.name !== "string") continue;
+    if (typeof r.line !== "number") continue;
+    out.push({
+      line: r.line,
+      scope: r.scope,
+      name: r.name,
+      value: typeof r.value === "string" ? r.value : null,
+      branch: r.branch === true,
+    });
+  }
+  return out;
+}
+
 function normaliseFacts(raw: unknown): FileFacts | null {
   if (typeof raw !== "object" || raw === null) return null;
   const r = raw as Record<string, unknown>;
@@ -152,6 +189,7 @@ function normaliseFacts(raw: unknown): FileFacts | null {
     calls: Array.isArray(r.calls) ? (r.calls as PyCall[]) : [],
     subscripts: Array.isArray(r.subscripts) ? (r.subscripts as PySubscript[]) : [],
     assigns: Array.isArray(r.assigns) ? (r.assigns as PyAssign[]) : [],
+    localAssigns: localAssigns(r.localAssigns),
     dunderAll: strings(r.dunderAll),
     dunderAllLine: typeof r.dunderAllLine === "number" ? r.dunderAllLine : null,
     dunderAllLiteral: typeof r.dunderAllLiteral === "boolean" ? r.dunderAllLiteral : null,
