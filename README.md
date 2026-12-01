@@ -157,8 +157,11 @@ blastradius never hangs. A run that passes 180 s or 1.5 GiB stops, returns what 
 says in one warning line how many files it didn't analyse, so a partial answer is never shown as
 a complete one. In a terminal, runs longer than 5 s print progress on stderr. To trade
 completeness for speed on purpose, set `BLASTRADIUS_MAX_FILES`, `BLASTRADIUS_BUDGET_MS` or
-`BLASTRADIUS_BUDGET_RSS_MIB`. On the largest repositories tested (Node.js, 57,000 files),
-`br changed` doesn't finish within the default budget yet, so its answer there is partial.
+`BLASTRADIUS_BUDGET_RSS_MIB`. In TypeScript and JavaScript repositories with 4,000 or more source
+files, `br changed` checks only files that mention a changed symbol's name. On Material UI, a
+`useMediaQuery` edit finishes in 4 s on a warm cache. On the largest repositories tested
+(Node.js, 57,000 files, and edits to Material UI's `Button`), `br changed` still stops at the
+180 s budget. It names real callers, but its answer there is partial.
 
 ## Status
 
