@@ -143,6 +143,15 @@ To point blastradius at a specific interpreter or Go binary, set `BLASTRADIUS_PY
 `BLASTRADIUS_GO`. When set, they're authoritative: a missing path means "unavailable", which is
 also how you force degraded mode on purpose.
 
+### Large repositories
+
+blastradius never hangs. A run that passes 180 s or 1.5 GiB stops, returns what it finished, and
+says in one warning line how many files it didn't analyse, so a partial answer is never shown as
+a complete one. In a terminal, runs longer than 5 s print progress on stderr. To trade
+completeness for speed on purpose, set `BLASTRADIUS_MAX_FILES`, `BLASTRADIUS_BUDGET_MS` or
+`BLASTRADIUS_BUDGET_RSS_MIB`. On the largest repositories tested (Node.js, 57,000 files),
+`br changed` doesn't finish within the default budget yet, so its answer there is partial.
+
 ## Status
 
 | Milestone | State |
