@@ -99,7 +99,7 @@ function sameSnapshot(a, b) {
 
 /** What the published package must contain: every runtime asset, nothing else. */
 function expectedPackageFiles() {
-  const files = new Set(["package.json", "README.md", "schema/report.schema.json", "helpers/py/br_ast.py"]);
+  const files = new Set(["package.json", "README.md", "LICENSE", "schema/report.schema.json", "helpers/py/br_ast.py"]);
   for (const rel of walk(path.join(repo, "dist"))) files.add(`dist/${rel}`);
   for (const rel of walk(path.join(repo, "helpers", "go"))) {
     if (rel === "testdata" || rel.startsWith("testdata/")) continue;
