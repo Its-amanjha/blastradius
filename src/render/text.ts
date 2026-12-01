@@ -12,6 +12,9 @@ export interface TextOptions {
   top: number;
 }
 
+/** Terminal width the layout is designed for. */
+const WIDTH = 100;
+
 const ANSI = {
   high: "\x1b[31m", // red
   med: "\x1b[33m", // yellow
@@ -42,18 +45,28 @@ function pad(value: string, width: number): string {
   return value + " ".repeat(Math.max(0, width - value.length));
 }
 
+/** Keep the beginning of a value when it needs shortening. */
+function head(value: string, width: number): string {
+  return value.length <= width ? value : value.slice(0, Math.max(0, width - 1)) + "…";
+}
+
+/** Keep the end of a path when it needs shortening, so file and line stay visible. */
+function tail(value: string, width: number): string {
+  return value.length <= width ? value : "…" + value.slice(Math.max(0, value.length - width + 1));
+}
+
+/** A padded cell whose content always fits the column. */
+function cell(value: string, width: number, fromEnd = false): string {
+  const room = Math.max(1, width - 2);
+  return pad(fromEnd ? tail(value, room) : head(value, room), width);
+}
+
 function withCommas(value: number): string {
   return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 
 function seconds(ms: number): string {
   return (ms / 1000).toFixed(1);
-}
-
-function riskLabel(risk: Risk, color: boolean): string {
-  const label = risk.toUpperCase();
-  if (!color) return label;
-  return `${ANSI[risk]}${label}${ANSI.reset}`;
 }
 
 function confidenceLabel(test: TestEntry): string {
@@ -94,23 +107,34 @@ function compareAffected(a: AffectedEntry, b: AffectedEntry): number {
 
 function renderAffected(entries: AffectedEntry[], color: boolean, top: number): string[] {
   const lines: string[] = [];
-  const riskWidth = Math.max(0, ...entries.map((e) => e.risk.length)) + 2;
-  const symbolWidth = Math.max(0, ...entries.map((e) => symbolName(e).length)) + 2;
-  const fileWidth = Math.max(0, ...entries.map((e) => location(e).length)) + 2;
-
   const limit = top >= 0 ? Math.min(entries.length, top) : entries.length;
-  for (const entry of entries.slice(0, limit)) {
+  const shown = entries.slice(0, limit);
+  const riskWidth = Math.max(0, ...shown.map((e) => e.risk.length)) + 2;
+  const symbolWidth = Math.min(Math.max(0, ...shown.map((e) => symbolName(e).length)) + 2, 32);
+  const whyRoom = 18;
+  const fileWidth = Math.min(
+    Math.max(0, ...shown.map((e) => location(e).length)) + 2,
+    Math.max(16, WIDTH - 2 - riskWidth - symbolWidth - whyRoom),
+  );
+  const whyWidth = WIDTH - 2 - riskWidth - symbolWidth - fileWidth;
+
+  for (const entry of shown) {
+    const labelText = entry.risk.toUpperCase();
+    const risk = color
+      ? `${ANSI[entry.risk]}${labelText}${ANSI.reset}${" ".repeat(Math.max(0, riskWidth - labelText.length))}`
+      : cell(labelText, riskWidth);
     lines.push(
       "  " +
-        pad(riskLabel(entry.risk, color), riskWidth) +
-        pad(symbolName(entry), symbolWidth) +
-        pad(location(entry), fileWidth) +
-        entry.why,
+        risk +
+        cell(symbolName(entry), symbolWidth) +
+        cell(location(entry), fileWidth, true) +
+        head(entry.why, whyWidth),
     );
     const via = entry.via[0];
     if (via !== undefined) {
       const at = entry.viaAt ? `  ${entry.viaAt.file}:${entry.viaAt.line}` : "";
-      lines.push(`${" ".repeat(2 + riskWidth)}reached by ${via}${at}`);
+      const prefix = `${" ".repeat(2 + riskWidth)}reached by `;
+      lines.push(prefix + head(`${via}${at}`, Math.max(1, WIDTH - prefix.length)));
     }
   }
   const more = entries.length - limit;
@@ -160,15 +184,15 @@ export function renderText(report: Report, opts: TextOptions): string {
       : `Tests to run: ${testCount} of ${report.stats.testsTotal}`,
   );
   if (testCount > 0) {
-    const fileWidth = Math.max(0, ...report.tests.map((t) => t.file.length)) + 2;
-    const reasonWidth = Math.max(0, ...report.tests.map((t) => t.reason.length)) + 2;
+    const fileWidth = Math.min(Math.max(0, ...report.tests.map((t) => t.file.length)) + 2, 48);
+    const reasonWidth = Math.min(Math.max(0, ...report.tests.map((t) => t.reason.length)) + 2, 36);
     for (const test of report.tests) {
+      const label = confidenceLabel(test) + (test.note ? `  ${test.note}` : "");
       lines.push(
         "  " +
-          pad(test.file, fileWidth) +
-          pad(test.reason, reasonWidth) +
-          confidenceLabel(test) +
-          (test.note ? `  ${test.note}` : ""),
+          cell(test.file, fileWidth, true) +
+          cell(test.reason, reasonWidth) +
+          head(label, Math.max(1, WIDTH - 2 - fileWidth - reasonWidth)),
       );
     }
   }
@@ -176,13 +200,15 @@ export function renderText(report: Report, opts: TextOptions): string {
 
   lines.push(`Can't prove (${report.unverified.length})`);
   if (report.unverified.length > 0) {
-    const locations = report.unverified.map((u) =>
-      u.line === undefined ? u.file : `${u.file}:${u.line}`,
-    );
-    const width = Math.max(0, ...locations.map((loc) => loc.length)) + 2;
-    report.unverified.forEach((item, i) => {
-      lines.push(`  ${pad(locations[i] ?? "", width)}${item.reason}`);
+    const limit = opts.top >= 0 ? Math.min(report.unverified.length, opts.top) : report.unverified.length;
+    const shown = report.unverified.slice(0, limit);
+    const locations = shown.map((u) => (u.line === undefined ? u.file : `${u.file}:${u.line}`));
+    const width = Math.min(Math.max(0, ...locations.map((loc) => loc.length)) + 2, 58);
+    shown.forEach((item, i) => {
+      lines.push("  " + cell(locations[i] ?? "", width, true) + head(item.reason, WIDTH - 2 - width));
     });
+    const more = report.unverified.length - limit;
+    if (more > 0) lines.push(`  … and ${more} more`);
   }
   lines.push("");
 
