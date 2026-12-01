@@ -109,7 +109,9 @@ test("go-regress-noise: twenty unrelated interface calls drop out, the reachable
     const { report, graph } = await analyzeGraph({
       root, mode: { kind: "changed", ref: "HEAD" }, runnerGateOpen: false,
     });
-    assert.deepEqual(report.warnings, [], "the fixture must analyse without degrading");
+    // "go is not on PATH; using <path>" is informational (Go was found and used), not degradation.
+    const degrading = report.warnings.filter((w) => !/not on PATH; using/.test(w));
+    assert.deepEqual(degrading, [], "the fixture must analyse without degrading");
     assert.deepEqual(report.changed.map((item) => item.id), scenario.changed.map((item) => item.id));
     assert.deepEqual(report.affected.map((item) => [item.id, item.distance, item.risk]).sort(),
       scenario.affected.map((item) => [item.id, item.distance, item.risk]).sort());
