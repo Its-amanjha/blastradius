@@ -8,11 +8,12 @@
 
 import type { AdapterContext, FileRef } from "../../core/adapter.js";
 import { hashFile } from "../../core/discover.js";
+import { weaker } from "../../core/graph.js";
 import type { Confidence, GraphEdge, GraphNode, NodeId, NodeKind, Unverified } from "../../core/model.js";
 import { compareStrings } from "../../core/paths.js";
-import type { FileFacts, PyDecl } from "./facts.js";
+import type { FileFacts, PyDecl, PyImport } from "./facts.js";
 import { loadFacts } from "./facts.js";
-import { ModuleIndex, isConftest, isTestFile } from "./modules.js";
+import { ModuleIndex, isConftest, isTestFile, type ModuleResolution } from "./modules.js";
 import type { PythonToolchain } from "./toolchain.js";
 
 export interface DeclInfo {
@@ -89,7 +90,6 @@ export class Project {
   private readonly facts = new Map<string, FileFacts>();
   private readonly declMaps = new Map<string, Map<string, DeclInfo>>();
   private readonly bindingMaps = new Map<string, Map<string, Binding>>();
-  private readonly starMaps = new Map<string, string[]>();
   private readonly refs: Map<string, FileRef>;
 
   constructor(
@@ -239,16 +239,14 @@ export class Project {
     const cached = this.bindingMaps.get(file);
     if (cached) return cached;
     const map = new Map<string, Binding>();
-    const stars: string[] = [];
     this.bindingMaps.set(file, map);
-    this.starMaps.set(file, stars);
     const facts = this.factsOf(file);
     if (!facts) return map;
 
     for (const imp of facts.imports) {
-      const target = this.index.resolve(file, imp.module, imp.level);
+      const target = this.index.resolveImport(file, imp.module, imp.level);
       if (imp.star) {
-        if (target) stars.push(target.file);
+        this.starBindings(file, map, imp, target);
         continue;
       }
       if (!target) {
@@ -258,6 +256,7 @@ export class Project {
         }
         continue;
       }
+      const scope: Confidence = imp.scope === "module" ? "resolved" : "inferred";
       const plainImport = imp.level === 0 && imp.module !== null && imp.names.length === 1 && imp.names[0]?.name === imp.module;
       if (plainImport) {
         const alias = imp.names[0]!;
@@ -267,7 +266,7 @@ export class Project {
           module: alias.name,
           file: target.file,
           name: null,
-          confidence: alias.asname || imp.scope !== "module" ? "inferred" : "resolved",
+          confidence: alias.asname || imp.scope !== "module" ? "inferred" : weaker(scope, target.confidence),
         });
         continue;
       }
@@ -279,14 +278,14 @@ export class Project {
         if (name.name === "*") continue;
         const key = name.asname ?? name.name;
         const local = this.topLevel(target.file, name.name);
-        const submodule = local ? null : this.index.submodule(owner, name.name);
+        const submodule = local ? null : this.index.submodule(file, owner, name.name);
         if (submodule) {
           map.set(key, {
             kind: "module",
             module: submodule.name,
             file: submodule.file,
             name: null,
-            confidence: imp.scope === "module" ? "resolved" : "inferred",
+            confidence: weaker(scope, submodule.confidence),
           });
           continue;
         }
@@ -295,16 +294,61 @@ export class Project {
           module: imp.module ?? "",
           file: target.file,
           name: name.name,
-          confidence: name.asname || imp.scope !== "module" ? "inferred" : "resolved",
+          confidence: name.asname || imp.scope !== "module" ? "inferred" : weaker(scope, target.confidence),
         });
       }
     }
     return map;
   }
 
-  starTargets(file: string): string[] {
-    this.bindingsOf(file);
-    return this.starMaps.get(file) ?? [];
+  /**
+   * `from x import *`: the names it brings in are `x`'s `__all__` when that is written out, and
+   * otherwise its public top-level names. They resolve at `inferred` confidence: the import
+   * says the name exists, not that this use of it is the one meant. When `x` cannot be read or
+   * its `__all__` is computed, the site goes under "Can't prove" instead of disappearing.
+   */
+  private starBindings(
+    file: string,
+    map: Map<string, Binding>,
+    imp: PyImport,
+    target: ModuleResolution | null,
+  ): void {
+    const unknown = "names from import * can't be listed";
+    if (!target) {
+      this.addUnverified(file, imp.line, unknown);
+      return;
+    }
+    const facts = this.factsOf(target.file);
+    if (!facts || facts.error !== null) {
+      this.addUnverified(file, imp.line, unknown);
+      return;
+    }
+    if (facts.dunderAllLiteral === false) {
+      this.addUnverified(file, imp.line, unknown);
+      return;
+    }
+    const names = facts.dunderAllLiteral === true ? facts.dunderAll : this.publicNames(target.file);
+    for (const name of names) {
+      if (name === "" || map.has(name)) continue;
+      map.set(name, {
+        kind: "from",
+        module: imp.module ?? "",
+        file: target.file,
+        name,
+        confidence: "inferred",
+      });
+    }
+  }
+
+  /** Module-level names `from file import *` would bring in: public, not starting with `_`. */
+  publicNames(file: string): string[] {
+    const names = new Set<string>();
+    for (const info of this.declsOf(file).values()) {
+      if (info.decl.qualname.includes(".")) continue;
+      if (info.decl.name.startsWith("_")) continue;
+      names.add(info.decl.name);
+    }
+    return [...names].sort(compareStrings);
   }
 
   /**
@@ -317,7 +361,7 @@ export class Project {
     if (direct) {
       return { resolved: { file: binding.file, qualname: direct.decl.qualname, confidence: binding.confidence }, reexport: false };
     }
-    const sub = this.index.submodule(binding.module, binding.name);
+    const sub = this.index.submodule(binding.file, binding.module, binding.name);
     if (sub) return null; // a submodule, not a symbol
     if (depth >= 2) return null;
     const inner = this.bindingsOf(binding.file).get(binding.name);
@@ -333,17 +377,8 @@ export class Project {
   /** Resolve a bare imported name (`head`) to a declaration, or null. */
   resolveImported(file: string, head: string): { resolved: ResolvedName; reexport: boolean } | null {
     const binding = this.bindingsOf(file).get(head);
+    // A `from x import *` also lands here: its names are bindings, honouring `__all__`.
     if (binding && binding.kind === "from") return this.followFrom(binding);
-
-    for (const star of this.starTargets(file)) {
-      const hit = this.topLevel(star, head);
-      if (hit) {
-        return {
-          resolved: { file: star, qualname: hit.decl.qualname, confidence: "inferred" },
-          reexport: true,
-        };
-      }
-    }
     return null;
   }
 

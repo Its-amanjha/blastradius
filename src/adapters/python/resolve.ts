@@ -17,6 +17,12 @@ import { classOfScope, fixtureDecorator, isFixtureDecl, isTaskDecl, Project, typ
 export interface Targets {
   ids: Set<NodeId>;
   byName: Map<string, NodeId[]>;
+  /**
+   * Ids that stand for a target: the target itself plus every enclosing declaration
+   * (`base.py#Base` for `base.py#Base.hello`). An edge into a class is an edge into each of
+   * its members, so a change to `Base.hello` keeps the `extends` edge from its subclasses.
+   */
+  related: Set<NodeId>;
 }
 
 export function makeTargets(ids: NodeId[]): Targets {
@@ -30,7 +36,18 @@ export function makeTargets(ids: NodeId[]): Targets {
     if (list) list.push(id);
     else byName.set(name, [id]);
   }
-  return { ids: new Set(ids), byName };
+  const set = new Set(ids);
+  const related = new Set<NodeId>(ids);
+  for (const id of ids) {
+    const hash = id.lastIndexOf("#");
+    let cut = id.lastIndexOf(".");
+    while (cut > hash) {
+      const parent = id.slice(0, cut);
+      related.add(parent);
+      cut = parent.lastIndexOf(".");
+    }
+  }
+  return { ids: set, byName, related };
 }
 
 const DYNAMIC_REASONS: Record<string, string> = {
@@ -125,7 +142,7 @@ export function guessFromOtherFiles(project: Project, others: FileRef[], targets
 export function resolveSymbols(project: Project, candidates: FileRef[], options: ResolveOptions): void {
   const filter = options.targets.ids.size > 0;
   const emit = (edge: GraphEdge): void => {
-    if (filter && !options.targets.ids.has(edge.to)) return;
+    if (filter && !options.targets.related.has(edge.to)) return;
     project.addEdge(edge);
   };
 
@@ -139,7 +156,46 @@ export function resolveSymbols(project: Project, candidates: FileRef[], options:
     resolveCalls(project, ref.path, facts, options.targets, emit);
     resolveSubscripts(project, ref.path, facts, emit);
   }
+  if (filter) linkInheritedMembers(project, options.targets);
   if (options.fixtures) resolveFixtures(project, candidates, emit);
+}
+
+/**
+ * Inheritance carries members: a change to `Base.hello` reaches every class that extends `Base`,
+ * because those classes inherit the method. The `extends` edge points at the base *class*, so
+ * without this link a base-method change never reaches its subclasses. Only classes the run has
+ * already found (an `extends` edge into the class exists) are linked, so a class nobody extends
+ * adds nothing.
+ */
+function linkInheritedMembers(project: Project, targets: Targets): void {
+  const subclasses = new Map<NodeId, GraphEdge[]>();
+  for (const edge of project.edges.values()) {
+    if (edge.kind !== "extends") continue;
+    const list = subclasses.get(edge.to);
+    if (list) list.push(edge);
+    else subclasses.set(edge.to, [edge]);
+  }
+  if (subclasses.size === 0) return;
+  for (const id of targets.ids) {
+    const hash = id.lastIndexOf("#");
+    if (hash < 0) continue;
+    const file = id.slice(0, hash);
+    let qualname = id.slice(hash + 1);
+    if (qualname.includes(".<locals>.")) continue;
+    for (let cut = qualname.lastIndexOf("."); cut > 0; cut = qualname.lastIndexOf(".")) {
+      qualname = qualname.slice(0, cut);
+      for (const extendsEdge of subclasses.get(`${file}#${qualname}`) ?? []) {
+        project.addEdge({
+          from: extendsEdge.from,
+          to: id,
+          kind: "references",
+          confidence: extendsEdge.confidence,
+          file: extendsEdge.file,
+          line: extendsEdge.line,
+        });
+      }
+    }
+  }
 }
 
 function nodeIdOf(project: Project, file: string, scope: string): NodeId {

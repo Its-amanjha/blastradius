@@ -1,0 +1,26 @@
+{
+  "fixture": "robust-py-multi-root",
+  "language": "python",
+  "covers": [
+    "each distribution's own source root (`api/src`, `sdk/src`) is a Python root, so `from ns.trace import Tracer` resolves across a namespace package that spans several roots",
+    "a bare name that exists in two projects (`tests`) is never `resolved`: the importer's own project wins at `inferred`, and an unsettled name becomes `name-match` plus a \"Can't prove\" entry",
+    "sdk/tests/test_one.py imports the sdk `tests` package, not the api one (pipeline test test/unit/pipeline/python-layouts.test.mjs)"
+  ],
+  "nodes": [
+    { "id": "api/src/ns/trace/__init__.py#Tracer", "kind": "class", "exported": true, "line": 1 },
+    { "id": "api/src/ns/trace/__init__.py#Tracer.start", "kind": "method", "exported": true, "line": 2 },
+    { "id": "sdk/src/ns/sdk/__init__.py#Provider", "kind": "class", "exported": true, "line": 4 },
+    { "id": "sdk/src/ns/sdk/__init__.py#Provider.start", "kind": "method", "exported": true, "line": 5 },
+    { "id": "sdk/tests/__init__.py#helper", "kind": "function", "exported": false, "line": 4 },
+    { "id": "sdk/tests/test_one.py#test_provider", "kind": "test", "exported": false, "line": 5 }
+  ],
+  "edges": [
+    { "from": "sdk/src/ns/sdk/__init__.py#Provider", "to": "api/src/ns/trace/__init__.py#Tracer", "kind": "extends", "confidence": "resolved", "line": 4 },
+    { "from": "sdk/src/ns/sdk/__init__.py#Provider.start", "to": "api/src/ns/trace/__init__.py#Tracer.start", "kind": "calls", "confidence": "resolved", "line": 6 },
+    { "from": "sdk/tests/test_one.py#test_provider", "to": "sdk/src/ns/sdk/__init__.py#Provider", "kind": "calls", "confidence": "resolved", "line": 7 },
+    { "from": "sdk/tests/test_one.py#test_provider", "to": "sdk/tests/__init__.py#helper", "kind": "calls", "confidence": "inferred", "line": 6 }
+  ],
+  "entries": [],
+  "unverified": [],
+  "scenarios": []
+}

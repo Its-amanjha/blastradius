@@ -1,12 +1,24 @@
 import type { Adapter, AdapterContext, FileDiff, FileRef } from "../../core/adapter.js";
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { weaker } from "../../core/graph.js";
 import type { Confidence, Graph, GraphEdge, GraphNode, NodeId, Unverified } from "../../core/model.js";
 import { compareStrings } from "../../core/paths.js";
 import { changedSymbolsFor } from "./changes.js";
 import { degradedModuleGraph, degradedResolveUses, sortDegraded } from "./degraded.js";
 import { collectEntries, readProjectMeta } from "./entries.js";
 import { historicalSources, loadFacts, type PyImport } from "./facts.js";
-import { dirOf, isConftest, isTestFile, ModuleIndex, type ModuleInfo } from "./modules.js";
+import {
+  detectLayout,
+  dirOf,
+  isConftest,
+  isTestFile,
+  ModuleIndex,
+  PROJECT_FILES,
+  type Layout,
+  type ModuleInfo,
+} from "./modules.js";
 import { Project } from "./project.js";
 import { guessFromOtherFiles, makeTargets, resolveSymbols } from "./resolve.js";
 import { resolvePython } from "./toolchain.js";
@@ -18,8 +30,38 @@ import { resolvePython } from "./toolchain.js";
 
 /** Module index + file refs remembered from the last `moduleGraph`, used by `resolveUses`. */
 const projects = new WeakMap<AdapterContext, { index: ModuleIndex; refs: Map<string, FileRef> }>();
+const layouts = new WeakMap<AdapterContext, Layout>();
 const resolutions = new WeakMap<AdapterContext, ReturnType<typeof resolvePython>>();
 const warned = new WeakSet<AdapterContext>();
+
+/**
+ * Source roots of this checkout: `src/` layouts and the folders holding a project file are
+ * roots as well as the repository root. Read once per run and remembered.
+ */
+function layoutFor(ctx: AdapterContext, files: readonly FileRef[]): Layout {
+  const remembered = projects.get(ctx)?.index;
+  if (remembered) return remembered.layout;
+  const cached = layouts.get(ctx);
+  if (cached) return cached;
+  const dirs = new Set<string>();
+  for (const file of files) {
+    const segments = file.path.split("/");
+    for (let i = 1; i < segments.length; i += 1) dirs.add(segments.slice(0, i).join("/"));
+  }
+  const markers: string[] = [];
+  for (const dir of [...dirs].sort(compareStrings)) {
+    for (const name of PROJECT_FILES) {
+      try {
+        if (existsSync(path.join(ctx.root, ...dir.split("/"), name))) markers.push(`${dir}/${name}`);
+      } catch {
+        // an unreadable folder simply contributes no marker
+      }
+    }
+  }
+  const layout = detectLayout(files.map((file) => file.path), markers);
+  layouts.set(ctx, layout);
+  return layout;
+}
 
 function interpreterFor(ctx?: AdapterContext) {
   if (!ctx) return resolvePython();
@@ -36,19 +78,25 @@ function warnDegraded(ctx: AdapterContext, why: string): void {
 /**
  * Files an import statement points at. `from . import a, b` and `from pkg import a, b` name
  * submodules, so each name resolves to its own file (namespace packages included); the imported
- * module itself is always a target as well.
+ * module itself is always a target as well. Each target keeps the confidence of its own
+ * resolution: a name that matches files in several projects is never `resolved`.
  */
-function importTargets(index: ModuleIndex, file: string, imp: PyImport): ModuleInfo[] {
+function importTargets(
+  index: ModuleIndex,
+  file: string,
+  imp: PyImport,
+): Array<{ file: string; confidence: Confidence; rivals: string[] }> {
   const pkg = index.packageParts(file).join(".");
   const owner = imp.module ?? pkg;
-  const subs: ModuleInfo[] = [];
+  const found = new Map<string, { confidence: Confidence; rivals: string[] }>();
   for (const name of imp.names) {
     if (name.name === "*") continue;
-    const sub = index.submodule(owner, name.name);
-    if (sub) subs.push(sub);
+    const sub = index.submodule(file, owner, name.name);
+    if (sub) found.set(sub.file, { confidence: sub.confidence, rivals: sub.rivals });
   }
-  const target = index.resolve(file, imp.module, imp.level);
-  return target ? [target, ...subs.filter((sub) => sub.file !== target.file)] : subs;
+  const target = index.resolveImport(file, imp.module, imp.level);
+  if (target) found.set(target.file, { confidence: target.confidence, rivals: target.rivals });
+  return [...found].map(([targetFile, value]) => ({ file: targetFile, ...value }));
 }
 
 function remember(ctx: AdapterContext, index: ModuleIndex, files: FileRef[]): void {
@@ -109,7 +157,7 @@ export const pythonAdapter: Adapter = {
       return sortDegraded(degradedModuleGraph(files, ctx.root));
     }
 
-    const index = ModuleIndex.build(files.map((f) => f.path));
+    const index = ModuleIndex.build(files.map((f) => f.path), layoutFor(ctx, files));
     remember(ctx, index, files);
     const diffs = (ctx as AdapterContext & { diffs?: readonly FileDiff[] }).diffs ?? [];
     const loaded = loadFacts(toolchain, files, ctx, files.map((f) => f.path),
@@ -161,20 +209,30 @@ export const pythonAdapter: Adapter = {
           }
           continue;
         }
-        const confidence: Confidence = imp.scope === "module" ? "resolved" : "inferred";
+        const scope: Confidence = imp.scope === "module" ? "resolved" : "inferred";
         for (const target of targets) {
           if (target.file === ref.path) continue;
-          const key = `${ref.path}\u0000${target.file}\u0000imports`;
-          if (!edges.has(key)) {
-            edges.set(key, {
-              from: ref.path,
-              to: target.file,
-              kind: "imports",
-              confidence,
+          if (target.confidence === "name-match" && target.rivals.length > 0) {
+            // The name lives in more than one project and the importer's own project does not
+            // settle it: say so instead of picking one file with full confidence.
+            const names = [target.file, ...target.rivals].sort(compareStrings);
+            unverified.set(`${ref.path}\u0000${imp.line}\u0000${target.file}`, {
               file: ref.path,
               line: imp.line,
+              reason: `ambiguous module name (${names.length} files: ${names.slice(0, 4).join(", ")}${names.length > 4 ? ", …" : ""})`,
+              language: "python",
             });
           }
+          const key = `${ref.path}\u0000${target.file}\u0000imports`;
+          if (edges.has(key)) continue;
+          edges.set(key, {
+            from: ref.path,
+            to: target.file,
+            kind: "imports",
+            confidence: weaker(scope, target.confidence),
+            file: ref.path,
+            line: imp.line,
+          });
         }
       }
     }
@@ -202,7 +260,8 @@ export const pythonAdapter: Adapter = {
     }
 
     const remembered = projects.get(ctx);
-    const index = remembered?.index ?? ModuleIndex.build(candidates.map((f) => f.path));
+    const index = remembered?.index ??
+      ModuleIndex.build(candidates.map((f) => f.path), layoutFor(ctx, candidates));
     const refs = remembered?.refs ?? new Map(candidates.map((f) => [f.path, f] as const));
     remember(ctx, index, candidates);
 

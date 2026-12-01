@@ -61,6 +61,8 @@ const FIXTURES = [
   "py-regress-overload-changetype",
   "py-regress-super-init",
   "py-regress-unknown-receiver",
+  "robust-py-multi-root",
+  "robust-py-star-import",
 ];
 
 for (const name of FIXTURES) {

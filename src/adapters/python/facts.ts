@@ -14,7 +14,7 @@ import { Cache } from "../../core/cache.js";
 import { run } from "../../core/proc.js";
 import type { PythonToolchain } from "./toolchain.js";
 
-export const HELPER_VERSION = 3;
+export const HELPER_VERSION = 4;
 export const CACHE_NAMESPACE = `python@${HELPER_VERSION}`;
 /** dist/adapters/python/facts.js -> <package root>/helpers/py/br_ast.py */
 export const HELPER_PATH = fileURLToPath(new URL("../../../helpers/py/br_ast.py", import.meta.url));
@@ -101,6 +101,8 @@ export interface FileFacts {
   assigns: PyAssign[];
   dunderAll: string[];
   dunderAllLine: number | null;
+  /** True: written out as a literal; false: computed; null: no `__all__` assignment. */
+  dunderAllLiteral: boolean | null;
   mainBlock: boolean;
   /** Line of the module-level `if __name__ == "__main__":`, null when absent. */
   mainBlockLine: number | null;
@@ -152,6 +154,7 @@ function normaliseFacts(raw: unknown): FileFacts | null {
     assigns: Array.isArray(r.assigns) ? (r.assigns as PyAssign[]) : [],
     dunderAll: strings(r.dunderAll),
     dunderAllLine: typeof r.dunderAllLine === "number" ? r.dunderAllLine : null,
+    dunderAllLiteral: typeof r.dunderAllLiteral === "boolean" ? r.dunderAllLiteral : null,
     mainBlock: r.mainBlock === true,
     mainBlockLine: typeof r.mainBlockLine === "number" ? r.mainBlockLine : null,
     dynamic: Array.isArray(r.dynamic) ? (r.dynamic as PyDynamic[]) : [],

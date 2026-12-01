@@ -1,0 +1,22 @@
+{
+  "fixture": "robust-py-star-import",
+  "language": "python",
+  "covers": [
+    "`from base import *` brings `Base` into models.py, so `class Child(Base)` gets an `extends` edge to base.py#Base at `inferred` confidence",
+    "names of a wildcard import come from `__all__` when it is written out, and from the public top-level names otherwise",
+    "a computed `__all__` or a module that cannot be read puts the star import under \"Can't prove\" with `names from import * can't be listed`",
+    "subclasses inherit members: a change to base.py#Base.hello reaches models.py#Child (pipeline test test/unit/pipeline/python-layouts.test.mjs)"
+  ],
+  "nodes": [
+    { "id": "app.py#use", "kind": "function", "exported": true, "line": 4 },
+    { "id": "base.py#Base", "kind": "class", "exported": true, "line": 1 },
+    { "id": "base.py#Base.hello", "kind": "method", "exported": true, "line": 2 },
+    { "id": "models.py#Child", "kind": "class", "exported": true, "line": 4 }
+  ],
+  "edges": [
+    { "from": "models.py#Child", "to": "base.py#Base", "kind": "extends", "confidence": "inferred", "line": 4 }
+  ],
+  "entries": [],
+  "unverified": [],
+  "scenarios": []
+}

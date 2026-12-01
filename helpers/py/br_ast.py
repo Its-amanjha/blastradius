@@ -112,6 +112,27 @@ def _string_items(node):
     return []
 
 
+def _literal_strings(node):
+    """String literals of a literally written sequence, or None when it is computed."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return [node.value]
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        out = []
+        for elt in node.elts:
+            items = _literal_strings(elt)
+            if items is None:
+                return None
+            out.extend(items)
+        return out
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = _literal_strings(node.left)
+        right = _literal_strings(node.right)
+        if left is None or right is None:
+            return None
+        return left + right
+    return None
+
+
 def _is_main_guard(test):
     def is_name(node):
         return isinstance(node, ast.Name) and node.id == "__name__"
@@ -271,6 +292,7 @@ class Collector(ast.NodeVisitor):
         self.dynamic = []
         self.dunder_all = []
         self.dunder_all_line = None
+        self.dunder_all_literal = None  # None: no __all__; True: written out; False: computed
         self.main_block = False
         self.main_block_line = None
         self._frames = []  # (kind, qualname): kind is "class" or "function"
@@ -542,7 +564,14 @@ class Collector(ast.NodeVisitor):
             if target.id == "__all__" and value is not None:
                 if self.dunder_all_line is None:
                     self.dunder_all_line = node.lineno
-                self.dunder_all.extend(_string_items(value))
+                literal = _literal_strings(value)
+                if literal is None:
+                    # `__all__ = mod.ALL` / a comprehension: the names are not in the source.
+                    self.dunder_all_literal = False
+                else:
+                    if self.dunder_all_literal is None:
+                        self.dunder_all_literal = True
+                    self.dunder_all.extend(literal)
             if isinstance(value, ast.Call):
                 callee = expr_text(value.func)
                 if callee is not None:
@@ -579,6 +608,7 @@ def collect(text, filename):
         "assigns": _sorted(collector.assigns),
         "dunderAll": list(collector.dunder_all),
         "dunderAllLine": collector.dunder_all_line,
+        "dunderAllLiteral": collector.dunder_all_literal,
         "mainBlock": collector.main_block,
         "mainBlockLine": collector.main_block_line,
         "dynamic": _sorted(collector.dynamic),
@@ -596,6 +626,7 @@ def empty_entry(file):
         "assigns": [],
         "dunderAll": [],
         "dunderAllLine": None,
+        "dunderAllLiteral": None,
         "mainBlock": False,
         "mainBlockLine": None,
         "dynamic": [],

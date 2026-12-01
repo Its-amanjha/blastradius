@@ -340,6 +340,14 @@ class DunderAndMainTests(unittest.TestCase):
         )
         self.assertEqual(facts["dunderAll"], ["a", "b", "c"])
 
+    def test_dunder_all_literal_flag(self):
+        # A written-out list or tuple can be read; a computed one cannot.
+        self.assertTrue(facts_of("__all__ = ['a']\n")["dunderAllLiteral"])
+        self.assertTrue(facts_of("__all__ = ('b',) + ('c',)\n")["dunderAllLiteral"])
+        self.assertFalse(facts_of("__all__ = [n for n in dir()]\n")["dunderAllLiteral"])
+        self.assertFalse(facts_of("__all__ = mod.ALL\n")["dunderAllLiteral"])
+        self.assertIsNone(facts_of("x = 1\n")["dunderAllLiteral"])
+
     def test_main_block(self):
         self.assertTrue(facts_of("if __name__ == '__main__':\n    main()\n")["mainBlock"])
         self.assertFalse(facts_of("if __name__ == 'x':\n    main()\n")["mainBlock"])
