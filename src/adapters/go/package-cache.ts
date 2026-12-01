@@ -8,7 +8,7 @@ const namespace = "go-package-scan@2";
 /** Reuse scans only when the package and its in-request dependency closure match. */
 export function scanPackages(exe: string, request: BrgoRequest, listed: GoListPackage[],
   hashes: ReadonlyMap<string, string>, cache: Cache, version: string, env: NodeJS.ProcessEnv,
-  digest: (value: unknown) => string): BrgoResponse {
+  digest: (value: unknown) => string, timeoutMs?: number): BrgoResponse {
   const inputs = new Map(request.packages.map(pkg => [pkg.importPath, pkg]));
   const imports = new Map(listed.map(pkg => [pkg.ImportPath,
     [...(pkg.Imports ?? []), ...(pkg.TestImports ?? []), ...(pkg.XTestImports ?? [])]]));
@@ -46,7 +46,7 @@ export function scanPackages(exe: string, request: BrgoRequest, listed: GoListPa
   }
   const result = scan.size ? callBrgo(exe, {
     ...request, packages: request.packages.filter(pkg => scan.has(pkg.importPath)),
-  }, env) : { helper: "brgo", version: 1, go: "", packages: [] };
+  }, env, timeoutMs) : { helper: "brgo", version: 1, go: "", packages: [] };
   const results = new Map(result.packages.map(pkg => [pkg.importPath, pkg]));
   for (const [id, key] of keys) {
     const pkg = results.get(id);

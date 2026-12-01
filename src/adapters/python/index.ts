@@ -114,6 +114,7 @@ export const pythonAdapter: Adapter = {
     const diffs = (ctx as AdapterContext & { diffs?: readonly FileDiff[] }).diffs ?? [];
     const loaded = loadFacts(toolchain, files, ctx, files.map((f) => f.path),
       ctx.historicalSources ?? historicalSources(diffs.filter(diff => diff.file.endsWith(".py"))));
+    if (ctx.analysisBudget?.exhausted && !loaded.facts.size) return { nodes: [], edges: [], unverified: [] };
     if (files.length > 0 && !files.some(file => loaded.facts.has(file.path))) {
       warnDegraded(ctx, `analysis helper failed (${loaded.error ?? "no output"})`);
       return sortDegraded(degradedModuleGraph(files, ctx.root));

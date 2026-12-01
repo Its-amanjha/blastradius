@@ -398,7 +398,7 @@ export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: G
       run.sourceKey = digest([key, files.map(file => [file.path, file.hash]).sort()]);
       if (!config.cacheable || key !== run.inventory) {
         const hit = config.cacheable ? run.cache.get("go-list@1", "workspace", key) as GoListResult | undefined : undefined;
-        const result = hit?.ok && Array.isArray(hit.packages) ? hit : goList(ctx.root, toolchain, env);
+        const result = hit?.ok && Array.isArray(hit.packages) ? hit : goList(ctx.root, toolchain, env, ctx.analysisBudget?.remaining(60_000));
         run.inventoryCacheable = config.cacheable && result.ok && !!result.module &&
           result.packages.length > 0 && !result.packages.some(pkg => pkg.Error);
         if (result !== hit && run.inventoryCacheable) {
@@ -409,7 +409,7 @@ export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: G
         run.inventory = key;
       }
     }
-    return run.listed ?? goList(ctx.root, toolchain, env);
+    return run.listed ?? goList(ctx.root, toolchain, env, ctx.analysisBudget?.remaining(60_000));
   }
   function binary(ctx: AdapterContext, toolchain: GoToolchain) {
     const run = state(ctx);
@@ -450,7 +450,7 @@ export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: G
     try {
       const result = scanPackages(exe, {
         root: ctx.root, modulePath: module.path, packages: packages.map(pkg => brgoInput(pkg, module.path)),
-      }, packages, fileHashes, run.cache, digest([helper, toolchain.version]), env, digest);
+      }, packages, fileHashes, run.cache, digest([helper, toolchain.version]), env, digest, ctx.analysisBudget?.remaining(120_000));
       return declarationsOf(result).filter(decl => texts.has(decl.file));
     } catch {
       return undefined;
@@ -505,8 +505,8 @@ export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: G
       ...(historical ? { sources: historical } : {}) };
     try {
       const response = !historical && hash && run.inventoryCacheable && run.fileHashes ?
-        scanPackages(exe, request, packages, run.fileHashes, run.cache, digest([hash, toolchain.version]), env, digest) :
-        callBrgo(exe, request, env);
+        scanPackages(exe, request, packages, run.fileHashes, run.cache, digest([hash, toolchain.version]), env, digest, ctx.analysisBudget?.remaining(120_000)) :
+        callBrgo(exe, request, env, ctx.analysisBudget?.remaining(120_000));
       const scanned = brgoGraph(ctx.root, response, packages, module);
       // A dynamic site in a package that cannot reach the change is noise: report only
       // sites inside this run's candidate files.
@@ -527,7 +527,8 @@ export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: G
       }
       return graph;
     } catch (error) {
-      ctx.warn(`brgo analysis failed: ${error instanceof Error ? error.message : String(error)}`);
+      if (ctx.analysisBudget && !ctx.analysisBudget.checkpoint()) ctx.analysisBudget.omit(candidates.map(file => file.path));
+      else ctx.warn(`brgo analysis failed: ${error instanceof Error ? error.message : String(error)}`);
       return emptyGraph();
     }
   }
@@ -555,10 +556,15 @@ export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: G
     async moduleGraph(files, ctx) {
       const goFiles = files.filter((file) => file.path.endsWith(".go"));
       const { toolchain } = toolchainFor(ctx);
-      if (!toolchain) return degradedGoGraph(ctx.root, goFiles, ctx.warn);
+      if (!toolchain) return degradedGoGraph(ctx.root, goFiles, ctx.warn, ctx.analysisBudget);
+      if (ctx.allSymbols && !readModule(ctx.root)) {
+        const graph = degradedGoGraph(ctx.root, goFiles, ctx.warn, ctx.analysisBudget);
+        ctx.warn("module cache cold; external packages not analysed");
+        return graph;
+      }
       const listed = listedFor(ctx, toolchain, goFiles);
       if (!listed.ok || !listed.module || listed.packages.length === 0) {
-        const graph = degradedGoGraph(ctx.root, goFiles, ctx.warn);
+        const graph = degradedGoGraph(ctx.root, goFiles, ctx.warn, ctx.analysisBudget);
         // Go is present but its inventory is empty (cold cache / old toolchain): keep the
         // graph and still report the reason instead of blaming a missing toolchain.
         ctx.warn("module cache cold; external packages not analysed");
@@ -581,7 +587,7 @@ export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: G
     },
     async resolveUses(targets, candidates, ctx) {
       const { toolchain } = toolchainFor(ctx);
-      if (!toolchain) return emptyGraph();
+      if (!toolchain || ctx.allSymbols && !readModule(ctx.root)) return emptyGraph();
       return symbolGraph(targets, candidates, ctx, toolchain);
     },
     async changedSymbols(diffs, ctx) {

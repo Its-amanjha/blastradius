@@ -105,13 +105,13 @@ export function listSourceKey(source: string): string {
 }
 
 /** Run `go list` in `root`. Never throws: a failure is returned for the degraded path. */
-export function goList(root: string, toolchain: GoToolchain, env: NodeJS.ProcessEnv = process.env): GoListResult {
+export function goList(root: string, toolchain: GoToolchain, env: NodeJS.ProcessEnv = process.env, timeoutMs = 60_000): GoListResult {
   const module = readModule(root);
   const began = performance.now();
   const result = run(
     toolchain.exe,
     ["list", "-e", `-json=${GO_LIST_FIELDS}`, "./..."],
-    { cwd: root, env: goEnv(env), timeoutMs: 60_000, maxBufferBytes: 128 * 1024 * 1024 },
+    { cwd: root, env: goEnv(env), timeoutMs, maxBufferBytes: 128 * 1024 * 1024 },
   );
   const ms = performance.now() - began;
   if (!result.ok) {

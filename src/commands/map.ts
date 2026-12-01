@@ -1,3 +1,5 @@
+import { once } from "node:events";
+import { analysisControls } from "./budget.js";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { Adapter, AdapterContext, FileDiff } from "../core/adapter.js";
@@ -36,13 +38,34 @@ function withAllDeclarations(adapter: Adapter): Adapter {
 
 export async function runMap(json: boolean): Promise<number> {
   const { report, graph } = await analyzeGraph({
+    ...analysisControls(), graphOnly: true,
     root: process.cwd(), mode: { kind: "map" }, runnerGateOpen: false,
   }, adapters.map(withAllDeclarations));
-  if (json) process.stdout.write(JSON.stringify({ ...graph, warnings: report.warnings }, null, 2) + "\n");
+  if (json) await writeGraph({ ...graph, warnings: report.warnings });
   else {
     process.stdout.write(`${graph.nodes.length} nodes, ${graph.edges.length} links\n`);
     for (const edge of graph.edges) process.stdout.write(`${edge.from} ${edge.kind} ${edge.to}\n`);
     for (const warning of report.warnings) process.stderr.write(warning + "\n");
   }
   return 0;
+}
+
+
+async function writeGraph(graph: Record<string, readonly unknown[]>): Promise<void> {
+  const write = async (text: string) => {
+    if (!process.stdout.write(text)) await once(process.stdout, "drain");
+  };
+  await write("{\n");
+  const properties = Object.entries(graph);
+  for (const [index, [key, entries]] of properties.entries()) {
+    let chunk = "  " + JSON.stringify(key) + ": [";
+    for (const [item, entry] of entries.entries()) {
+      const json = JSON.stringify(entry, null, 2).replaceAll("\n", "\n    ");
+      chunk += (item ? ",\n" : "\n") + "    " + json;
+      if (chunk.length > 64 * 1024) { await write(chunk); chunk = ""; }
+    }
+    chunk += (entries.length ? "\n  ]" : "]") + (index + 1 < properties.length ? ",\n" : "\n");
+    await write(chunk);
+  }
+  await write("}\n");
 }

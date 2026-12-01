@@ -3,6 +3,7 @@ import { getHeapStatistics, setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import path from "node:path";
 import ts from "typescript";
+import { BudgetExceeded } from "../../core/budget.js";
 import type { FileRef } from "../../core/adapter.js";
 import type { EdgeKind, EntryInfo, Graph, GraphEdge, GraphNode } from "../../core/model.js";
 import { isGraph, requestKey, semanticRefs, symbolNamespace, type CachedSymbols, type Inputs } from "./cached-state.js";
@@ -137,7 +138,10 @@ export class Symbols {
     let loaded = 0;
     return Object.assign(host, {
       getSourceFile: (...args: Parameters<ts.CompilerHost["getSourceFile"]>) => {
-        if (++loaded % 8 === 0 && collect(265 * MiB) > 300 * MiB && splittable) throw new SplitCompilation();
+        if (++loaded % 8 === 0) {
+          analysis.ctx.analysisBudget?.assertAvailable();
+          if (collect(265 * MiB) > 300 * MiB && splittable) throw new SplitCompilation();
+        }
         const key = this.barrels.fsKey(args[0]);
         const view = projected.get(key);
         if (view) return ts.createSourceFile(args[0], view.text, args[1], true);
@@ -187,6 +191,7 @@ export class Symbols {
     if (isGraph(hit)) return hit;
 
     const graph = await this.build(targets, candidates);
+    if (ctx.analysisBudget?.exhausted) return graph;
     // Keep recent frontier results bounded when one workspace is queried many ways.
     const keys = Object.keys(this.cachedResults);
     if (keys.length >= 8) delete this.cachedResults[keys[0]!];
@@ -201,7 +206,8 @@ export class Symbols {
 
   private async build(targets: string[], candidates: FileRef[]): Promise<Graph> {
     const { analysis } = this;
-    if (!this.guessFiles.size) {
+    const full = analysis.ctx.allSymbols === true;
+    if (!full && !this.guessFiles.size) {
       for (const [file, facts] of analysis.facts) {
         for (const name of facts.guessCalls) {
           const matching = this.guessFiles.get(name) ?? [];
@@ -222,6 +228,7 @@ export class Symbols {
       if (!matchingFiles) continue;
       const source = id.slice(0, hash);
       // A call in an importing file has import context and cannot be a name-only guess.
+      if (matchingFiles.length === 1 && matchingFiles[0] === source) continue;
       const reached = this.importers(source);
       for (const file of matchingFiles) {
         if (reached.has(file)) continue;
@@ -305,6 +312,17 @@ export class Symbols {
 
     const indexOf = (file: string) =>
       this.projects.get(analysis.projects.forFile(path.join(root, file)))?.files.get(file);
+    const fullNames = new Map<string, GraphNode[]>();
+    if (full) {
+      for (const file of files.keys()) for (const node of indexOf(file)?.nodes.values() ?? []) {
+        if (nodes.has(node.id) || node.file !== file) continue;
+        nodes.set(node.id, node);
+        if (!node.id.includes("#")) continue;
+        const list = fullNames.get(node.name) ?? [];
+        list.push(node);
+        fullNames.set(node.name, list);
+      }
+    }
     for (const file of [...new Set([...files.keys(), ...targetFiles])].sort()) {
       const indexed = indexOf(file);
       if (!indexed) continue;
@@ -312,14 +330,20 @@ export class Symbols {
         for (const [id, point] of indexed.entries) entries.set(id, point);
       }
       if (provided.has(file) || targetFiles.has(file)) {
-        for (const edge of indexed.edges) if (targetSet.has(edge.to)) add(edge, indexed);
+        for (const edge of indexed.edges) if (full || targetSet.has(edge.to)) add(edge, indexed);
       }
       // A virtual call may dispatch to any override of the method it named.
       for (const site of indexed.dispatch) {
         for (const item of overrides.get(site.base) ?? []) {
-          if (!targetSet.has(item.override) || item.override === site.from) continue;
+          if ((!full && !targetSet.has(item.override)) || item.override === site.from) continue;
           add({ from: site.from, to: item.override, kind: "calls", confidence: "inferred",
             file: site.file, line: site.line }, indexed);
+        }
+      }
+      if (full) for (const { name, from, line } of indexed.unresolved) {
+        for (const target of fullNames.get(name) ?? []) {
+          if (target.file === file || this.importers(target.file).has(file)) continue;
+          add({ from: from.id, to: target.id, kind: "calls", confidence: "name-match", file, line }, indexed);
         }
       }
       for (const id of guessed.get(file) ?? []) {
@@ -372,7 +396,7 @@ export class Symbols {
       }
     }
     // The dispatch sits in a file the run never listed; report it at the changed override.
-    for (const id of targetSet) {
+    for (const id of full ? nodes.keys() : targetSet) {
       for (const item of basesOf.get(id) ?? []) {
         if (!ambiguous(item.base) || announced.has(item.base)) continue;
         report({ base: item.base, file: item.file, line: item.line });
@@ -446,9 +470,11 @@ export class Symbols {
       else ordinary.push(file);
     }
     if (ordinary.length) batches.push(ordinary);
+    const budget = this.analysis.ctx.analysisBudget;
     for (let index = 0; index < batches.length; index++) {
       const batch = batches[index]!;
       try {
+        budget?.assertAvailable();
         const roots = new Set([...ambient, ...batch]);
         const projected = this.barrels.project(roots);
         if (batch.length > 1 && this.exceedsDependencyBudget(roots, projected)) throw new SplitCompilation();
@@ -471,6 +497,10 @@ export class Symbols {
         for (const [file, uses] of indexed.files) files.set(file, uses);
         for (const [id, entry] of indexed.publicEntries) publicEntries.set(id, entry);
       } catch (error) {
+        if (error instanceof BudgetExceeded) {
+          budget?.omit(batches.slice(index).flat());
+          break;
+        }
         if (!(error instanceof SplitCompilation) || batch.length === 1) throw error;
         const half = Math.ceil(batch.length / 2);
         batches.splice(index, 1, batch.slice(0, half), batch.slice(half));
@@ -529,6 +559,7 @@ export class Symbols {
     try {
       const publicEntries = this.publicEntries(program, checker, projected);
       for (const file of batch) {
+        this.analysis.ctx.analysisBudget?.assertAvailable();
         collect(280 * MiB);
         const source = program.getSourceFile(path.join(root, file));
         files.set(file, source ? this.index(source, file, checker) : {
@@ -569,6 +600,7 @@ export class Symbols {
     for (const id of reached) {
       for (const importer of reverse.get(id) ?? []) reached.add(importer);
     }
+    if (this.importerCache.size >= 32) this.importerCache.delete(this.importerCache.keys().next().value!);
     this.importerCache.set(file, reached);
     return reached;
   }
@@ -609,7 +641,7 @@ export class Symbols {
       const source = declaration.getSourceFile();
       if (!source) continue;
       const file = relativeFile(this.analysis.ctx.root, source.fileName);
-      if (!file || !claims(file)) continue;
+      if (!file || !claims(file) || this.analysis.ctx.allSymbols && !this.analysis.files.has(file)) continue;
       const decls = this.decls(source, file);
       const found = decls.get(declaration);
       if (found) return found.node;

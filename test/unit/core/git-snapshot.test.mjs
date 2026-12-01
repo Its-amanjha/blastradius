@@ -27,3 +27,20 @@ test("Git overlaps status and diff, then retries if the pinned HEAD moved", asyn
   assert.equal(commands.length, 3);
   assert.ok(commands[2].includes(newSha));
 });
+
+test("large warm diffs ask Git for literal paths from status, including both sides of a rename", async () => {
+  const sha = "a".repeat(40);
+  const calls = [];
+  const execute = Object.assign(() => { throw new Error("unexpected synchronous Git command"); }, {
+    async asynchronous(_root, args) {
+      calls.push(args);
+      const header = `# branch.oid ${sha}\0`;
+      const tracked = "1 .M N... 100644 100644 100644 aaa aaa some [name].ts\0";
+      const rename = "2 R. N... 100644 100644 100644 aaa aaa R100 new.ts\0old.ts\0";
+      return { ok: true, status: 0, stdout: args[0] === "status" ? header + tracked + rename : "", stderr: "" };
+    },
+  });
+  await workingChanges(".", sha, "HEAD", execute, false, true);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1].slice(-3), [":(literal)some [name].ts", ":(literal)new.ts", ":(literal)old.ts"]);
+});

@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Adapter, AdapterContext, FileDiff, FileRef, TestSelector } from "./adapter.js";
 import type { CoverageHit } from "../coverage/map.js";
+import { AnalysisBudget, type AnalysisLimits } from "./budget.js";
 import { Cache } from "./cache.js";
 import { FileStamps } from "./file-stamps.js";
 import { createGitRunner, headSha, isDirty, listFiles, repository, showFiles, workingChanges } from "./git.js";
@@ -17,6 +18,9 @@ export interface AnalyzeOptions {
   languages?: string[];
   runnerGateOpen: boolean;
   maxDepth?: number;
+  limits?: AnalysisLimits;
+  progress?: (line: string) => void;
+  graphOnly?: boolean;
 }
 
 const budget = 5000;
@@ -59,6 +63,13 @@ export async function analyze(opts: AnalyzeOptions, adapters?: readonly Adapter[
 export async function analyzeGraph(opts: AnalyzeOptions, adapters?: readonly Adapter[]):
   Promise<{ report: Report; graph: Graph }> {
   const start = performance.now();
+  const limit = new AnalysisBudget(start, opts.progress);
+  try { return await analyzeWithinBudget(opts, adapters, start, limit); }
+  finally { limit.close(); }
+}
+
+async function analyzeWithinBudget(opts: AnalyzeOptions, adapters: readonly Adapter[] | undefined,
+  start: number, limit: AnalysisBudget): Promise<{ report: Report; graph: Graph }> {
   // Real path: macOS temp folders are symlinks (/var -> /private/var) and Windows has 8.3 short
   // names (RUNNER~1). Git and the TypeScript compiler report real paths, so the root must match.
   const requested = realRoot(path.resolve(opts.root));
@@ -76,8 +87,9 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters?: readonly Ada
     localStamps.stamp(path.join(requested, item[0])) === item[1]);
   // A previous root lookup lets us start read-only Git work immediately. The
   // fresh lookup still verifies the root and the status query verifies HEAD.
-  const localChanges = head === null || typeof head === "string" && /^[a-f0-9]{40,64}$/.test(head)
-    ? workingChanges(requested, head, ref, git, preferStatus).then(result => ({ result }), error => ({ error }))
+  const narrowDiff = localCache.get("git-size@1", "worktree", requested) === "large";
+  const localChanges = !opts.graphOnly && (head === null || typeof head === "string" && /^[a-f0-9]{40,64}$/.test(head))
+    ? workingChanges(requested, head, ref, git, preferStatus, narrowDiff).then(result => ({ result }), error => ({ error }))
     : undefined;
   const preflight = localChanges && Array.isArray(warmPaths) && warmPaths.length <= budget * 2
     ? localStamps.prefetch(warmPaths.filter((file): file is string => typeof file === "string" && validFile(file))
@@ -90,7 +102,7 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters?: readonly Ada
   const repo = await lookup;
   if (!repo && opts.mode.kind === "changed") throw new Error("No Git repository found in the current directory.");
   const root = repo?.root ?? requested;
-  const changes = repo ? root === requested && localChanges ? localChanges.then(value => {
+  const changes = repo && !opts.graphOnly ? root === requested && localChanges ? localChanges.then(value => {
     if ("error" in value) throw value.error;
     return value.result;
   }) : workingChanges(root, repo.sha, ref, git) : undefined;
@@ -101,7 +113,7 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters?: readonly Ada
   const cache = root === requested ? localCache : Cache.load(cacheDir);
   const fileStamps = root === requested ? localStamps : new FileStamps();
   const ctx: AdapterContext & { diffs?: readonly FileDiff[] } = { root, cacheDir, cache, fileStamps,
-    runnerGateOpen: opts.runnerGateOpen, warn };
+    runnerGateOpen: opts.runnerGateOpen, warn, analysisBudget: limit };
   const issue = (adapter: Adapter, text: string): void => {
     const messages = issues.get(adapter.id) ?? new Set<string>();
     messages.add(text);
@@ -151,7 +163,7 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters?: readonly Ada
   if (state && root === requested && state.sha !== head) {
     cache.set("git-location@1", "head", requested, state.sha);
   }
-  const dirty = !!repo && (state?.dirty ?? isDirty(root, git));
+  const dirty = !opts.graphOnly && !!repo && (state?.dirty ?? isDirty(root, git));
   const diffs = rawDiffs.filter(diff => !diff.file.startsWith(".blastradius/"));
   ctx.diffs = diffs;
   if (preflight && root === requested) {
@@ -165,7 +177,7 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters?: readonly Ada
   const enabled = opts.mode.kind === "changed"
     ? chosen.filter(adapter => diffs.some(diff => canClaim(adapter, diff.file)))
     : chosen;
-  const runnerModule = opts.mode.kind !== "changed" || diffs.length || opts.runnerGateOpen
+  const runnerModule = opts.mode.kind === "uses" || diffs.length || opts.runnerGateOpen
     ? loadRunners().then(result => ({ result }), error => ({ error }))
     : undefined;
   const revision = opts.mode.kind === "changed" && opts.mode.ref === "HEAD" ? state?.sha : undefined;
@@ -204,18 +216,51 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters?: readonly Ada
   const owners = new Map(projectFiles.paths.map(file =>
     [file, chosen.find(adapter => canClaim(adapter, file))]));
   const enabledSet = new Set(enabled);
-  const claimed = projectFiles.paths.filter(file => {
+  let claimed = projectFiles.paths.filter(file => {
     const owner = owners.get(file);
     return owner && enabledSet.has(owner);
   });
-  await fileStamps.prefetch(claimed.map(file => path.join(root, file)));
-  await prefetchHashes(root, claimed, cache, fileStamps);
+  limit.configure(opts.mode.kind, projectFiles.paths.length, opts.limits ?? {});
+  const large = projectFiles.paths.length >= 10_000;
+  if (large && !narrowDiff) cache.set("git-size@1", "worktree", root, "large");
+  const maxFiles = opts.limits?.files ?? (large ? opts.mode.kind === "changed" ? 1500 :
+    opts.mode.kind === "map" ? 10_000 : undefined : undefined);
+  if (maxFiles !== undefined && claimed.length > maxFiles) {
+    const touched = new Set(diffs.map(diff => diff.file));
+    if (opts.limits?.files === undefined) claimed = prioritizedFiles(claimed, touched);
+    else claimed = [...claimed.filter(file => touched.has(file)), ...claimed.filter(file => !touched.has(file))];
+    limit.omit(claimed.slice(Math.max(maxFiles, touched.size)), "file limit");
+    claimed = claimed.slice(0, Math.max(maxFiles, touched.size));
+  }
+  limit.checkpoint(10);
+  if (large && maxFiles !== undefined) {
+    // Reserve time for module and symbol analysis on the files already read.
+    const sliceMs = opts.mode.kind === "map" ? 20_000 : 6000;
+    const cutoff = performance.now() + Math.floor(limit.remaining(sliceMs * 2) / 2);
+    let offset = 0;
+    while (offset < claimed.length && limit.checkpoint() && performance.now() < cutoff) {
+      const batch = claimed.slice(offset, offset + 128);
+      await fileStamps.prefetch(batch.map(file => path.join(root, file)));
+      await prefetchHashes(root, batch, cache, fileStamps);
+      offset += batch.length;
+    }
+    if (offset < claimed.length) {
+      limit.omit(claimed.slice(offset), "discovery time limit");
+      claimed = claimed.slice(0, offset);
+    }
+  } else {
+    await fileStamps.prefetch(claimed.map(file => path.join(root, file)));
+    await prefetchHashes(root, claimed, cache, fileStamps);
+  }
+  ctx.allSymbols = opts.mode.kind === "map" && (large || claimed.length > 256);
+  const allowed = maxFiles === undefined ? undefined : new Set(claimed);
   const discovery = discover(root, enabled.map(adapter => ({
-    ...adapter, claims: file => owners.get(file) === adapter,
+    ...adapter, claims: file => owners.get(file) === adapter && (!allowed || allowed.has(file)),
   })), { cache, stamps: fileStamps, inventory: projectFiles });
   if (enabled.some(adapter => discovery.byAdapter.get(adapter.id)?.length)) {
     try { mkdirSync(cacheDir, { recursive: true }); } catch { /* caching is best effort */ }
   }
+  limit.checkpoint(25);
   const changed: ChangedSymbol[] = [];
   for (const adapter of enabled) {
     const files = discovery.byAdapter.get(adapter.id) ?? [];
@@ -225,7 +270,8 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters?: readonly Ada
     if (capabilities?.degradedReason || capabilities?.available === false) {
       issue(adapter, capabilities.degradedReason ?? "adapter unavailable");
     }
-    const modules = await safely(adapter, () => adapter.moduleGraph(files, ctx));
+    const modules = limit.checkpoint() ? await safely(adapter, () => adapter.moduleGraph(files, ctx)) : undefined;
+    if (!modules && !limit.checkpoint()) limit.omit(files.map(file => file.path));
     if (modules) {
       merge(modules);
       const selector = await safely(adapter, () => adapter.testSelector(ctx));
@@ -279,7 +325,7 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters?: readonly Ada
   const changedFiles = [...new Set(opts.mode.kind === "changed" ? diffs.map(diff => diff.file) :
     changed.map(node => node.file))].filter(validFile).sort(compareStrings);
   const changedNodes = changed.filter(node => validFile(node.file));
-  const inventory = full ? await declarations(active, ctx, cache, safely) : [];
+  const inventory = full && !ctx.allSymbols ? await declarations(active, ctx, cache, safely) : [];
   const seeds = full ? inventory : changed;
   for (const symbol of seeds) {
     if (nodes.has(symbol.id) || !validFile(symbol.file)) continue;
@@ -312,6 +358,7 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters?: readonly Ada
       historical.set(adapter, { ctx: oldCtx, files: oldFiles });
     }
   }
+  limit.checkpoint(45);
   const candidatePaths = new Set(changedFiles);
   for (const diff of diffs) if (diff.oldFile) candidatePaths.add(diff.oldFile);
   if (full) {
@@ -342,10 +389,11 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters?: readonly Ada
   let frontier = starts;
   let traversal: ReturnType<typeof reverseBfs> = { reached: [], truncated: false };
   const queried = new Set<string>();
-  for (let hop = 1; hop <= (full ? 1 : depth) && frontier.length; hop++) {
+  for (let hop = 1; hop <= (full ? 1 : depth) && (frontier.length || ctx.allSymbols); hop++) {
     for (const item of candidates) {
       const ids = frontier.filter(id => nodes.get(id)?.language === item.adapter.id);
-      if (!ids.length) continue;
+      if (!ids.length && !ctx.allSymbols) continue;
+      if (!limit.checkpoint()) { limit.omit(item.files.map(file => file.path)); continue; }
       if (item.files.length) {
         const uses = await safely(item.adapter, () => item.adapter.resolveUses(ids, item.files, ctx));
         if (uses) merge(uses);
@@ -370,17 +418,22 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters?: readonly Ada
   if (paths.length <= budget * 2 && JSON.stringify(paths) !== JSON.stringify(warmPaths)) {
     cache.set("analysis-paths@1", "prefetch", root, paths);
   }
+  limit.checkpoint(90);
   cache.save();
+  const partialWarning = limit.warning();
+  if (partialWarning) warnings.add(partialWarning);
   for (const [language, messages] of issues) warn(`${language}: ${[...messages].join("; ")}`);
   graph.nodes = [...nodes.values()].sort((a, b) => compareStrings(a.id, b.id));
   graph.edges = graph.nodes.flatMap(node => store.incoming(node.id)).filter(edge => nodes.has(edge.from));
   graph.unverified = store.unverified().filter(site => candidatePaths.has(site.file));
-  const rankedStore = new GraphStore();
-  rankedStore.add(graph);
+
   const isTestNode = (node: GraphNode): boolean =>
     !!node.isTest || node.kind === "test" || !!active.find(item => item.adapter.id === node.language)
       ?.selector?.isTestFile(node.file);
-  const ranked = rankAffected({ store: rankedStore, changed, reached: traversal.reached, isTestNode });
+  const rankedStore = new GraphStore();
+  if (traversal.reached.length) rankedStore.add(graph);
+  const ranked = traversal.reached.length ? rankAffected({ store: rankedStore, changed, reached: traversal.reached, isTestNode }) :
+    { affected: [], graphTests: [] };
   const represented = new Set(owners.values());
   const languages = chosen.filter(adapter => enabledSet.has(adapter)
     ? discovery.byAdapter.get(adapter.id)?.length : represented.has(adapter)).map(adapter => adapter.id).sort(compareStrings);
@@ -392,7 +445,8 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters?: readonly Ada
     existsSync(path.join(cacheDir, "coverage-map.json"))
     ? (await import("../coverage/map.js")).selectCoverage(root, diffs, new Set(chosen.map(adapter => adapter.id)), warn)
     : undefined;
-  const selected = runners ? await runners.selectTests({
+  const selected = runners && (!limit.exhausted || ranked.graphTests.length || coverage?.length || opts.runnerGateOpen)
+    ? await runners.selectTests({
     root, candidates: ranked.graphTests, coverage, changedFiles, languages: languages.filter(language =>
       active.some(item => item.adapter.id === language)), ctx,
   }) : { tests: [], testsTotal: active.reduce((total, item) =>
@@ -402,7 +456,7 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters?: readonly Ada
   if (!runners && (ranked.graphTests.length || opts.runnerGateOpen)) warn("Test selection and execution are unavailable.");
 
   const report: Report = {
-    tool: "blastradius", version, source: { root, sha: state ? state.sha : repo ? headSha(root, git) : null,
+    tool: "blastradius", version, source: { root, sha: state ? state.sha : opts.graphOnly ? repo?.sha ?? null : repo ? headSha(root, git) : null,
       dirty, ref: opts.mode.kind === "changed" ? opts.mode.ref : "HEAD", languages },
     changedFiles, changed: changedNodes,
     affected: ranked.affected.filter(node => nodes.has(node.id) && validFile(node.file)),
@@ -413,7 +467,7 @@ export async function analyzeGraph(opts: AnalyzeOptions, adapters?: readonly Ada
       testsTotal: selected.testsTotal, testsTotalSource: selected.testsTotalSource },
   };
   // `unverified` is narrowed last: it depends on what the run actually reached.
-  report.unverified = filterUnverified(report, graph).map(({ file, line, reason, language }) =>
+  report.unverified = (full ? [] : filterUnverified(report, graph)).map(({ file, line, reason, language }) =>
     ({ file, line, reason: clean(reason, root), language }));
   return { report, graph };
 }
@@ -475,6 +529,7 @@ async function declarations(
   for (const { adapter, files } of active) {
     const namespace = adapter.id + "@pipeline-declarations-1";
     for (const file of files) {
+      if (ctx.analysisBudget && !ctx.analysisBudget.checkpoint()) { ctx.analysisBudget.omit([file.path]); continue; }
       const cached = cache.get(namespace, file.path, file.hash) as ChangedSymbol[] | undefined;
       if (cached) {
         inventory.push(...cached);
@@ -492,6 +547,21 @@ async function declarations(
     cache.prune(namespace, files.map(file => file.path));
   }
   return inventory;
+}
+
+function prioritizedFiles(files: string[], touched: ReadonlySet<string>): string[] {
+  const folders = new Set([...touched].map(file => path.posix.dirname(file)));
+  const areas = new Set([...touched].map(file => file.split("/", 1)[0]));
+  const groups: string[][] = [[], [], [], [], [], []];
+  for (const file of files) {
+    const parts = file.split("/");
+    const secondary = parts.some(part => /^(?:deps|vendor|third_party|fixtures?|testdata|generated|dist)$/i.test(part));
+    const test = parts.some(part => /^(?:test|tests|__tests__|spec|examples?|benchmark)$/i.test(part));
+    const index = touched.has(file) ? 0 : folders.has(path.posix.dirname(file)) ? 1 :
+      secondary ? 5 : areas.has(parts[0]!) ? 2 : test ? 4 : 3;
+    groups[index]!.push(file);
+  }
+  return groups.flat();
 }
 
 function validFile(file: string): boolean {

@@ -196,11 +196,12 @@ export function callBrgo(
   exe: string,
   request: BrgoRequest,
   env: NodeJS.ProcessEnv = process.env,
+  timeoutMs = 120_000,
 ): BrgoResponse {
   const result = run(exe, [], {
     input: JSON.stringify(request),
     env: goEnv(env),
-    timeoutMs: 120_000,
+    timeoutMs,
     maxBufferBytes: 128 * 1024 * 1024,
   });
   if (!result.ok) {

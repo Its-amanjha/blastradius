@@ -83,7 +83,11 @@ export class Analysis {
     const candidates = [...files].filter(file => claims(file.path)).sort((a, b) => a.path.localeCompare(b.path));
     const edges: GraphEdge[] = [];
     const unverified: Unverified[] = [];
-    for (const file of candidates) {
+    for (const [index, file] of candidates.entries()) {
+      if (index % 64 === 0 && this.ctx.analysisBudget && !this.ctx.analysisBudget.checkpoint()) {
+        this.ctx.analysisBudget.omit(candidates.splice(index).map(ref => ref.path));
+        break;
+      }
       this.files.set(file.path, file);
       this.sources.add(path.resolve(file.abs));
       const cached = cache.get(namespace, file.path, file.hash) as Facts | undefined;
@@ -125,7 +129,11 @@ export class Analysis {
     }
 
     const packages = new Map<string, Manifest>();
-    for (const file of candidates) {
+    for (const [index, file] of candidates.entries()) {
+      if (index % 64 === 0 && this.ctx.analysisBudget && !this.ctx.analysisBudget.checkpoint()) {
+        this.ctx.analysisBudget.omit(candidates.slice(index).map(ref => ref.path));
+        break;
+      }
       const pkg = this.packageFor(file.path);
       if (pkg) packages.set(pkg.dir, pkg.manifest);
       const facts = this.facts.get(file.path)!;
@@ -150,7 +158,7 @@ export class Analysis {
     for (const [dir, manifest] of packages) this.packageEntries(dir, manifest);
     const graph = sortGraph({ nodes: [...this.fileNodes.values()], edges, unverified });
     this.setSymbolKey(graph);
-    cache.set(moduleNamespace, "workspace", moduleKey, {
+    if (!this.ctx.analysisBudget?.exhausted) cache.set(moduleNamespace, "workspace", moduleKey, {
       graph, publicFiles: [...this.publicFiles], warnings: [...this.warnings], inputs: this.inputs.snapshot(),
       contentInputs: [...this.inputs.contentInputs],
     } satisfies CachedModules);

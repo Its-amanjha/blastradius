@@ -168,12 +168,13 @@ export function runHelper(
   root: string,
   paths: string[],
   sources?: Record<string, string>,
+  timeoutMs = 120_000,
 ): HelperResult {
   const payload: Record<string, unknown> = { root, files: paths };
   if (sources && Object.keys(sources).length > 0) payload.sources = sources;
   const result = run(toolchain.exe, [...toolchain.prefix, "-I", "-S", HELPER_PATH], {
     input: JSON.stringify(payload),
-    timeoutMs: 120_000,
+    timeoutMs,
   });
   if (!result.ok) {
     return { ok: false, files: [], error: (result.error ?? result.stderr.trim()) || `exit ${result.status}` };
@@ -245,7 +246,11 @@ export function loadFacts(
   let error: string | null = null;
   if (misses.length > 0) {
     const result = runHelper(toolchain, ctx.root, misses.map((ref) => ref.path),
-      Object.fromEntries(misses.filter(ref => Object.hasOwn(sources, ref.path)).map(ref => [ref.path, sources[ref.path]!])));
+      Object.fromEntries(misses.filter(ref => Object.hasOwn(sources, ref.path)).map(ref => [ref.path, sources[ref.path]!])),
+      ctx.analysisBudget?.remaining(120_000));
+    if (!result.ok && ctx.analysisBudget && !ctx.analysisBudget.checkpoint()) {
+      ctx.analysisBudget.omit(misses.map(ref => ref.path));
+    }
     if (!result.ok) {
       error = result.error ?? "helper failed";
       failed.push(...misses);

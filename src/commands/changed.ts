@@ -1,3 +1,4 @@
+import { analysisControls } from "./budget.js";
 import { analyzeCommand, display } from "./output.js";
 
 export interface ChangedOptions {
@@ -19,6 +20,7 @@ export async function runChanged(options: ChangedOptions): Promise<number> {
   const failOn = options.failOn ?? "none";
   if (!["none", "med", "high"].includes(failOn)) throw new Error("--fail-on must be none, med or high.");
   const report = await display(analyzeCommand({
+    ...analysisControls(),
     mode: { kind: "changed", ref: options.since ?? "HEAD" },
     languages: language ? [language] : undefined,
     runnerGateOpen: options.runnerAssist === true,

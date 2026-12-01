@@ -1,3 +1,4 @@
+import type { AnalysisBudget } from "./budget.js";
 import type { Cache } from "./cache.js";
 import type { FileStamps } from "./file-stamps.js";
 import type { ChangedSymbol, Graph, Language, NodeId } from "./model.js";
@@ -21,6 +22,8 @@ export interface AdapterContext {
   /** Shared by the analysis stages for this run. */
   cache?: Cache;
   fileStamps?: FileStamps;
+  analysisBudget?: AnalysisBudget;
+  allSymbols?: boolean;
   /** Source overrides when reconstructing dependencies at the comparison revision. */
   historicalSources?: Readonly<Record<string, string>>;
   historicalExcluded?: ReadonlySet<string>;

@@ -1,3 +1,4 @@
+import type { AnalysisBudget } from "../../core/budget.js";
 /**
  * Degraded Go analysis: no `go`, no helper, no process spawn.
  * Reads source text only; produces package/file nodes, inferred `imports`
@@ -60,7 +61,7 @@ function declaredNames(text: string): Set<string> {
 }
 
 /** Build the parse-only graph for the given Go files. */
-export function degradedGoGraph(root: string, files: FileRef[], warn: (message: string) => void): Graph {
+export function degradedGoGraph(root: string, files: FileRef[], warn: (message: string) => void, budget?: AnalysisBudget): Graph {
   const module = readModule(root);
   const modulePath = module?.path ?? "";
   const nodes: GraphNode[] = [];
@@ -74,7 +75,11 @@ export function degradedGoGraph(root: string, files: FileRef[], warn: (message: 
   }
 
   const byDir = new Map<string, FileRef[]>();
-  for (const file of files) {
+  for (const [index, file] of files.entries()) {
+    if (index % 64 === 0 && budget && !budget.checkpoint()) {
+      budget.omit(files.slice(index).map(item => item.path));
+      break;
+    }
     if (!file.path.endsWith(".go")) continue;
     const dir = path.posix.dirname(file.path);
     const dirFiles = byDir.get(dir) ?? [];
@@ -97,10 +102,17 @@ export function degradedGoGraph(root: string, files: FileRef[], warn: (message: 
   }
 
   for (const [dir, dirFiles] of byDir) {
+    if (budget && !budget.checkpoint()) {
+      budget.omit(dirFiles.map(file => file.path));
+      continue;
+    }
     for (const file of dirFiles) {
       const text = texts.get(file.path) ?? "";
+      const alias = new Map<string, string>();
       for (const imp of scanImports(text, file.path)) {
         const targetDir = importToDir.get(imp.path);
+        const name = imp.alias ?? path.posix.basename(imp.path);
+        if (targetDir !== undefined) alias.set(name, imp.path);
         if (targetDir === undefined || targetDir === dir) continue;
         edges.push({
           from: packageId(dir),
@@ -111,11 +123,7 @@ export function degradedGoGraph(root: string, files: FileRef[], warn: (message: 
           line: imp.line,
         });
       }
-      const alias = new Map<string, string>();
-      for (const imp of scanImports(text, file.path)) {
-        const key = imp.alias ?? path.posix.basename(imp.path);
-        if (importToDir.has(imp.path)) alias.set(key, imp.path);
-      }
+      if (!alias.size) continue;
       for (const match of text.matchAll(/\b([A-Za-z_]\w*)\.([A-Za-z_]\w*)\s*\(/g)) {
         const targetImport = alias.get(match[1] ?? "");
         if (!targetImport) continue;

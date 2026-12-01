@@ -85,9 +85,10 @@ export function diffAgainst(root: string, ref = "HEAD", state?: WorkingTree, exe
   return collectDiff(root, base, execute(root, diffArgs(base)), state?.untracked ?? untrackedFiles(root, execute));
 }
 
-function diffArgs(base: string): string[] {
+function diffArgs(base: string, paths?: readonly string[]): string[] {
   return ["diff", "-U0", "--no-ext-diff", "--no-textconv", "--no-color", "--ignore-cr-at-eol", "-M",
-    "--src-prefix=a/", "--dst-prefix=b/", "--relative", base, "--", "."];
+    "--src-prefix=a/", "--dst-prefix=b/", "--relative", base, "--",
+    ...(paths ? paths.map(file => ":(literal)" + file) : ["."])];
 }
 
 function collectDiff(root: string, base: string, r: RunResult, untracked: string[]): FileDiff[] {
@@ -121,6 +122,7 @@ interface WorkingTree {
   sha: string | null;
   dirty: boolean;
   untracked: string[];
+  trackedChanges?: string[];
 }
 
 /** One status query supplies the revision, dirty flag and untracked inventory. */
@@ -135,6 +137,8 @@ function parseWorkingTree(result: RunResult): WorkingTree | undefined {
   let sha: string | null = null;
   let dirty = false;
   const untracked: string[] = [];
+  const trackedChanges: string[] = [];
+  let complete = true;
   const entries = splitZ(result.stdout);
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i]!;
@@ -148,23 +152,35 @@ function parseWorkingTree(result: RunResult): WorkingTree | undefined {
       dirty = true;
     } else if (!entry.startsWith("# ")) {
       dirty = true;
-      if (entry.startsWith("2 ")) i++; // A rename has a second NUL-delimited pathname.
+      const file = /^(?:1 (?:\S+ ){7}|2 (?:\S+ ){8}|u (?:\S+ ){9})([\s\S]+)$/.exec(entry)?.[1];
+      if (file) trackedChanges.push(file);
+      else complete = false;
+      if (entry.startsWith("2 ")) {
+        const previous = entries[++i];
+        if (previous) trackedChanges.push(previous);
+        else complete = false;
+      }
     }
   }
-  return { sha, dirty, untracked };
+  return { sha, dirty, untracked, ...(complete && dirty ? { trackedChanges } : {}) };
 }
 
 /** Pin the default diff before overlapping the status and diff processes. */
 export async function workingChanges(root: string, sha: string | null, ref: string | undefined,
-  execute: ReturnType<typeof createGitRunner>, preferStatus = false): Promise<{ state?: WorkingTree; diffs: FileDiff[] }> {
+  execute: ReturnType<typeof createGitRunner>, preferStatus = false, narrowDiff = false): Promise<{ state?: WorkingTree; diffs: FileDiff[] }> {
   const status = execute.asynchronous(root, statusArgs);
   if (ref === undefined) return { state: parseWorkingTree(await status), diffs: [] };
   const base = ref === "HEAD" ? sha ?? EMPTY_TREE : ref;
-  if (preferStatus && ref === "HEAD") {
+  if ((preferStatus || narrowDiff) && ref === "HEAD") {
     const state = parseWorkingTree(await status);
     if (state && !state.dirty) return { state, diffs: [] };
     const observed = state ? state.sha ?? EMPTY_TREE : base;
-    return { state, diffs: collectDiff(root, observed, await execute.asynchronous(root, diffArgs(observed)),
+    const paths = narrowDiff ? state?.trackedChanges : undefined;
+    const bounded = paths && paths.reduce((length, file) => length + file.length + 12, 0) < 12_000 ? paths : undefined;
+    const raw = bounded?.length === 0
+      ? { ok: true, status: 0, stdout: "", stderr: "" }
+      : await execute.asynchronous(root, diffArgs(observed, bounded));
+    return { state, diffs: collectDiff(root, observed, raw,
       state?.untracked ?? untrackedFiles(root, execute)) };
   }
   const [rawStatus, rawDiff] = await Promise.all([status, execute.asynchronous(root, diffArgs(base))]);
