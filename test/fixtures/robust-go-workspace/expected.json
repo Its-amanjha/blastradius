@@ -1,0 +1,78 @@
+{
+  "fixture": "robust-go-workspace",
+  "language": "go",
+  "covers": [
+    "module layout: go.work with two modules",
+    "cross-module import resolved by module path",
+    "cross-module call resolved by go/types"
+  ],
+  "nodes": [
+    {
+      "id": "moda/a.go",
+      "kind": "file"
+    },
+    {
+      "id": "moda/a.go#A",
+      "kind": "function",
+      "exported": true
+    },
+    {
+      "id": "modb/b.go",
+      "kind": "file"
+    },
+    {
+      "id": "modb/b.go#B",
+      "kind": "function",
+      "exported": true
+    },
+    {
+      "id": "pkg:moda",
+      "kind": "package"
+    },
+    {
+      "id": "pkg:modb",
+      "kind": "package"
+    }
+  ],
+  "edges": [
+    {
+      "from": "modb/b.go#B",
+      "to": "moda/a.go#A",
+      "kind": "calls",
+      "confidence": "resolved"
+    },
+    {
+      "from": "pkg:modb",
+      "to": "pkg:moda",
+      "kind": "imports",
+      "confidence": "resolved"
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "change A body",
+      "change": {
+        "file": "moda/a.go",
+        "symbol": "A",
+        "changeType": "body"
+      },
+      "changed": [
+        "moda/a.go#A"
+      ],
+      "affected": [
+        {
+          "id": "modb/b.go#B",
+          "distance": 1,
+          "risk": "med"
+        },
+        {
+          "id": "pkg:modb",
+          "distance": 1,
+          "risk": "med"
+        }
+      ],
+      "tests": []
+    }
+  ],
+  "entries": []
+}

@@ -1,9 +1,10 @@
 import path from "node:path";
 import type { AdapterContext } from "../core/adapter.js";
-import { discover } from "../core/discover.js";
+import { discover, listProjectFiles } from "../core/discover.js";
 import { repoRoot } from "../core/git.js";
 import { runCommand } from "../core/proc.js";
 import { adapters } from "../registry.js";
+import { describeGoLayout } from "../adapters/go/index.js";
 
 /**
  * `br doctor [path]`: the detected environment plus per-language file counts.
@@ -44,6 +45,18 @@ export async function runDoctor(target?: string): Promise<number> {
   const counts = adapters.map((a) => [a.id, d.byAdapter.get(a.id)?.length ?? 0] as const);
   const all = [...counts, ["other", d.unclaimed] as const];
 
+  // Go module layout: which go.mod files (if any) the analysis will use, and where.
+  const goFiles = d.byAdapter.get("go")?.length ?? 0;
+  const goLayout = goFiles > 0 ? describeGoLayout(root, process.env, listProjectFiles(root).paths) : null;
+  const layoutLines = goLayout === null ? [] : goLayout.kind === "none"
+    ? ["  go modules  none found; Go files are matched by directory name (inferred)"]
+    : [
+      `  go modules  ${goLayout.modules.length} module${goLayout.modules.length === 1 ? "" : "s"}` +
+        (goLayout.kind === "workspace" ? " from go.work" : ""),
+      ...goLayout.lines.map((line) => `              ${line}`),
+      ...(goLayout.skipped > 0 ? [`              (+${goLayout.skipped} further go.mod files not analysed)`] : []),
+    ];
+
   const w = Math.max(...rows.map((r) => r.name.length), ...all.map(([n]) => n.length));
   const out = [
     "blastradius doctor",
@@ -54,6 +67,7 @@ export async function runDoctor(target?: string): Promise<number> {
     `project  ${root}`,
     `  ${repo ? "git work tree (files from git, .gitignore respected)" : "not a git repository (files from a filesystem walk)"}`,
     ...all.map(([n, c]) => `  ${n.padEnd(w)}  ${c} file${c === 1 ? "" : "s"}`),
+    ...layoutLines,
     "",
   ];
   process.stdout.write(out.join("\n"));

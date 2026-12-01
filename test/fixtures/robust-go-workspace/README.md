@@ -1,8 +1,11 @@
-# robust-go-workspace — a `go.work` repository is not analysed at all
+# robust-go-workspace — a `go.work` repository is analysed as one workspace
 
-**Reproduces:** when the repository root is a Go workspace (`go.work`) instead of a module,
-`br map` returns files and packages but **0 edges**, and every change reports an empty blast
-radius. Observed on a 1,518-file Go workspace repository (etcd, `go.work` at the root).
+**Regression fixture for:** a repository whose root is a Go workspace (`go.work`) used to be
+analysed as "no module": every change reported 0 symbols and 0 links while the warning blamed a
+missing toolchain. The workspace `use` list is the module set now.
+
+Observed originally on a 1,518-file Go workspace repository (etcd): `br map` covered only the
+root module (`imports: 2`), and most cross-module edges were missing.
 
 ## Layout
 
@@ -10,6 +13,7 @@ radius. Observed on a 1,518-file Go workspace repository (etcd, `go.work` at the
 go.work           use (./moda ./modb)
 moda/go.mod       module example.com/moda   + a.go (package a, func A)
 modb/go.mod       module example.com/modb   + b.go (package b, imports example.com/moda)
+expected.json     the exact graph this fixture must produce
 ```
 
 ## How to reproduce
@@ -18,67 +22,47 @@ modb/go.mod       module example.com/modb   + b.go (package b, imports example.c
 cp -r test/fixtures/robust-go-workspace /tmp/go-workspace && cd /tmp/go-workspace
 git init -q && git add -A && git -c user.name=x -c user.email=x@y commit -qm fixture
 
-go list ./...     # what the adapter runs; fails at a workspace root
+br doctor                          # 2 modules from go.work, with their paths
 br map --json
 sed -i 's/return 1/return 2/' moda/a.go
-br changed --json
+br changed
 ```
 
-## Expected
+## Expected (and actual)
 
-`go list ./...` cannot answer at the workspace root (see below), so the adapter should walk the
-modules listed in `go.work` — or, at minimum, fall back to the parse-only graph that it already
-uses elsewhere and report `pkg:modb imports pkg:moda` as `inferred`. Instead the fallback sees no
-root `go.mod`, derives an empty module path, matches no import, and produces nothing.
-
-## Actual
+`br doctor` lists the modules the analysis will use:
 
 ```
-$ GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-mod=readonly go list ./...
-pattern ./...: directory prefix . does not contain modules listed in go.work or their selected dependencies
+  go modules  2 modules from go.work
+              moda (example.com/moda)
+              modb (example.com/modb)
 ```
 
-`br map --json`:
+`br map --json` links the two modules with no warning:
 
-```json
-{
-  "nodes": ["moda/a.go", "modb/b.go", "pkg:moda", "pkg:modb"],
-  "edges": [],
-  "unverified": [],
-  "warnings": [
-    "go unavailable; parse-only fallback (inferred imports, name-match calls)",
-    "module cache cold; external packages not analysed"
-  ]
-}
+```
+nodes 6 edges 2
+  modb/b.go#B calls moda/a.go#A resolved
+  pkg:modb imports pkg:moda resolved
+warnings []
 ```
 
-`br changed --json` after editing `moda/a.go`:
-
-```json
-{
-  "changed": ["moda/a.go"],
-  "affected": [],
-  "stats": { "files": 5, "symbols": 0, "links": 0, "ms": 350, "testsTotal": 0, "testsTotalSource": "glob" },
-  "warnings": [
-    "go unavailable; parse-only fallback (inferred imports, name-match calls)",
-    "module cache cold; external packages not analysed"
-  ]
-}
-```
+`br changed` after editing `moda/a.go`:
 
 ```
 1 file changed since HEAD
   moda/a.go
 
-Blast radius: 0 symbols across 0 files   [go]
+Blast radius: 2 symbols across 2 files   [go]
+
+  MED  modb  modb:1       package of the affected symbol B
+  MED  B()   modb/b.go:5  calls A
 
 Tests to run: 0 of 0
 
 Can't prove (0)
 ```
 
-## Why it matters
-
-`go.work` is the standard layout for multi-module Go repositories. On them the tool degrades to
-"no links anywhere" while still exiting 0 and printing an environment warning that says Go is
-unavailable, although `go version` and `br doctor` both succeed.
+`test/unit/adapter-go/workspace.test.mjs` asserts these nodes and edges from `expected.json`,
+that the changed symbol reaches `modb/b.go#B`, and that a third module with an undownloadable
+dependency still links the workspace offline (empty `GOMODCACHE`, `GOPROXY=off`).

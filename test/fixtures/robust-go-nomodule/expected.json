@@ -1,0 +1,80 @@
+{
+  "fixture": "robust-go-nomodule",
+  "language": "go",
+  "covers": [
+    "module layout: no go.mod anywhere",
+    "imports matched by directory suffix (inferred)",
+    "calls matched by import alias (name-match)",
+    "an honest warning instead of 0 links without a reason"
+  ],
+  "nodes": [
+    {
+      "id": "go/a/a.go",
+      "kind": "file"
+    },
+    {
+      "id": "go/a/a.go#A",
+      "kind": "function"
+    },
+    {
+      "id": "go/b/b.go",
+      "kind": "file"
+    },
+    {
+      "id": "pkg:go/a",
+      "kind": "package"
+    },
+    {
+      "id": "pkg:go/b",
+      "kind": "package"
+    }
+  ],
+  "edges": [
+    {
+      "from": "go/b/b.go",
+      "to": "go/a/a.go#A",
+      "kind": "calls",
+      "confidence": "name-match"
+    },
+    {
+      "from": "pkg:go/b",
+      "to": "pkg:go/a",
+      "kind": "imports",
+      "confidence": "inferred"
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "change A body",
+      "change": {
+        "file": "go/a/a.go",
+        "symbol": "A",
+        "changeType": "body"
+      },
+      "changed": [
+        "go/a/a.go"
+      ],
+      "affected": [
+        {
+          "id": "go/b/b.go",
+          "distance": 1,
+          "risk": "low"
+        },
+        {
+          "id": "pkg:go/b",
+          "distance": 1,
+          "risk": "low"
+        }
+      ],
+      "reportedAffected": [],
+      "tests": [],
+      "warnings": [
+        "no go.mod found"
+      ]
+    }
+  ],
+  "warnings": [
+    "no go.mod found"
+  ],
+  "entries": []
+}

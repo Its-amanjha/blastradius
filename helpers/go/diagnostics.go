@@ -21,8 +21,7 @@ func (a *analyzer) addTypeErrors(u *unit, diagnostics []error) {
 				return true
 			}
 			importPath := importedPath(u, src, sel)
-			if importPath == "" || a.units[importPath] != nil || importPath == a.modulePath ||
-				(a.modulePath != "" && strings.HasPrefix(importPath, a.modulePath+"/")) {
+			if importPath == "" || a.units[importPath] != nil || a.inModule(importPath) {
 				return true
 			}
 			id := sel.X.(*ast.Ident)
@@ -47,4 +46,21 @@ func (a *analyzer) addTypeErrors(u *unit, diagnostics []error) {
 		}
 		u.Errors = append(u.Errors, pos.String()+": "+typeErr.Msg)
 	}
+}
+
+// inModule reports whether an import path belongs to the project: it is the
+// primary module path or one of the workspace's module paths.
+func (a *analyzer) inModule(importPath string) bool {
+	matches := func(prefix string) bool {
+		return prefix != "" && (importPath == prefix || strings.HasPrefix(importPath, prefix+"/"))
+	}
+	if matches(a.modulePath) {
+		return true
+	}
+	for _, prefix := range a.modulePaths {
+		if matches(prefix) {
+			return true
+		}
+	}
+	return false
 }

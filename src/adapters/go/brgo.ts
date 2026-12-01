@@ -27,6 +27,8 @@ export interface BrgoInputPackage {
 export interface BrgoRequest {
   root: string;
   modulePath: string;
+  /** C4 extension: every module path of a workspace; type errors in these are real. */
+  modulePaths?: string[];
   packages: BrgoInputPackage[];
   /** C4 extension: posix root-relative path -> exact source text (no disk writes). */
   sources?: Record<string, string>;
@@ -215,14 +217,20 @@ export function callBrgo(
 }
 
 /**
- * Adapt one go list package to the C4 inventory. When `modulePath` is given,
- * only in-module imports are listed: out-of-module packages stay stubs inside
+ * Adapt one go list package to the C4 inventory. When module paths are given,
+ * only in-project imports are listed: out-of-project packages stay stubs inside
  * brgo and are never sent as packages of their own.
  */
-export function brgoInput(pkg: GoListPackage, modulePath?: string): BrgoInputPackage {
-  const imports = (pkg.Imports ?? []).filter((imp) =>
-    modulePath === undefined || imp === modulePath || imp.startsWith(`${modulePath}/`),
-  );
+export function brgoInput(pkg: GoListPackage, modules?: string | ReadonlySet<string>): BrgoInputPackage {
+  const inside = typeof modules === "string"
+    ? (imp: string) => imp === modules || imp.startsWith(`${modules}/`)
+    : modules === undefined
+      ? () => true
+      : (imp: string) => {
+        for (const module of modules) if (imp === module || imp.startsWith(`${module}/`)) return true;
+        return false;
+      };
+  const imports = (pkg.Imports ?? []).filter(inside);
   return {
     importPath: pkg.ImportPath,
     dir: pkg.Dir,

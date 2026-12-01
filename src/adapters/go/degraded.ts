@@ -3,15 +3,25 @@ import type { AnalysisBudget } from "../../core/budget.js";
  * Degraded Go analysis: no `go`, no helper, no process spawn.
  * Reads source text only; produces package/file nodes, inferred `imports`
  * edges and `name-match` calls. Never throws on a broken file.
+ *
+ * Two ways to place an import, in order:
+ *   1. module-aware: the import path starts with a known module path (or a local
+ *      `replace` target), so the package directory is exact;
+ *   2. directory suffix: with no module metadata at all, the longest suffix of the
+ *      import path that matches a project directory wins (inferred, and the caller
+ *      says so in one warning).
  */
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { FileRef } from "../../core/adapter.js";
 import type { Graph, GraphEdge, GraphNode } from "../../core/model.js";
-import { readModule, packageId } from "./list.js";
+import { compareStrings } from "../../core/paths.js";
+import { packageId } from "./list.js";
+import type { GoModule } from "./list.js";
+import { matchBySuffix, routeDir, routeImport, type GoLayout } from "./workspace.js";
 
-interface ImportSite {
+export interface ImportSite {
   path: string;
   alias: string | null;
   file: string;
@@ -60,10 +70,33 @@ function declaredNames(text: string): Set<string> {
   return out;
 }
 
+export interface DegradedOptions {
+  /** Modules of the project (empty for a tree with no go.mod anywhere). */
+  layout?: GoLayout;
+  /** Replace the default "no toolchain" warning line. */
+  warning?: string;
+  /** Skip files whose `//go:build` tag excludes them from the build. */
+  dropIgnored?: boolean;
+  /** Stop between files when the analysis budget runs out. */
+  budget?: AnalysisBudget;
+  /** Receives the paths `dropIgnored` left out. */
+  ignoredOut?: Set<string>;
+}
+
+/** True when a file's build-tag comment excludes it from every build (`ignore`). */
+export function ignoredByBuildTagText(text: string): boolean {
+  const head = text.slice(0, 2048);
+  return /\/\/\s*go:build\s+[^\n]*\bignore\b/.test(head) || /\/\/\s*\+build\s+[^\n]*\bignore\b/.test(head);
+}
+
 /** Build the parse-only graph for the given Go files. */
-export function degradedGoGraph(root: string, files: FileRef[], warn: (message: string) => void, budget?: AnalysisBudget): Graph {
-  const module = readModule(root);
-  const modulePath = module?.path ?? "";
+export function degradedGoGraph(
+  root: string,
+  files: FileRef[],
+  warn: (message: string) => void,
+  options: DegradedOptions = {},
+): Graph {
+  const layout = options.layout ?? null;
   const nodes: GraphNode[] = [];
   const edges: GraphEdge[] = [];
   const seenNodes = new Set<string>();
@@ -74,32 +107,84 @@ export function degradedGoGraph(root: string, files: FileRef[], warn: (message: 
     nodes.push(value);
   }
 
+  const namesCache = new Map<string, Set<string>>();
+  const namesOf = (file: string): Set<string> => {
+    let names = namesCache.get(file);
+    if (!names) {
+      names = declaredNames(texts.get(file) ?? "");
+      namesCache.set(file, names);
+    }
+    return names;
+  };
+  const edgeKeys = new Set<string>();
+
   const byDir = new Map<string, FileRef[]>();
+  const budget = options.budget;
   for (const [index, file] of files.entries()) {
     if (index % 64 === 0 && budget && !budget.checkpoint()) {
       budget.omit(files.slice(index).map(item => item.path));
       break;
     }
     if (!file.path.endsWith(".go")) continue;
+    let text: string;
+    try {
+      text = readFileSync(file.abs, "utf8");
+    } catch {
+      text = "";
+    }
+    // A file whose build tag excludes it is not part of any package: it keeps only the
+    // file node discovery gives it, so it contributes neither imports nor calls.
+    if (options.dropIgnored && ignoredByBuildTagText(text)) {
+      options.ignoredOut?.add(file.path);
+      continue;
+    }
+    texts.set(file.path, text);
     const dir = path.posix.dirname(file.path);
     const dirFiles = byDir.get(dir) ?? [];
     dirFiles.push(file);
     byDir.set(dir, dirFiles);
     addNode(node(file.path, "file", file.path, 1, "file"));
-    try {
-      texts.set(file.path, readFileSync(file.abs, "utf8"));
-    } catch {
-      texts.set(file.path, "");
-    }
   }
 
-  /** module import path -> package id, from discovered directories. */
-  const importToDir = new Map<string, string>();
+  /** Import path of each package directory, module-aware. */
+  const dirToImport = new Map<string, string>();
+  const moduleOf = (dir: string): GoModule | null => {
+    let best: GoModule | null = null;
+    for (const module of layout?.modules ?? []) {
+      if (module.dir === "") { best ??= module; continue; }
+      if ((dir === module.dir || dir.startsWith(`${module.dir}/`)) && (!best || module.dir.length > best.dir.length)) {
+        best = module;
+      }
+    }
+    return best;
+  };
+  const dirs = new Set(byDir.keys());
   for (const dir of byDir.keys()) {
-    const name = dir === "." ? modulePath : `${modulePath}/${dir}`;
-    importToDir.set(name, dir);
     addNode(node(packageId(dir), "package", dir, 1, "package"));
+    const module = moduleOf(dir);
+    if (!module) continue;
+    const rel = module.dir === "" ? dir : dir === module.dir ? "" : dir.slice(module.dir.length + 1);
+    dirToImport.set(dir, rel === "" ? module.path : `${module.path}/${rel}`);
   }
+  const importToDir = new Map<string, string>();
+  for (const [dir, importPath] of dirToImport) {
+    if (!importToDir.has(importPath)) importToDir.set(importPath, dir);
+  }
+
+  /** Resolve one import written inside `dir`: exact module path first, then directory suffix. */
+  const targetDir = (importPath: string, dir: string): string | null => {
+    if (layout) {
+      const route = routeImport(layout, importPath);
+      if (route) {
+        const target = routeDir(route);
+        if (dirs.has(target)) return target;
+      }
+    }
+    const exact = importToDir.get(importPath);
+    if (exact !== undefined) return exact;
+    const suffix = matchBySuffix(importPath, dirs);
+    return suffix === null || suffix === dir ? null : suffix;
+  };
 
   for (const [dir, dirFiles] of byDir) {
     if (budget && !budget.checkpoint()) {
@@ -108,31 +193,38 @@ export function degradedGoGraph(root: string, files: FileRef[], warn: (message: 
     }
     for (const file of dirFiles) {
       const text = texts.get(file.path) ?? "";
-      const alias = new Map<string, string>();
-      for (const imp of scanImports(text, file.path)) {
-        const targetDir = importToDir.get(imp.path);
-        const name = imp.alias ?? path.posix.basename(imp.path);
-        if (targetDir !== undefined) alias.set(name, imp.path);
-        if (targetDir === undefined || targetDir === dir) continue;
+      const imports = scanImports(text, file.path);
+      for (const imp of imports) {
+        const target = targetDir(imp.path, dir);
+        if (target === null || target === dir) continue;
+        const from = packageId(dir);
+        const to = packageId(target);
+        const key = `${from}\u0000${to}`;
+        if (edgeKeys.has(key)) continue;
+        edgeKeys.add(key);
         edges.push({
-          from: packageId(dir),
-          to: packageId(targetDir),
+          from,
+          to,
           kind: "imports",
           confidence: "inferred",
           file: file.path,
           line: imp.line,
         });
       }
-      if (!alias.size) continue;
+      const alias = new Map<string, string>();
+      for (const imp of imports) {
+        const resolved = targetDir(imp.path, dir);
+        if (resolved === null) continue;
+        alias.set(imp.alias ?? path.posix.basename(imp.path), resolved);
+      }
       for (const match of text.matchAll(/\b([A-Za-z_]\w*)\.([A-Za-z_]\w*)\s*\(/g)) {
-        const targetImport = alias.get(match[1] ?? "");
-        if (!targetImport) continue;
-        const targetDir = importToDir.get(targetImport);
+        const target = alias.get(match[1] ?? "");
+        if (target === undefined) continue;
         const symbol = match[2] ?? "";
-        const declaration = (byDir.get(targetDir ?? "") ?? []).find((candidate) =>
-          (texts.get(candidate.path) ?? "").includes(symbol) && declaredNames(texts.get(candidate.path) ?? "").has(symbol),
+        const declaration = (byDir.get(target) ?? []).find((candidate) =>
+          (texts.get(candidate.path) ?? "").includes(symbol) && namesOf(candidate.path).has(symbol),
         );
-        const to = declaration ? `${declaration.path}#${symbol}` : packageId(targetDir ?? "");
+        const to = declaration ? `${declaration.path}#${symbol}` : packageId(target);
         if (declaration) {
           addNode(node(to, "function", declaration.path, 1, "symbol"));
         }
@@ -142,6 +234,9 @@ export function degradedGoGraph(root: string, files: FileRef[], warn: (message: 
     }
   }
 
-  warn("go unavailable; parse-only fallback (inferred imports, name-match calls)");
+  warn(options.warning ?? "go unavailable; parse-only fallback (inferred imports, name-match calls)");
+  nodes.sort((a, b) => compareStrings(a.id, b.id));
+  edges.sort((a, b) => compareStrings(a.from, b.from) || compareStrings(a.to, b.to) || compareStrings(a.kind, b.kind) ||
+    compareStrings(a.file, b.file) || (a.line ?? 0) - (b.line ?? 0));
   return { nodes, edges, unverified: [] };
 }

@@ -1,18 +1,20 @@
-# robust-go-nomodule — a Go tree with no `go.mod` yields zero links
+# robust-go-nomodule — a Go tree with no `go.mod` is linked by directory name and says so
 
-**Reproduces:** a Go project without a `go.mod` at the repository root is analysed in the
-documented parse-only fallback, but the fallback produces **no import edges and no call edges**,
-and the warning blames a missing toolchain even when `go` is installed. Observed on a 4,128-file
-Go repository that vendors its dependencies and has no root `go.mod` (Docker CLI): `br map`
-returned 3,500 nodes and **0 edges**, `br changed` reported `"symbols": 0, "links": 0`.
+**Regression fixture for:** a Go tree with no module metadata used to produce **zero links** with
+a warning that blamed a missing toolchain, although `go` was installed. Now the tree is grouped
+into packages by directory, imports are matched by their longest directory suffix, calls by their
+import alias, and one warning line says exactly what was inferred.
+
+Observed originally on a 4,128-file Go repository without a root `go.mod` (Docker CLI): 0 edges,
+`"symbols": 0, "links": 0`, warning `go unavailable; parse-only fallback`.
 
 ## Layout
 
 ```
 go/a/a.go   package a; func A() int { return 1 }
 go/b/b.go   package b; import "example.com/thing/go/a"; func B() int { return a.A() + 1 }
+expected.json
 ```
-No `go.mod`, no `go.work`. `go version` works and `br doctor` reports `ok go`.
 
 ## How to reproduce
 
@@ -20,50 +22,26 @@ No `go.mod`, no `go.work`. `go version` works and `br doctor` reports `ok go`.
 cp -r test/fixtures/robust-go-nomodule /tmp/go-nomodule && cd /tmp/go-nomodule
 git init -q && git add -A && git -c user.name=x -c user.email=x@y commit -qm fixture
 
+br doctor          # "go modules none found; Go files are matched by directory name (inferred)"
 br map --json
 sed -i 's/return 1/return 2/' go/a/a.go
-br changed --json
+br changed
 ```
 
-## Expected
+## Expected (and actual)
 
-Without module metadata, the fallback described in the README ("import links become `inferred`,
-calls become `name-match` guesses") should at least link `pkg:go/b` to `pkg:go/a` by the
-`example.com/thing/go/a` import, or say plainly that the import path could not be matched. A
-`go.mod` placed at the root makes the same tree produce exactly those edges (verified: `pkg:go/b
-imports pkg:go/a inferred`, `go/b/b.go calls go/a/a.go#A name-match`), so the fallback itself
-works — it is the missing root `go.mod` that silently disables it.
+`br map --json` — the import path is resolved by the directory suffix `go/a`:
 
-## Actual
-
-`br map --json`:
-
-```json
-{
-  "nodes": ["go/a/a.go", "go/b/b.go", "pkg:go/a", "pkg:go/b"],
-  "edges": [],
-  "unverified": [],
-  "warnings": [
-    "go unavailable; parse-only fallback (inferred imports, name-match calls)",
-    "module cache cold; external packages not analysed"
-  ]
-}
+```
+nodes 5 edges 2
+  go/b/b.go calls go/a/a.go#A name-match
+  pkg:go/b imports pkg:go/a inferred
+warnings ["no go.mod found under .; Go changes are reported without symbols",
+          "no go.mod found under .; Go imports are matched by directory name (inferred)"]
 ```
 
-`br changed --json` after editing `go/a/a.go`:
-
-```json
-{
-  "changed": ["go/a/a.go"],
-  "affected": [],
-  "stats": { "files": 2, "symbols": 0, "links": 0, "ms": 352, "testsTotal": 0, "testsTotalSource": "glob" },
-  "warnings": [
-    "go unavailable; parse-only fallback (inferred imports, name-match calls)",
-    "go/a/a.go: no go.mod above it, so no go test runner",
-    "module cache cold; external packages not analysed"
-  ]
-}
-```
+`br changed` after editing `go/a/a.go` reports no symbols — there is no typed package to name
+them — and the JSON carries the reason:
 
 ```
 1 file changed since HEAD
@@ -74,11 +52,12 @@ Blast radius: 0 symbols across 0 files   [go]
 Tests to run: 0 of 0
 
 Can't prove (0)
+
+4 files · 2 links · 0.4s
 ```
 
-`go` is installed and `br doctor` reports it as `ok`; the warning text says otherwise.
+The text renderer does not print the warning list; `br changed --json` carries
+`"no go.mod found for changed Go files under …; their changes are not analysed"`.
 
-## Why it matters
-
-Every Go change in such a repository reports "nothing affected" while the run still exits 0, and
-the only hint is a warning that names the wrong cause.
+`test/unit/adapter-go/workspace.test.mjs` asserts the two edges, the warning, and that no
+"go unavailable" line appears while a Go toolchain is installed.

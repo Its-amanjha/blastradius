@@ -25,6 +25,10 @@ export interface GoListPackage {
 export interface GoModule {
   path: string;
   root: string;
+  /** Project-relative posix directory of the module root ("" when it is the analysis root). */
+  dir: string;
+  /** Local `replace` targets: import prefix -> absolute directory (C4 workspace linking). */
+  localReplaces?: Array<{ prefix: string; root: string }>;
 }
 
 /** Read `module <path>` from a go.mod. Returns null when there is no usable module line. */
@@ -37,7 +41,7 @@ export function readModule(root: string): GoModule | null {
   }
   const match = /^\s*module\s+(\S+)/m.exec(text);
   if (!match) return null;
-  return { path: (match[1] ?? "").replace(/^"|"$/g, ""), root };
+  return { path: (match[1] ?? "").replace(/^"|"$/g, ""), root, dir: "" };
 }
 
 /** Split a concatenated stream of top-level JSON objects (go list -json output). */
@@ -106,18 +110,37 @@ export function listSourceKey(source: string): string {
 
 /** Run `go list` in `root`. Never throws: a failure is returned for the degraded path. */
 export function goList(root: string, toolchain: GoToolchain, env: NodeJS.ProcessEnv = process.env, timeoutMs = 60_000): GoListResult {
-  const module = readModule(root);
+  return goListIn(root, ["./..."], toolchain, env, timeoutMs);
+}
+
+/** Run `go list` in an explicit directory with explicit package patterns. */
+export function goListIn(
+  cwd: string,
+  patterns: readonly string[],
+  toolchain: GoToolchain,
+  env: NodeJS.ProcessEnv = process.env,
+  timeoutMs = 60_000,
+): GoListResult {
+  const module = readModule(cwd);
   const began = performance.now();
   const result = run(
     toolchain.exe,
-    ["list", "-e", `-json=${GO_LIST_FIELDS}`, "./..."],
-    { cwd: root, env: goEnv(env), timeoutMs, maxBufferBytes: 128 * 1024 * 1024 },
+    ["list", "-e", `-json=${GO_LIST_FIELDS}`, ...patterns],
+    { cwd, env: goEnv(env), timeoutMs, maxBufferBytes: 128 * 1024 * 1024 },
   );
   const ms = performance.now() - began;
   if (!result.ok) {
     return { packages: [], module, ms, ok: false, error: (result.error ?? result.stderr.trim()) || "go list failed" };
   }
-  return { packages: parseGoListStream(result.stdout), module, ms, ok: true };
+  const packages = parseGoListStream(result.stdout);
+  // `go list -e` exits 0 even when it could not load the module graph (a missing
+  // dependency under GOPROXY=off prints "go: downloading …" and lists nothing).
+  // That is not an inventory: report it so the caller can say why.
+  if (packages.length === 0) {
+    const detail = result.stderr.split(/\r?\n/).map((line) => line.trim()).find(Boolean);
+    return { packages, module, ms, ok: false, error: detail || "go list found no packages" };
+  }
+  return { packages, module, ms, ok: true };
 }
 
 /** posix path relative to the analysed root (Go paths on Windows may use backslashes). */
@@ -131,9 +154,17 @@ export function packageId(moduleRelativeDir: string): string {
   return `pkg:${dir === "" ? "." : dir}`;
 }
 
-/** Module-relative import path -> package directory posix path. */
-export function importDir(pkg: GoListPackage, module: GoModule): string {
-  if (pkg.ImportPath === module.path) return ".";
+/** Package directory relative to its module root (""). */
+export function moduleDir(pkg: GoListPackage, module: GoModule): string {
+  if (pkg.ImportPath === module.path) return "";
   const prefix = `${module.path}/`;
-  return pkg.ImportPath.startsWith(prefix) ? pkg.ImportPath.slice(prefix.length) : relPosix(module.root, pkg.Dir);
+  if (pkg.ImportPath.startsWith(prefix)) return pkg.ImportPath.slice(prefix.length);
+  return relPosix(module.root, pkg.Dir);
+}
+
+/** Package directory relative to the analysed project (C1 package ids are built from this). */
+export function importDir(pkg: GoListPackage, module: GoModule): string {
+  const rel = moduleDir(pkg, module);
+  if (module.dir === "") return rel === "" ? "." : rel;
+  return rel === "" ? module.dir : `${module.dir}/${rel}`;
 }

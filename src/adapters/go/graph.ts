@@ -70,11 +70,15 @@ export interface BrgoGraphResult extends Graph {
 }
 
 /** Convert brgo output to the symbol-level portion of a Go graph. */
+export interface PackageEntry {
+  pkg: GoListPackage;
+  module: GoModule;
+}
+
 export function brgoGraph(
   root: string,
   response: BrgoResponse,
-  packages: GoListPackage[],
-  module: GoModule,
+  packages: readonly PackageEntry[],
   sources?: Record<string, string>,
 ): BrgoGraphResult {
   const nodes: GraphNode[] = [];
@@ -92,8 +96,8 @@ export function brgoGraph(
     return value;
   }
 
-  const hasMain = packages.some((pkg) => pkg.Name === "main");
-  for (const pkg of packages) {
+  const hasMain = packages.some((entry) => entry.pkg.Name === "main");
+  for (const { pkg, module } of packages) {
     const dir = importDir(pkg, module);
     addNode({
       id: packageId(dir),
@@ -171,7 +175,7 @@ export function brgoGraph(
     node.entry = { kind: "main", label: "func main", file: decl.file, line: decl.line };
   }
 
-  for (const pkg of packages) {
+  for (const { pkg, module } of packages) {
     if (pkg.Name !== "main") continue;
     const dir = importDir(pkg, module);
     const node = byId.get(packageId(dir));

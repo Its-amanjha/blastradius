@@ -11,7 +11,11 @@ import (
 type request struct {
 	Root       string
 	ModulePath string
-	Packages   []packageInput
+	// ModulePaths lists every module path in the project (a go.work workspace can
+	// hold several). Type errors inside any of them are real; anything else is a
+	// stub package and a resolved selector there is not reported as an error.
+	ModulePaths []string
+	Packages    []packageInput
 	// Sources is optional. A key is a posix path relative to Root; its value is
 	// the exact text to parse instead of reading that file from disk. This lets
 	// the adapter analyse uncommitted edits (including deletions) without
