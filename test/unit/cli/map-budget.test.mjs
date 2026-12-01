@@ -34,3 +34,21 @@ test("map retains completed results and says how many files it skipped when limi
   assert.deepEqual(JSON.parse(complete.stdout).warnings, []);
   assert.ok(JSON.parse(complete.stdout).nodes.some(node => node.id === "src/m29.ts#f29"));
 });
+
+test("a forced map deadline returns JSON and reports skipped work", t => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "br-deadline-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const generated = spawnSync(process.execPath, [generator, "30"], {
+    cwd: root, encoding: "utf8", timeout: 25_000,
+  });
+  assert.equal(generated.status, 0, generated.error?.message ?? generated.stderr);
+  const result = spawnSync(process.execPath, [cli, "map", "--json"], {
+    cwd: root, encoding: "utf8", timeout: 25_000,
+    env: { ...process.env, BLASTRADIUS_BUDGET_MS: "1" },
+  });
+  assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+  assert.equal(result.stderr, "");
+  const report = JSON.parse(result.stdout);
+  assert.ok(report.warnings.some(warning =>
+    /^Partial analysis \(time limit\): [1-9]\d* files were not analysed/.test(warning)));
+});

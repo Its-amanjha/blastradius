@@ -249,8 +249,7 @@ export function extractImportFacts(file: string, text: string, hash: string): Fa
     called: [], guessCalls: [], unverified: [], classes: [], workers: [], shebang, script, augmentation: false };
 }
 
-export function extractFacts(file: string, text: string): Facts {
-  const source = parse(file, text);
+export function extractFacts(file: string, text: string, source = parse(file, text)): Facts {
   const equivalent: Array<[number, number, string]> = [];
   const operands: SourceShape["operands"] = [];
   const imports = new Map<string, { specifier: string; line: number; requireMode?: boolean }>();

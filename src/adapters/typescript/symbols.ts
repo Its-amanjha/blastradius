@@ -1,4 +1,4 @@
-import { callerNames, forwardingOnly, mentions, mightMention } from "./caller-names.js";
+import { callerNames, mentions, mightMention } from "./caller-names.js";
 import { Session } from "node:inspector";
 import { getHeapStatistics, setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
@@ -11,7 +11,7 @@ import { isGraph, requestKey, semanticRefs, symbolNamespace, type CachedSymbols,
 import { BarrelPlanner, ProjectionMismatch, requestedExports, type BarrelProjection } from "./barrels.js";
 import type { Project } from "./projects.js";
 import { Analysis, entry, extractFacts, sortGraph } from "./modules.js";
-import { Declarations, claims, fileNode, language, lineOf, relativeFile, unwrap, walk } from "./syntax.js";
+import { Declarations, claims, fileNode, language, lineOf, parse, relativeFile, unwrap, walk } from "./syntax.js";
 
 const methods = new Set(["get", "post", "put", "patch", "delete", "all"]);
 const nextMethods = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]);
@@ -102,6 +102,7 @@ export class Symbols {
   private readonly scopedSources = new WeakMap<Project, CompilerSources>();
   private cachedResults?: Record<string, Graph>;
   private cachedInputs: Inputs = [];
+  private readonly detailedFacts = new Map<string, ReturnType<typeof extractFacts>>();
   private readonly guessFiles = new Map<string, string[]>();
   private reverseImports?: Map<string, string[]>;
   private readonly importerCache = new Map<string, Set<string>>();
@@ -112,6 +113,8 @@ export class Symbols {
   private collectorInitialized = false;
 
   private readonly barrels: BarrelPlanner;
+  private bindings?: Set<string>;
+  private localNames = new Map<string, Set<string>>();
   private names?: Set<string>;
   private restrictImports = false;
   private relevantModules?: ReadonlySet<string>;
@@ -171,7 +174,7 @@ export class Symbols {
       resolveModuleNameLiterals: (literals: readonly ts.StringLiteralLike[], file: string,
         _redirected: ts.ResolvedProjectReference | undefined, _options: ts.CompilerOptions, source: ts.SourceFile) =>
         literals.map(literal => {
-          if (this.restrictImports && this.names && !this.canImportTarget(literal, this.names)) return { resolvedModule: undefined };
+          if (this.restrictImports && this.bindings && !this.canImportTarget(literal, this.bindings)) return { resolvedModule: undefined };
           const result = analysis.projects.resolve(literal.text, file,
             ts.getModeForUsageLocation(source, literal, analysis.projects.forFile(file).options));
           const resolved = result.resolvedModule?.resolvedFileName;
@@ -213,6 +216,25 @@ export class Symbols {
     return true;
   }
 
+  private hasCandidateUse(file: FileRef, text: string, names: ReadonlySet<string>): boolean {
+    const source = parse(file.path, text);
+    if (source.statements.every(node => ts.isExportDeclaration(node) || ts.isEmptyStatement(node) ||
+      ts.isExpressionStatement(node) && ts.isStringLiteral(node.expression))) return false;
+
+    const test = this.analysis.fileNodes.get(file.path)?.isTest;
+    const visit = (node: ts.Node): true | undefined => {
+      if (isMethod(node) && (ts.isIdentifier(node.name) || ts.isStringLiteralLike(node.name)) && names.has(node.name.text)) return true;
+      if (ts.isIdentifier(node) || ts.isPrivateIdentifier(node) ||
+          ts.isStringLiteralLike(node) && ts.isElementAccessExpression(node.parent) && node.parent.argumentExpression === node) {
+        const parent = node.parent;
+        if (names.has(node.text) && !isDeclarationName(node) && !ts.isExportSpecifier(parent) &&
+            (test || !ts.isImportSpecifier(parent) && !ts.isImportClause(parent) && !ts.isNamespaceImport(parent))) return true;
+      }
+      return ts.forEachChild(node, visit);
+    };
+    return !!visit(source);
+  }
+
   async resolve(targets: string[], candidates: FileRef[]): Promise<Graph> {
     const { cache, symbolKey, inputs, ctx } = this.analysis;
     const key = requestKey(targets, semanticRefs(cache, candidates));
@@ -228,7 +250,23 @@ export class Symbols {
     const hit = this.cachedResults[key];
     if (isGraph(hit)) return hit;
 
-    const graph = await this.build(targets, candidates);
+    const scoped = !ctx.allSymbols && candidates.length >= 4000 && targets.every(id => id.includes("#"));
+    const members = scoped ? targets.filter(id => id.split("#")[1]?.includes(".")) : [];
+    const mixed = members.length > 0 && members.length < targets.length;
+    const plain = mixed ? targets.filter(id => !id.split("#")[1]?.includes(".")) : targets;
+    let graph = await this.build(plain, candidates);
+    // Typed member resolution needs the full dependency context. Keep that
+    // context local to the member query when a hop also reaches plain names.
+    if (mixed) {
+      const second = await this.build(members, candidates);
+      const nodes = new Map(graph.nodes.map(node => [node.id, node]));
+      for (const node of second.nodes) {
+        if (node.entry || !nodes.has(node.id)) nodes.set(node.id, node);
+      }
+      const sites = new Map([...graph.unverified, ...second.unverified].map(site =>
+        [JSON.stringify([site.file, site.line, site.reason]), site]));
+      graph = sortGraph({ nodes: [...nodes.values()], edges: [...graph.edges, ...second.edges], unverified: [...sites.values()] });
+    }
     if (ctx.analysisBudget?.exhausted) return graph;
     // Keep recent frontier results bounded when one workspace is queried many ways.
     const keys = Object.keys(this.cachedResults);
@@ -258,25 +296,65 @@ export class Symbols {
     const targetFiles = new Set(targets.map(id => id.split("#", 1)[0] ?? id));
     const scoped = !full && candidates.length >= 4000 && targets.every(id => id.includes("#"));
     this.names = undefined;
+    this.bindings = undefined;
+    this.localNames.clear();
     this.relevantModules = undefined;
     this.restrictImports = scoped && targets.every(id => !id.split("#")[1]?.includes("."));
     if (scoped) {
       this.projects.clear();
       const relevant = new Set(targetFiles);
-      for (const file of targetFiles) for (const importer of this.importers(file)) relevant.add(importer);
+      // For a small frontier, retain each source's reachable target spellings
+      // so a common name on one branch cannot admit roots from another.
+      const seeds = targets.length > 1 && targets.length <= 32 ? new Map<string, Set<string>>() : undefined;
+      const bySource = new Map<string, Set<string>>();
+      for (const id of targets) {
+        const [file, qualified] = id.split("#", 2) as [string, string];
+        const names = bySource.get(file) ?? new Set<string>();
+        names.add(qualified.split(".").at(-1)!);
+        bySource.set(file, names);
+      }
+      for (const [source, names] of bySource) {
+        for (const importer of this.importers(source)) {
+          relevant.add(importer);
+          if (!seeds) continue;
+          const local = seeds.get(importer) ?? new Set<string>();
+          for (const name of names) local.add(name);
+          seeds.set(importer, local);
+        }
+      }
       if (this.restrictImports) this.relevantModules = relevant;
-      const names = callerNames(analysis, relevant, targets, file => this.reverseImports?.get(file) ?? []);
+      const { names, bindings, locals } = callerNames(analysis, relevant, targets, file => this.reverseImports?.get(file) ?? [], seeds);
       this.names = names;
-      candidates = candidates.filter(file => {
-        if (targetFiles.has(file.path)) return true;
-        if (!relevant.has(file.path) || !mightMention(analysis.facts.get(file.path)?.spellings, names)) return false;
-        const text = analysis.inputs.readSource(file.abs);
-        return text !== undefined && mentions(text, names) && !forwardingOnly(file.path, text);
-      });
+      this.bindings = bindings;
+      this.localNames = locals;
+      const possible = candidates.filter(file => targetFiles.has(file.path) ||
+        relevant.has(file.path) && mightMention(analysis.facts.get(file.path)?.spellings, locals.get(file.path) ?? names));
+      const screened: FileRef[] = [];
+      const budget = analysis.ctx.analysisBudget;
+      for (let offset = 0; offset < possible.length; offset += 64) {
+        if (budget && !budget.checkpoint()) {
+          budget.omit(possible.slice(offset).map(ref => ref.path));
+          break;
+        }
+        const batch = possible.slice(offset, offset + 64);
+        await analysis.inputs.prefetchSources(batch.map(file => file.abs));
+        for (const file of batch) {
+          if (targetFiles.has(file.path)) {
+            screened.push(file);
+            continue;
+          }
+          const text = analysis.inputs.readSource(file.abs);
+          const spellings = locals.get(file.path) ?? names;
+          if (text !== undefined && mentions(text, spellings) && this.hasCandidateUse(file, text, spellings)) screened.push(file);
+        }
+      }
+      candidates = screened;
     }
     const provided = new Map(candidates.map(file => [file.path, file]));
     const guessed = new Map<string, string[]>();
-    for (const id of targets) {
+    // An unbound bare name cannot identify a member without a receiver.
+    const guessTargets = scoped ? targets.filter(id => !id.split("#")[1]?.includes(".")) : targets;
+    for (const id of guessTargets) {
       const hash = id.indexOf("#");
       if (hash < 0) continue;
       const name = id.slice(hash + 1).split(".").at(-1)!;
@@ -294,9 +372,9 @@ export class Symbols {
       }
     }
 
-    if (scoped) {
+    if (scoped && guessTargets.length) {
       const namesToGuess = new Map<string, { ids: string[]; call: RegExp }>();
-      for (const id of targets) {
+      for (const id of guessTargets) {
         const name = id.split("#")[1]?.split(".").at(-1);
         if (!name) continue;
         const prior = namesToGuess.get(name);
@@ -306,22 +384,33 @@ export class Symbols {
           namesToGuess.set(name, { ids: [id], call: new RegExp("(^|[^.\\w$])" + escaped + "\\s*\\(") });
         }
       }
+      const pending: FileRef[] = [];
       for (const [file, facts] of analysis.facts) {
-        if (analysis.ctx.analysisBudget && !analysis.ctx.analysisBudget.checkpoint()) {
-          analysis.ctx.analysisBudget.omit(analysis.files.keys());
+        if (!facts.shallow || provided.has(file) || !mightMention(facts.spellings, namesToGuess.keys(), true)) continue;
+        const ref = analysis.files.get(file);
+        if (ref) pending.push(ref);
+      }
+      const budget = analysis.ctx.analysisBudget;
+      for (let offset = 0; offset < pending.length; offset += 64) {
+        if (budget && !budget.checkpoint()) {
+          budget.omit(pending.slice(offset).map(file => file.path));
           break;
         }
-        if (!facts.shallow || provided.has(file) || !mightMention(facts.spellings, namesToGuess.keys())) continue;
-        const ref = analysis.files.get(file);
-        const text = ref && analysis.inputs.readSource(ref.abs);
-        if (!text) continue;
-        for (const { ids, call } of namesToGuess.values()) {
-          if (!call.test(text)) continue;
-          for (const id of ids) {
-            if (this.importers(id.split("#", 1)[0]!).has(file)) continue;
-            const list = guessed.get(file) ?? [];
-            list.push(id);
-            guessed.set(file, list);
+        const batch = pending.slice(offset, offset + 64);
+        await analysis.inputs.prefetchSources(batch.map(file => file.abs));
+        for (const ref of batch) {
+          const text = analysis.inputs.readSource(ref.abs);
+          if (!text) continue;
+          const plausible = new Set<string>();
+          for (const [name, { call }] of namesToGuess) if (call.test(text)) plausible.add(name);
+          if (!plausible.size) continue;
+          for (const name of unboundCalls(parse(ref.path, text), plausible)) {
+            for (const id of namesToGuess.get(name)!.ids) {
+              if (this.importers(id.split("#", 1)[0]!).has(ref.path)) continue;
+              const list = guessed.get(ref.path) ?? [];
+              list.push(id);
+              guessed.set(ref.path, list);
+            }
           }
         }
       }
@@ -457,7 +546,7 @@ export class Symbols {
       if (node) nodes.set(id, { ...node, entry: point, kind: point.kind === "route" &&
         point.file === node.file && point.line === node.line ? "route" : node.kind });
     }
-    const unverified = candidates.flatMap(file => analysis.facts.get(file.path)?.unverified ?? []);
+    const unverified = candidates.flatMap(file => (this.detailedFacts.get(file.path) ?? analysis.facts.get(file.path))?.unverified ?? []);
     // A call through a base type cannot pick an override when several exist; say so instead
     // of silently reporting an empty "Can't prove" list.
     const sites = new Set(unverified.map(site => JSON.stringify([site.file, site.line, site.reason])));
@@ -513,7 +602,8 @@ export class Symbols {
   /** How many classes in the project declare each `Base.method` override shape. */
   private overrideNameCounts(): Map<string, number> {
     const counts = new Map<string, number>();
-    for (const facts of this.analysis.facts.values()) {
+    for (const [file, shallow] of this.analysis.facts) {
+      const facts = this.detailedFacts.get(file) ?? shallow;
       for (const shape of facts.classes ?? []) {
         for (const base of shape.bases) {
           for (const method of shape.methods) {
@@ -779,11 +869,12 @@ export class Symbols {
     const indexed: FileUses = { nodes: new Map([[file, owner]]), edges: [], entries: new Map(),
       unresolved: [], dispatch: [] };
     this.nextEntries(source, file, checker, indexed.entries);
-    const facts = this.analysis.facts.get(file) ?? extractFacts(file, source.text);
+    const facts = this.analysis.facts.get(file) ?? extractFacts(file, source.text, source);
     if (!this.analysis.facts.has(file)) this.analysis.facts.set(file, facts);
-    const called = new Set(facts.shallow ? this.names : facts.called);
-    if (facts.shallow && /\b(?:import|require)\s*\(|\[/.test(source.text)) {
-      this.analysis.facts.set(file, { ...extractFacts(file, source.text), spellings: facts.spellings });
+    const names = this.localNames.get(file) ?? this.names;
+    const called = new Set(facts.shallow ? names : facts.called);
+    if (facts.shallow && !this.detailedFacts.has(file) && /\b(?:import|require)\s*\(|\[/.test(source.text)) {
+      this.detailedFacts.set(file, extractFacts(file, source.text, source));
     }
     const routes = new Map<ts.Node, GraphNode>();
     const add = (from: GraphNode, to: GraphNode, kind: EdgeKind, confidence: GraphEdge["confidence"],
@@ -812,7 +903,7 @@ export class Symbols {
           const classDecl = decls.get(node.parent);
           // A changed method is also a change to its class, so instantiation sites are reached.
           if (classDecl?.node.kind === "class") add(classDecl.node, decl.node, "references", "inferred", node);
-          if (!this.names || this.names.has(decl.node.name)) this.overrideEdges(decl.node, node, node.name, checker, add);
+          if (!names || names.has(decl.node.name)) this.overrideEdges(decl.node, node, node.name, checker, add);
         }
       }
       if (ts.isCallExpression(node)) {
@@ -835,7 +926,7 @@ export class Symbols {
       if (isDeclarationName(node) || ts.isJsxClosingElement(node.parent) ||
         ts.isPropertyAccessExpression(node.parent) && node.parent.name !== node &&
         ts.isJsxClosingElement(node.parent.parent)) return;
-      if (this.names && !this.names.has(node.text)) return;
+      if (names && !names.has(node.text)) return;
       const from = owner.isTest ? owner : decls.enclosing(node)?.node ?? owner;
       const importName = ts.isImportSpecifier(node.parent) || ts.isImportClause(node.parent) ||
         ts.isNamespaceImport(node.parent);
@@ -971,6 +1062,38 @@ export class Symbols {
     }
     return entries;
   }
+}
+
+/** Reject declarations, property calls and bindings that already name a local symbol. */
+function unboundCalls(source: ts.SourceFile, candidates: Set<string>): Set<string> {
+  const bind = (name: ts.BindingName): void => {
+    if (ts.isIdentifier(name)) candidates.delete(name.text);
+    else for (const entry of name.elements) if (ts.isBindingElement(entry)) bind(entry.name);
+  };
+  for (const statement of source.statements) {
+    if (ts.isVariableStatement(statement)) {
+      for (const variable of statement.declarationList.declarations) bind(variable.name);
+    } else if ((ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) && statement.name) {
+      bind(statement.name);
+    } else if (ts.isImportDeclaration(statement) && statement.importClause) {
+      const { name, namedBindings } = statement.importClause;
+      if (name) bind(name);
+      if (namedBindings && ts.isNamespaceImport(namedBindings)) bind(namedBindings.name);
+      if (namedBindings && ts.isNamedImports(namedBindings)) {
+        for (const binding of namedBindings.elements) bind(binding.name);
+      }
+    } else if (ts.isImportEqualsDeclaration(statement)) {
+      bind(statement.name);
+    }
+  }
+  const found = new Set<string>();
+  if (candidates.size) walk(source, node => {
+    if (ts.isIdentifier(node) && candidates.has(node.text)) {
+      const use = useSite(node);
+      if (use.kind === "calls" && use.expression === node) found.add(node.text);
+    }
+  });
+  return found;
 }
 
 function isMethod(node: ts.Node):

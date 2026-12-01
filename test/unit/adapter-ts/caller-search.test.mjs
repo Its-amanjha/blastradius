@@ -22,7 +22,15 @@ test("large caller search walks aliases and checks only relevant identifiers", a
   put("default-caller.ts", "import alias from './default-barrel';\nexport function consumer() { return alias(); }\n");
   put("namespace-barrel.ts", "export * as ns from './subject';\n");
   put("namespace-caller.ts", "import { ns as bundle } from './namespace-barrel';\nexport function namespaceCaller() { return bundle.subject(); }\n");
+  put("namespace-default.ts", "import * as bundle from './subject';\nexport function namespaceDefault() { return bundle.default(); }\n");
+  put("local-export.ts", "import { subject as retained } from './subject';\nexport { retained };\n");
+  put("local-export-caller.ts", "import { retained as kept } from './local-export';\nexport function exportCaller() { return kept(); }\n");
   put("second.ts", "import { caller as again } from './caller';\nexport function second() { return again(); }\n");
+  put("second-default.ts", "import { consumer } from './default-caller';\nexport function follow() { return consumer(); }\n");
+  put("method-subject.ts", "export class MethodTarget { use() { return 3; } }\n");
+  put("second-method.ts", "import { MethodTarget } from './method-subject';\nexport function followMethod() { return new MethodTarget().use(); }\n");
+  put("unlinked.ts", "export function dangling() {\n  // This call has no import.\n  subject();\n}\n");
+  put("unlinked-method.ts", "export function dangling() { return use(); }\n");
   for (let index = 0; index < 4000; index++) {
     put(`unrelated-${index}.ts`, "import './subject';\nexport const unrelated = { key: 1 };\n");
   }
@@ -34,10 +42,16 @@ test("large caller search walks aliases and checks only relevant identifiers", a
   assert.deepEqual(first.edges.map(edge => [edge.from, edge.to, edge.confidence]),
     [["caller.ts#caller", "subject.ts#subject", "resolved"],
       ["default-caller.ts#consumer", "subject.ts#subject", "resolved"],
-      ["namespace-caller.ts#namespaceCaller", "subject.ts#subject", "resolved"]]);
-  const second = await runtime.symbols.resolve(["caller.ts#caller"], files);
+      ["local-export-caller.ts#exportCaller", "subject.ts#subject", "resolved"],
+      ["namespace-caller.ts#namespaceCaller", "subject.ts#subject", "resolved"],
+      ["namespace-default.ts#namespaceDefault", "subject.ts#subject", "resolved"],
+      ["unlinked.ts#dangling", "subject.ts#subject", "name-match"]]);
+  const second = await runtime.symbols.resolve(["caller.ts#caller", "default-caller.ts#consumer", "method-subject.ts#MethodTarget.use"], files);
   assert.deepEqual(second.edges.map(edge => [edge.from, edge.to, edge.confidence]),
-    [["second.ts#second", "caller.ts#caller", "resolved"]]);
+    [["method-subject.ts#MethodTarget", "method-subject.ts#MethodTarget.use", "inferred"],
+      ["second-default.ts#follow", "default-caller.ts#consumer", "resolved"],
+      ["second-method.ts#followMethod", "method-subject.ts#MethodTarget.use", "resolved"],
+      ["second.ts#second", "caller.ts#caller", "resolved"]]);
   assert.ok(runtime.symbols.checkedIdentifiers < 30, String(runtime.symbols.checkedIdentifiers));
   t.diagnostic("Checker lookups across both hops: " + runtime.symbols.checkedIdentifiers);
   assert.deepEqual(warnings, []);

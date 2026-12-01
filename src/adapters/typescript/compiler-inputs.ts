@@ -1,5 +1,5 @@
 import { readdirSync } from "node:fs";
-import { readdir } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import ts from "typescript";
 import { FileStamps } from "../../core/file-stamps.js";
@@ -48,6 +48,18 @@ export class CompilerInputs {
         } catch { /* fall back to point probes on an incomplete listing */ }
       }));
     }
+  }
+
+  async prefetchSources(files: Iterable<string>): Promise<void> {
+    await Promise.all([...files].map(async file => {
+      const key = path.resolve(file);
+      if (this.sourceTexts.has(key) || this.historical.has(key) || this.excluded.has(key) ||
+        !this.stamps.get(key)?.isFile()) return;
+      const bytes = this.stamps.takeContent(key) ?? await readFile(key).catch(() => undefined);
+      if (!bytes || bytes[0] === 0xfe || bytes[0] === 0xff) return;
+      const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+      this.sourceTexts.set(key, bytes.toString("utf8", bom ? 3 : 0));
+    }));
   }
 
   readonly host = {
