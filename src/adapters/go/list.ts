@@ -113,7 +113,7 @@ export function listSourceKey(source: string): string {
  * comes back as `/private/var/...`). Every later step compares them with paths under the
  * directory the user ran in, so map the resolved prefix back onto that directory.
  */
-function withCallerPaths(packages: GoListPackage[], cwd: string): GoListPackage[] {
+export function withCallerPaths(packages: GoListPackage[], cwd: string): GoListPackage[] {
   let real: string;
   try {
     real = realpathSync.native(cwd);
@@ -121,9 +121,9 @@ function withCallerPaths(packages: GoListPackage[], cwd: string): GoListPackage[
     return packages;
   }
   if (real === cwd) return packages;
-  const remap = (dir: string): string =>
-    dir === real ? cwd : dir.startsWith(real + path.sep) ? cwd + dir.slice(real.length) : dir;
-  return packages.map((pkg) => ({ ...pkg, Dir: remap(pkg.Dir) }));
+  const remap = (dir: string | undefined): string | undefined =>
+    typeof dir !== "string" ? dir : dir === real ? cwd : dir.startsWith(real + path.sep) ? cwd + dir.slice(real.length) : dir;
+  return packages.map((pkg) => (typeof pkg.Dir === "string" ? { ...pkg, Dir: remap(pkg.Dir)! } : pkg));
 }
 
 /** Run `go list` in `root`. Never throws: a failure is returned for the degraded path. */

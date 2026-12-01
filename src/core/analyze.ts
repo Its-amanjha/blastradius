@@ -106,6 +106,9 @@ async function analyzeWithinBudget(opts: AnalyzeOptions, adapters: readonly Adap
     if ("error" in value) throw value.error;
     return value.result;
   }) : workingChanges(root, repo.sha, ref, git) : undefined;
+  // Awaited later, after other work: mark it handled now so an early failure (a bad --since ref)
+  // reaches the command as a normal error instead of an unhandled rejection (exit 1).
+  changes?.catch(() => {});
   const warnings = new Set<string>();
   const warn = (text: string): void => { warnings.add(clean(text, root)); };
   const issues = new Map<string, Set<string>>();
