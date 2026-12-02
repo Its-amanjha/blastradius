@@ -198,7 +198,7 @@ with that ground truth, at file level (Go: package level). Bugs that no test cat
 | Language | Repository (commit) | Bugs scored | Precision | Recall | Changed function found |
 |---|---|---|---|---|---|
 | Go | [labstack/echo](https://github.com/labstack/echo) (`59aacdd`) | 27 | **1.00** | **0.77** | 26/27 |
-| TypeScript | [date-fns/date-fns](https://github.com/date-fns/date-fns) (`a9739fb`) | 25 | **0.59** | **0.89** | 24/25 |
+| TypeScript | [date-fns/date-fns](https://github.com/date-fns/date-fns) (`a9739fb`) | 25 | **0.62** | **0.89** | 24/25 |
 | Python | [pallets/werkzeug](https://github.com/pallets/werkzeug) (`0f43c6e`) | 19 | **0.78** | **0.88** | 13/19 |
 | Python | [aio-libs/aiohttp](https://github.com/aio-libs/aiohttp) (`f6bd242`) | 28 | **0.62** | **0.78** | 28/28 |
 
@@ -230,7 +230,9 @@ tests that really failed, the share blastradius suggested.
 - **date-fns:** most of the bugs were in parser classes called through a shared base class and a
   table of parsers keyed by format letter. blastradius now reads the literal format strings a
   test passes and drops a test only when none of its keys can reach the changed parser, which
-  cut wrong suggestions from 74 to 23 (precision 0.31 to 0.59) without losing a real failure.
+  cut wrong suggestions from 74 to 20 (precision 0.31 to 0.62) without losing a real failure.
+  Most of the 20 left come from tests whose format strings are expanded at runtime from locale
+  settings, which reading the code can't bound.
 - **echo:** 8 misses. 7 of them are server start-up and timeout tests in another package
   (`TestStartConfig_*`) that have no code path to the changed function: they failed during the
   test run for timing reasons, not because of the bug. The 8th is a real call through a router
