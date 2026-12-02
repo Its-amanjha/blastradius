@@ -16,7 +16,7 @@ You run one command, and it reports:
 It works on **TypeScript, JavaScript, Python and Go** in one pass. No server, no account, no
 network access, no AI at runtime.
 
-> **Status: 1.0.1, on npm as [`@its-amanjha/blastradius`](https://www.npmjs.com/package/@its-amanjha/blastradius).** Every command works for TypeScript, JavaScript, Python and Go, and its
+> **Status: 1.0.2, on npm as [`@its-amanjha/blastradius`](https://www.npmjs.com/package/@its-amanjha/blastradius).** Every command works for TypeScript, JavaScript, Python and Go, and its
 > accuracy is [measured on real repositories](#measured-accuracy). See [Status](#status).
 
 ---
@@ -199,7 +199,7 @@ with that ground truth, at file level (Go: package level). Bugs that no test cat
 |---|---|---|---|---|---|
 | Go | [labstack/echo](https://github.com/labstack/echo) (`59aacdd`) | 27 | **1.00** | **0.77** | 26/27 |
 | TypeScript | [date-fns/date-fns](https://github.com/date-fns/date-fns) (`a9739fb`) | 25 | **0.59** | **0.89** | 24/25 |
-| Python | [pallets/werkzeug](https://github.com/pallets/werkzeug) (`0f43c6e`) | 19 | **0.75** | **0.83** | 13/19 |
+| Python | [pallets/werkzeug](https://github.com/pallets/werkzeug) (`0f43c6e`) | 19 | **0.78** | **0.88** | 13/19 |
 | Python | [aio-libs/aiohttp](https://github.com/aio-libs/aiohttp) (`f6bd242`) | 28 | 0.53 | **0.78** | 28/28 |
 
 *Precision:* of the tests blastradius suggested, the share that really failed. *Recall:* of the
@@ -220,15 +220,20 @@ tests that really failed, the share blastradius suggested.
   (`self.multipart() -> MultipartReader`), walrus bindings and `isinstance` checks took recall to
   0.78 and precision to 0.53. werkzeug's precision rose from 0.66 to 0.75 the same way. For comparison, an
   earlier static tool published a recall of 0.167 on this kind of fixture-heavy suite.
-- **werkzeug:** in the earlier run, 11 misses came through fixtures, 5 were listed under "Can't
-  prove", and 5 were in `__repr__`/`__str__`-style methods that Python calls implicitly. Those
-  are now linked when the class of `x` is known, which moved recall from 0.79 to 0.81.
+- **werkzeug:** precision 0.78, recall 0.88. Part of the earlier gap was the scoring itself: a
+  failing test in a class (`tests.test_debug.TestDebugRepr`) was mapped to a file that doesn't
+  exist, so a correct suggestion of `tests/test_debug.py` counted as a miss. 6 of the 19 bugs
+  left the file as invalid Python (the bug generator removed a whole function body), so
+  blastradius correctly fell back to the whole file.
 - **date-fns:** most of the bugs were in parser classes called through a shared base class and a
   table of parsers keyed by format letter. blastradius now reads the literal format strings a
   test passes and drops a test only when none of its keys can reach the changed parser, which
   cut wrong suggestions from 74 to 23 (precision 0.31 to 0.59) without losing a real failure.
-- **echo:** 8 misses, 2 of them through dynamic calls (interface and reflection), which are
-  listed under "Can't prove".
+- **echo:** 8 misses. 7 of them are server start-up and timeout tests in another package
+  (`TestStartConfig_*`) that have no code path to the changed function: they failed during the
+  test run for timing reasons, not because of the bug. The 8th is a real call through a router
+  field that can be swapped at runtime, so it can't be proven. Without the timing failures, echo
+  recall is 27 of 28.
 
 **With coverage fusion.** After one `br coverage collect`, the same bugs scored again (measured
 at commit `8612ae6`, before the static changes above):
@@ -241,6 +246,10 @@ at commit `8612ae6`, before the static changes above):
 On aiohttp, misses fell from 63 to 1, including all 22 that came through fixtures. The cost is
 more suggested tests that didn't fail (37 → 55), because a test that ran a line doesn't always
 check it.
+
+**Depth.** Callers are followed 3 calls deep by default. Measured at 4 and 5 calls deep,
+recall rose a little (date-fns 0.89 to 0.97) but wrong suggestions more than doubled (date-fns
+23 to 54), so 3 stays the default.
 
 **Caveats.** These are 99 bugs across four repositories, so small samples. They're file-level
 numbers: blastradius suggests test files, not individual test functions. The static numbers are without coverage, the default.
