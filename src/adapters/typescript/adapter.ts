@@ -1,4 +1,4 @@
-import type { Adapter, AdapterContext, FileRef } from "../../core/adapter.js";
+import type { Adapter, AdapterContext, FileDiff, FileRef } from "../../core/adapter.js";
 import path from "node:path";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -23,6 +23,7 @@ interface Run {
   previousHashes: Map<string, string>;
   runtime?: Promise<{ engine: ReturnType<typeof createRuntime>; graph: Graph }>;
   savedSymbols?: CachedSymbols;
+  dispatchChange?: ChangedSymbol;
 }
 
 const runs = new WeakMap<AdapterContext, Run>();
@@ -132,17 +133,27 @@ export const typescriptAdapter: Adapter = {
   },
   async changedSymbols(diffs, ctx) {
     const run = runs.get(ctx);
+    const result = (changes: ChangedSymbol[]): ChangedSymbol[] => {
+      const [change] = changes;
+      const allDiffs = (ctx as AdapterContext & { diffs?: readonly FileDiff[] }).diffs;
+      if (run) {
+        run.dispatchChange = !ctx.allSymbols && run.files.length < 4000 && allDiffs?.length === 1 &&
+          allDiffs[0]?.file === change?.file && changes.length === 1 &&
+          change?.changeType === "body" && change.kind === "method" ? change : undefined;
+      }
+      return changes;
+    };
     const cacheable = run && diffs.every(diff => diff.status === "deleted" || run.hashes.has(diff.file));
     const key = cacheable ? digest([ctx.root, diffs, diffs.map(diff => run.hashes.get(diff.file))]) : undefined;
     const saved = key && run?.cache.get(changedNamespace, "worktree", key);
-    if (Array.isArray(saved)) return saved as ChangedSymbol[];
+    if (Array.isArray(saved)) return result(saved as ChangedSymbol[]);
     if (key && run && run.previousHashes.size) {
       const priorKey = digest([ctx.root, diffs, diffs.map(diff => run.previousHashes.get(diff.file) ?? run.hashes.get(diff.file))]);
       const prior = run.cache.get(changedNamespace, "worktree", priorKey);
       if (Array.isArray(prior)) {
         run.cache.set(changedNamespace, "worktree", key, prior);
         if (!ctx.cache) run.cache.save();
-        return prior as ChangedSymbol[];
+        return result(prior as ChangedSymbol[]);
       }
     }
     const { changedSymbols } = await loadRuntime();
@@ -151,14 +162,14 @@ export const typescriptAdapter: Adapter = {
       run.cache.set(changedNamespace, "worktree", key, changed);
       if (!ctx.cache) run.cache.save();
     }
-    return changed;
+    return result(changed);
   },
   async resolveUses(targets, candidates, ctx) {
     const run = runs.get(ctx) ?? start(ctx, candidates);
-    const hit = run.savedSymbols?.results[requestKey(targets, semanticRefs(run.cache, candidates))];
+    const hit = run.savedSymbols?.results[requestKey(targets, semanticRefs(run.cache, candidates), run.dispatchChange?.id)];
     if (isGraph(hit)) return hit;
     const { engine } = await prepare(run);
-    const graph = await engine.symbols.resolve(targets, candidates);
+    const graph = await engine.symbols.resolve(targets, candidates, run.dispatchChange);
     if (!ctx.cache) run.cache.save();
     return graph;
   },

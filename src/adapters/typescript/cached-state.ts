@@ -9,7 +9,7 @@ import type { Graph } from "../../core/model.js";
 export const compilerVersion = (createRequire(import.meta.url)("typescript/package.json") as { version: string }).version;
 export const factsNamespace = "typescript@11";
 export const moduleNamespace = `typescript-modules@8:${compilerVersion}`;
-export const symbolNamespace = `typescript-symbols@17:${compilerVersion}`;
+export const symbolNamespace = `typescript-symbols@18:${compilerVersion}`;
 export const changedNamespace = `typescript-changed@3:${compilerVersion}`;
 const shapeNamespace = `typescript-source-shape@1:${compilerVersion}`;
 
@@ -84,8 +84,9 @@ export function useKey(workspace: string, graph: Graph, publicFiles: string[]): 
   return digest([workspace, graph.nodes, graph.edges, publicFiles]);
 }
 
-export function requestKey(targets: string[], candidates: FileRef[]): string {
-  return digest([[...targets].sort(), candidates.map(file => [file.path, file.hash]).sort()]);
+export function requestKey(targets: string[], candidates: FileRef[], dispatchChange?: string): string {
+  const inputs = [[...targets].sort(), candidates.map(file => [file.path, file.hash]).sort()];
+  return digest(dispatchChange ? [...inputs, dispatchChange] : inputs);
 }
 
 export function inputStamp(stamps: FileStamps, file: string, strict: boolean): string | null {

@@ -1,3 +1,4 @@
+import { excludesDispatch, hasInertConstruction, readonlyTable, registryDispatch } from "./registry-dispatch.js";
 import { callerNames, mentions, mightMention } from "./caller-names.js";
 import { Session } from "node:inspector";
 import { getHeapStatistics, setFlagsFromString } from "node:v8";
@@ -6,7 +7,7 @@ import path from "node:path";
 import ts from "typescript";
 import { BudgetExceeded } from "../../core/budget.js";
 import type { FileRef } from "../../core/adapter.js";
-import type { EdgeKind, EntryInfo, Graph, GraphEdge, GraphNode } from "../../core/model.js";
+import type { ChangedSymbol, EdgeKind, EntryInfo, Graph, GraphEdge, GraphNode } from "../../core/model.js";
 import { isGraph, requestKey, semanticRefs, symbolNamespace, type CachedSymbols, type Inputs } from "./cached-state.js";
 import { BarrelPlanner, ProjectionMismatch, requestedExports, type BarrelProjection } from "./barrels.js";
 import type { Project } from "./projects.js";
@@ -102,6 +103,7 @@ export class Symbols {
   private readonly scopedSources = new WeakMap<Project, CompilerSources>();
   private cachedResults?: Record<string, Graph>;
   private cachedInputs: Inputs = [];
+  private dispatchChange?: ChangedSymbol;
   private readonly detailedFacts = new Map<string, ReturnType<typeof extractFacts>>();
   private readonly guessFiles = new Map<string, string[]>();
   private reverseImports?: Map<string, string[]>;
@@ -235,9 +237,11 @@ export class Symbols {
     return !!visit(source);
   }
 
-  async resolve(targets: string[], candidates: FileRef[]): Promise<Graph> {
+  async resolve(targets: string[], candidates: FileRef[], dispatchChange?: ChangedSymbol): Promise<Graph> {
+    if (this.dispatchChange?.id !== dispatchChange?.id) this.projects.clear();
+    this.dispatchChange = dispatchChange;
     const { cache, symbolKey, inputs, ctx } = this.analysis;
-    const key = requestKey(targets, semanticRefs(cache, candidates));
+    const key = requestKey(targets, semanticRefs(cache, candidates), dispatchChange?.id);
     if (!this.cachedResults) {
       const saved = cache.get(symbolNamespace, "workspace", symbolKey) as CachedSymbols | undefined;
       if (saved?.results && this.analysis.matches(saved.inputs)) {
@@ -877,6 +881,9 @@ export class Symbols {
       this.detailedFacts.set(file, extractFacts(file, source.text, source));
     }
     const routes = new Map<ts.Node, GraphNode>();
+    const excludedCalls = new Set<string>();
+    const otherUses = new Set<string>();
+    const dispatchGuards = new Map<string, ReturnType<typeof registryDispatch>>();
     const add = (from: GraphNode, to: GraphNode, kind: EdgeKind, confidence: GraphEdge["confidence"],
       site: ts.Node): void => {
       if (from.id === to.id) return;
@@ -931,7 +938,13 @@ export class Symbols {
       const importName = ts.isImportSpecifier(node.parent) || ts.isImportClause(node.parent) ||
         ts.isNamespaceImport(node.parent);
       if (importName && !owner.isTest) return;
-      if (ts.isExportSpecifier(node.parent)) return;
+      if (ts.isExportSpecifier(node.parent)) {
+        if (owner.isTest && this.dispatchChange) {
+          const target = this.target(checker, checker.getExportSpecifierLocalTargetSymbol(node.parent));
+          if (target) otherUses.add(target.id);
+        }
+        return;
+      }
       const use = useSite(node);
       if (routes.has(use.expression)) return;
       const kind = use.kind;
@@ -940,6 +953,17 @@ export class Symbols {
         checker.getShorthandAssignmentValueSymbol(node.parent) : checker.getSymbolAtLocation(node);
       const to = this.target(checker, symbolAt);
       if (to) {
+        if (owner.isTest && from.file !== to.file && this.dispatchChange && to.kind === "function" && !importName) {
+          if (!dispatchGuards.has(to.id)) {
+            const declared = symbolAt && symbolAt.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbolAt) : symbolAt;
+            const fn = declared?.valueDeclaration;
+            dispatchGuards.set(to.id, fn && ts.isFunctionDeclaration(fn) ? this.dispatchGuard(checker, fn) : undefined);
+          }
+          const guard = dispatchGuards.get(to.id);
+          if (guard && ts.isCallExpression(use.expression.parent) && use.expression.parent.expression === use.expression &&
+              excludesDispatch(guard, use.expression.parent)) excludedCalls.add(to.id);
+          else otherUses.add(to.id);
+        }
         add(from, to, owner.isTest && from.file !== to.file ? "tests" : kind, "resolved", node);
         // A method value passed on (this.set, this.validate) is called later, so its
         // reference site can dispatch to an override just like a direct call.
@@ -952,7 +976,48 @@ export class Symbols {
         indexed.unresolved.push({ name: node.text, line: lineOf(source, node.getStart(source)), from });
       }
     });
+    if (excludedCalls.size) indexed.edges = indexed.edges.filter(edge =>
+      !excludedCalls.has(edge.to) || otherUses.has(edge.to));
     return indexed;
+  }
+
+  private dispatchGuard(checker: ts.TypeChecker, fn: ts.FunctionDeclaration): ReturnType<typeof registryDispatch> {
+    const change = this.dispatchChange!;
+    const file = relativeFile(this.analysis.ctx.root, fn.getSourceFile().fileName);
+    if (!file || file === change.file || !this.importers(change.file).has(file)) return;
+    const affected = this.importers(change.file);
+    return registryDispatch(checker, fn, construct => {
+      const target = this.target(checker, checker.getSymbolAtLocation(construct.expression));
+      if (target?.kind !== "class") return;
+      if (!affected.has(target.file)) return false;
+      return hasInertConstruction(checker, construct) ? true : undefined;
+    }, registry => {
+      const registryFile = relativeFile(this.analysis.ctx.root, registry.getSourceFile().fileName);
+      if (!registryFile || registryFile === file || !ts.isIdentifier(registry.name) ||
+          !affected.has(registryFile)) return false;
+      const otherDependencies = this.analysis.dependencies.get(file) ?? [];
+      if (otherDependencies.some(dependency => dependency !== registryFile && affected.has(dependency))) return false;
+      const name = registry.name.text;
+      for (const user of this.importers(registryFile)) {
+        if (user === registryFile || user === file) continue;
+        const ref = this.analysis.files.get(user);
+        const text = ref && this.analysis.inputs.readSource(ref.abs);
+        if (text === undefined || text.includes(name)) return false;
+      }
+      return true;
+    }, table => {
+      const source = table.getSourceFile();
+      const tableFile = relativeFile(this.analysis.ctx.root, source.fileName);
+      if (!tableFile || !ts.isIdentifier(table.name) || !readonlyTable(source, table.name.text)) return false;
+      const name = table.name.text;
+      for (const user of this.importers(tableFile)) {
+        if (user === tableFile) continue;
+        const ref = this.analysis.files.get(user);
+        const text = ref && this.analysis.inputs.readSource(ref.abs);
+        if (text === undefined || text.includes(name) && !readonlyTable(parse(user, text), name)) return false;
+      }
+      return true;
+    });
   }
 
   /** Base or interface method this declaration overrides, dispatched to from the base. */
