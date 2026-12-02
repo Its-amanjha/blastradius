@@ -1,6 +1,6 @@
 {
   "name": "@its-amanjha/blastradius",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Tells you what your change affected: ranked dependents, the tests to run, and what it could not prove.",
   "license": "MIT",
   "author": "Aman Kumar Jha",

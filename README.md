@@ -16,7 +16,7 @@ You run one command, and it reports:
 It works on **TypeScript, JavaScript, Python and Go** in one pass. No server, no account, no
 network access, no AI at runtime.
 
-> **Status: 1.0.0, on npm as [`@its-amanjha/blastradius`](https://www.npmjs.com/package/@its-amanjha/blastradius).** Every command works for TypeScript, JavaScript, Python and Go, and its
+> **Status: 1.0.1, on npm as [`@its-amanjha/blastradius`](https://www.npmjs.com/package/@its-amanjha/blastradius).** Every command works for TypeScript, JavaScript, Python and Go, and its
 > accuracy is [measured on real repositories](#measured-accuracy). See [Status](#status).
 
 ---
