@@ -185,8 +185,8 @@ symbol's name. Measured on Windows, with every answer complete:
 ## Measured accuracy
 
 Measured on **2026-12-01** by deliberately breaking real code and checking which tests really
-fail. The static numbers were re-run on the same bugs on 2026-12-02 (Python) and at commit `7b9f3a1`
-(Go, TypeScript).
+fail. The static numbers were re-run on the same bugs on 2026-12-03 (Python, TypeScript) and at commit
+`7b9f3a1` (Go).
 
 **Method.** For each repository, a seeded script makes 30+ small, realistic bugs, one at a time,
 each inside a real function: a flipped comparison, a swapped `+`/`-`, a flipped boolean, a return
@@ -198,7 +198,7 @@ with that ground truth, at file level (Go: package level). Bugs that no test cat
 | Language | Repository (commit) | Bugs scored | Precision | Recall | Changed function found |
 |---|---|---|---|---|---|
 | Go | [labstack/echo](https://github.com/labstack/echo) (`59aacdd`) | 27 | **1.00** | **0.77** | 26/27 |
-| TypeScript | [date-fns/date-fns](https://github.com/date-fns/date-fns) (`a9739fb`) | 25 | 0.31 | **0.89** | 24/25 |
+| TypeScript | [date-fns/date-fns](https://github.com/date-fns/date-fns) (`a9739fb`) | 25 | **0.59** | **0.89** | 24/25 |
 | Python | [pallets/werkzeug](https://github.com/pallets/werkzeug) (`0f43c6e`) | 19 | **0.75** | **0.83** | 13/19 |
 | Python | [aio-libs/aiohttp](https://github.com/aio-libs/aiohttp) (`f6bd242`) | 28 | 0.53 | **0.78** | 28/28 |
 
@@ -223,10 +223,10 @@ tests that really failed, the share blastradius suggested.
 - **werkzeug:** in the earlier run, 11 misses came through fixtures, 5 were listed under "Can't
   prove", and 5 were in `__repr__`/`__str__`-style methods that Python calls implicitly. Those
   are now linked when the class of `x` is known, which moved recall from 0.79 to 0.81.
-- **date-fns:** high recall, modest precision. Most of the bugs were in parser classes called
-  through a shared base class, so blastradius suggests the tests of every place that dispatches
-  through that base class, at `inferred` confidence. It lists them as "dispatch through base
-  class" under "Can't prove", so the over-selection is visible.
+- **date-fns:** most of the bugs were in parser classes called through a shared base class and a
+  table of parsers keyed by format letter. blastradius now reads the literal format strings a
+  test passes and drops a test only when none of its keys can reach the changed parser, which
+  cut wrong suggestions from 74 to 23 (precision 0.31 to 0.59) without losing a real failure.
 - **echo:** 8 misses, 2 of them through dynamic calls (interface and reflection), which are
   listed under "Can't prove".
 
