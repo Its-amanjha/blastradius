@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseVitestJson, parseJUnitXml, parseGoJson, testKey } from "../../../scripts/measure/parse-results.mjs";
@@ -35,4 +36,18 @@ test("go test -json reports named failures and build failures separately", () =>
 
 test("test keys are stable across runners", () => {
   assert.equal(testKey({ file: "tests/test_math.py", name: "test_sub" }), "tests/test_math.py::test_sub");
+});
+
+test("pytest JUnit XML maps a test class back to the module file that holds it", () => {
+  const root = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "br-junit-"));
+  try {
+    fs.mkdirSync(path.join(root, "tests"));
+    fs.writeFileSync(path.join(root, "tests", "test_debug.py"), "");
+    const xml = `<testsuite tests="2"><testcase classname="tests.test_debug.TestDebugRepr" name="test_a"><failure/></testcase>` +
+      `<testcase classname="tests.test_other" name="test_b"><failure/></testcase></testsuite>`;
+    const parsed = parseJUnitXml(xml, root);
+    assert.deepEqual(parsed.failingTests.map((t) => t.file), ["tests/test_debug.py", "tests/test_other.py"]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  }
 });

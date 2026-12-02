@@ -11,6 +11,16 @@ function relative(root, candidate) {
   return normalized.replace(/^[A-Za-z]:\//, "").replace(/^C\/Users\/[^/]+\//, "");
 }
 
+/** The longest `a/b/c` prefix of a pytest classname that is a real `.py` file under root. */
+function existingModule(root, classname) {
+  const segments = classname.split("/");
+  for (let k = segments.length; k > 0; k -= 1) {
+    const candidate = segments.slice(0, k).join("/") + ".py";
+    if (fs.existsSync(path.join(root, candidate))) return candidate;
+  }
+  return null;
+}
+
 export function parseVitestJson(jsonText, root = process.cwd()) {
   const data = JSON.parse(jsonText);
   const failingTests = [];
@@ -48,7 +58,9 @@ export function parseJUnitXml(xmlText, root = process.cwd()) {
     const failed = /<failure\b/.test(body) || /<error\b/.test(body);
     const classname = (attrs.classname || "").replace(/\./g, "/");
     let file = attrs.file;
-    if (!file && classname) file = `${classname}.py`;
+    // `tests.test_debug.TestDebugRepr` is class `TestDebugRepr` in `tests/test_debug.py`: drop
+    // trailing segments until a file exists, else keep the plain mapping.
+    if (!file && classname) file = existingModule(root, classname) ?? `${classname}.py`;
     if (!file && /^tests[./]/.test(attrs.name || "")) file = `${attrs.name.replace(/\./g, "/")}.py`;
     if (failed) failingTests.push({ file: relative(root, file), name: attrs.name || "" });
   }
