@@ -14,7 +14,7 @@ import { Cache } from "../../core/cache.js";
 import { run } from "../../core/proc.js";
 import type { PythonToolchain } from "./toolchain.js";
 
-export const HELPER_VERSION = 7;
+export const HELPER_VERSION = 8;
 export const CACHE_NAMESPACE = `python@${HELPER_VERSION}`;
 /** dist/adapters/python/facts.js -> <package root>/helpers/py/br_ast.py */
 export const HELPER_PATH = fileURLToPath(new URL("../../../helpers/py/br_ast.py", import.meta.url));
@@ -114,6 +114,8 @@ export interface PyLocalAssign {
   scope: string;
   name: string;
   value: string | null;
+  /** The dotted name a plain `x = self._info` copies, else null. */
+  alias: string | null;
   branch: boolean;
 }
 
@@ -136,6 +138,14 @@ export interface PyContainer {
   kind: "dict" | "list" | "tuple" | "set";
   /** Dotted callee texts of the literal's elements, in source order. */
   elements: string[];
+}
+
+/** An attribute read `receiver.attr` inside a def (helper additive field). */
+export interface PyAttr {
+  line: number;
+  scope: string;
+  receiver: string;
+  attr: string;
 }
 
 /** A `for` target and what it iterates over (helper additive field). */
@@ -192,6 +202,8 @@ export interface FileFacts {
   containers: PyContainer[];
   /** `for` targets, for a loop variable whose element class is provable. */
   loops: PyLoop[];
+  /** `obj.attr` reads inside defs, once per scope (property links). */
+  attrs: PyAttr[];
   dunderAll: string[];
   dunderAllLine: number | null;
   /** True: written out as a literal; false: computed; null: no `__all__` assignment. */
@@ -243,6 +255,7 @@ function localAssigns(value: unknown): PyLocalAssign[] {
       scope: r.scope,
       name: r.name,
       value: typeof r.value === "string" ? r.value : null,
+      alias: typeof r.alias === "string" ? r.alias : null,
       branch: r.branch === true,
     });
   }
@@ -305,6 +318,18 @@ function containerFacts(value: unknown): PyContainer[] {
   return out;
 }
 
+function attrFacts(value: unknown): PyAttr[] {
+  if (!Array.isArray(value)) return [];
+  const out: PyAttr[] = [];
+  for (const raw of value) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const r = raw as Record<string, unknown>;
+    if (typeof r.scope !== "string" || typeof r.receiver !== "string" || typeof r.attr !== "string") continue;
+    out.push({ line: typeof r.line === "number" ? r.line : 0, scope: r.scope, receiver: r.receiver, attr: r.attr });
+  }
+  return out;
+}
+
 function loopFacts(value: unknown): PyLoop[] {
   if (!Array.isArray(value)) return [];
   const out: PyLoop[] = [];
@@ -347,6 +372,7 @@ function normaliseFacts(raw: unknown): FileFacts | null {
     annotations: annotationFacts(r.annotations),
     containers: containerFacts(r.containers),
     loops: loopFacts(r.loops),
+    attrs: attrFacts(r.attrs),
     dunderAll: strings(r.dunderAll),
     dunderAllLine: typeof r.dunderAllLine === "number" ? r.dunderAllLine : null,
     dunderAllLiteral: typeof r.dunderAllLiteral === "boolean" ? r.dunderAllLiteral : null,

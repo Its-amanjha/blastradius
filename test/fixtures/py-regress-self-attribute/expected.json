@@ -135,6 +135,14 @@
     },
     {
       "from": "shop/props.py#Owner.register",
+      "to": "shop/props.py#Owner.table",
+      "kind": "calls",
+      "confidence": "inferred",
+      "file": "shop/props.py",
+      "line": 17
+    },
+    {
+      "from": "shop/props.py#Owner.register",
       "to": "shop/router.py#UrlDispatcher.add_get",
       "kind": "calls",
       "confidence": "inferred",

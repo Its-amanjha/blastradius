@@ -59,3 +59,66 @@ test("building a subclass does not link to an inherited __repr__", { skip }, asy
   assert.ok(!toRepr.some((e) => e.startsWith("pkg/use.py#fail ")), toRepr.join("\n"));
   assert.ok(toRepr.some((e) => e.startsWith("pkg/use.py#show ")), toRepr.join("\n"));
 });
+
+test("attribute annotations, copies of attributes and typed parameters type a receiver", { skip }, async () => {
+  const edges = await uses({
+    "pkg/__init__.py": "",
+    "pkg/m.py": [
+      "class Info:",
+      "    def go(self):",
+      "        return 1",
+      "",
+      "",
+      "class Req:",
+      "    _info: \"Info | None\" = None",
+      "",
+      "    def __init__(self, message: Info) -> None:",
+      "        self._message = message",
+      "",
+      "    def a(self):",
+      "        return self._info.go()",
+      "",
+      "    def b(self):",
+      "        info = self._info",
+      "        return info.go()",
+      "",
+      "    def c(self):",
+      "        return self._message.go()",
+      "",
+    ].join("\n"),
+  }, ["pkg/m.py#Info.go"]);
+  for (const from of ["a", "b", "c"]) {
+    assert.ok(edges.includes(`pkg/m.py#Req.${from} -> pkg/m.py#Info.go (calls inferred)`), edges.join("\n"));
+  }
+});
+
+test("reading a property, cached_property or reify links to its body", { skip }, async () => {
+  const edges = await uses({
+    "pkg/__init__.py": "",
+    "pkg/m.py": [
+      "def reify(f):",
+      "    return property(f)",
+      "",
+      "",
+      "class Info:",
+      "    @property",
+      "    def current(self):",
+      "        return 1",
+      "",
+      "    @reify",
+      "    def lazy(self):",
+      "        return 2",
+      "",
+      "    def plain(self):",
+      "        return 3",
+      "",
+      "",
+      "def use(info: Info):",
+      "    return info.current, info.lazy, info.plain",
+      "",
+    ].join("\n"),
+  }, ["pkg/m.py#Info.current", "pkg/m.py#Info.lazy", "pkg/m.py#Info.plain"]);
+  assert.ok(edges.includes("pkg/m.py#use -> pkg/m.py#Info.current (calls inferred)"), edges.join("\n"));
+  assert.ok(edges.includes("pkg/m.py#use -> pkg/m.py#Info.lazy (calls inferred)"), edges.join("\n"));
+  assert.ok(!edges.some((e) => e.includes("-> pkg/m.py#Info.plain")), edges.join("\n"));
+});

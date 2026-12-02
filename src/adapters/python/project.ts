@@ -96,6 +96,10 @@ export class Project {
   private readonly facts = new Map<string, FileFacts>();
   private readonly declMaps = new Map<string, Map<string, DeclInfo>>();
   private readonly bindingMaps = new Map<string, Map<string, Binding>>();
+  /** Per-file lookups built once: these are asked thousands of times per run. */
+  private readonly topLevelMaps = new Map<string, Map<string, DeclInfo>>();
+  private readonly annotationMaps = new Map<string, Map<string, string[]>>();
+  private readonly localAssignMaps = new Map<string, Map<string, PyLocalAssign[]>>();
   private readonly refs: Map<string, FileRef>;
 
   constructor(
@@ -216,10 +220,15 @@ export class Project {
     const map = this.declsOf(file);
     const direct = map.get(name);
     if (direct) return direct;
-    for (const info of map.values()) {
-      if (info.decl.name === name && !info.decl.qualname.includes(".")) return info;
+    let byName = this.topLevelMaps.get(file);
+    if (!byName) {
+      byName = new Map();
+      for (const info of map.values()) {
+        if (!info.decl.qualname.includes(".") && !byName.has(info.decl.name)) byName.set(info.decl.name, info);
+      }
+      this.topLevelMaps.set(file, byName);
     }
-    return null;
+    return byName.get(name) ?? null;
   }
 
   addEdge(edge: GraphEdge): void {
@@ -418,9 +427,18 @@ export class Project {
   annotationTexts(file: string, scope: string, name: string): string[] {
     const facts = this.factsOf(file);
     if (!facts || facts.error !== null) return [];
-    return facts.annotations
-      .filter((annotation) => annotation.scope === scope && annotation.name === name)
-      .map((annotation) => annotation.text);
+    let byKey = this.annotationMaps.get(file);
+    if (!byKey) {
+      byKey = new Map();
+      for (const annotation of facts.annotations) {
+        const key = annotation.scope + "\u0000" + annotation.name;
+        const list = byKey.get(key);
+        if (list) list.push(annotation.text);
+        else byKey.set(key, [annotation.text]);
+      }
+      this.annotationMaps.set(file, byKey);
+    }
+    return [...(byKey.get(scope + "\u0000" + name) ?? [])];
   }
 
   /** Literal collections of calls bound to `name` in `scope`. */
@@ -484,7 +502,18 @@ export class Project {
   localBindings(file: string, scope: string, name: string): PyLocalAssign[] {
     const facts = this.factsOf(file);
     if (!facts || facts.error !== null) return [];
-    return facts.localAssigns.filter((assign) => assign.scope === scope && assign.name === name);
+    let byKey = this.localAssignMaps.get(file);
+    if (!byKey) {
+      byKey = new Map();
+      for (const assign of facts.localAssigns) {
+        const key = assign.scope + "\u0000" + assign.name;
+        const list = byKey.get(key);
+        if (list) list.push(assign);
+        else byKey.set(key, [assign]);
+      }
+      this.localAssignMaps.set(file, byKey);
+    }
+    return byKey.get(scope + "\u0000" + name) ?? [];
   }
 
   /**

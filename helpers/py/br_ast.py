@@ -20,7 +20,7 @@ import sys
 import tokenize
 
 HELPER = "br_ast"
-VERSION = 7
+VERSION = 8
 
 
 class _SourceError(Exception):
@@ -94,6 +94,18 @@ def assigned_value_text(node):
     if isinstance(node, ast.Call):
         return expr_text(node.func)
     return None
+
+
+def pure_dotted(node):
+    """`a.b.c` built only from names and attributes (no call inside), else None."""
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if not isinstance(node, ast.Name):
+        return None
+    parts.append(node.id)
+    return ".".join(reversed(parts))
 
 
 def local_binding_name(target):
@@ -534,6 +546,9 @@ class Collector(ast.NodeVisitor):
         self.annotations = []
         self.containers = []
         self.loops = []
+        self.attrs = []
+        self._attr_seen = set()
+        self._call_funcs = set()
         self.dynamic = []
         self.dunder_all = []
         self.dunder_all_line = None
@@ -965,6 +980,7 @@ class Collector(ast.NodeVisitor):
 
     def visit_Call(self, node):
         func = node.func
+        self._call_funcs.add(id(func))
         callee = expr_text(func)
 
         is_getattr_target = isinstance(func, ast.Call) and expr_text(func.func) in (
@@ -1040,6 +1056,32 @@ class Collector(ast.NodeVisitor):
                     self._op(node, kind, node.value, (SUBSCRIPT_METHODS[kind],))
         self.generic_visit(node)
 
+    def visit_Attribute(self, node):
+        """`obj.attr` read inside a def: `{line, scope, receiver, attr}`, once per scope.
+
+        Feeds property links (`info.current_app` runs a property body). A call target is a
+        call, recorded by visit_Call, so it is skipped here.
+        """
+        if (
+            isinstance(node.ctx, ast.Load)
+            and self._frames
+            and self._frames[-1][0] == "function"
+            and id(node) not in self._call_funcs
+        ):
+            receiver = pure_dotted(node.value)
+            if receiver is not None:
+                key = (self._scope(), receiver, node.attr)
+                if key not in self._attr_seen:
+                    self._attr_seen.add(key)
+                    self.attrs.append({
+                        "line": node.lineno,
+                        "_col": node.col_offset,
+                        "scope": key[0],
+                        "receiver": receiver,
+                        "attr": node.attr,
+                    })
+        self.generic_visit(node)
+
     # -- assignments --------------------------------------------------------
 
     def visit_Assign(self, node):
@@ -1102,6 +1144,8 @@ class Collector(ast.NodeVisitor):
         self._container(node, targets, value)
         scope = self._frames[-1][1]
         text = assigned_value_text(value)
+        # `info = self._info`: the local holds whatever the dotted name holds.
+        alias = pure_dotted(value)
         branch = self._branch_depth > 0
         for target in targets:
             name = local_binding_name(target)
@@ -1113,6 +1157,7 @@ class Collector(ast.NodeVisitor):
                 "scope": scope,
                 "name": name,
                 "value": text,
+                "alias": alias,
                 "branch": branch,
             })
 
@@ -1171,6 +1216,7 @@ def collect(text, filename):
         "annotations": _sorted(collector.annotations),
         "containers": _sorted(collector.containers),
         "loops": _sorted(collector.loops),
+        "attrs": _sorted(collector.attrs),
         "dunderAll": list(collector.dunder_all),
         "dunderAllLine": collector.dunder_all_line,
         "dunderAllLiteral": collector.dunder_all_literal,
@@ -1194,6 +1240,7 @@ def empty_entry(file):
         "annotations": [],
         "containers": [],
         "loops": [],
+        "attrs": [],
         "dunderAll": [],
         "dunderAllLine": None,
         "dunderAllLiteral": None,

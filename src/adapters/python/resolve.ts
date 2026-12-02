@@ -182,6 +182,7 @@ export function resolveSymbols(project: Project, candidates: FileRef[], options:
     resolveExtends(project, ref.path, emit);
     resolveCalls(project, ref.path, facts, options.targets, emit);
     resolveImplicit(project, ref.path, facts, emit);
+    resolvePropertyReads(project, ref.path, facts, emit);
   }
   if (filter) linkInheritedMembers(project, options.targets, options.wholeMap === true);
   if (options.changed && options.changed.size > 0) reportUnlinkedDunders(project, options.changed, options.targets);
@@ -509,6 +510,25 @@ function resolveImplicit(
   }
 }
 
+/**
+ * `info.current_app` runs the `current_app` property body. A read is linked to the property, at
+ * `inferred`, only when the receiver's class is known and the member really is a property.
+ */
+function resolvePropertyReads(project: Project, file: string, facts: FileFacts, emit: (edge: GraphEdge) => void): void {
+  for (const read of facts.attrs) {
+    if (read.scope === "<module>") continue;
+    const owner = valueClass(project, file, read.scope, read.receiver, read.line) ??
+      instanceClass(project, file, read.scope, read.receiver, read.line);
+    if (!owner) continue;
+    const member = findInHierarchy(project, owner.file, owner.qualname, read.attr);
+    if (!member) continue;
+    const info = project.decl(member.file, member.qualname);
+    if (!info || info.decl.kind === "class") continue;
+    if (!isPropertyDecl(info.decl)) continue;
+    emit({ from: nodeIdOf(project, file, read.scope), to: member.file + "#" + member.qualname, kind: "calls", confidence: "inferred", file, line: read.line });
+  }
+}
+
 /** The first protocol method the class really has, following project base classes. */
 function firstProtocolMethod(project: Project, owner: ResolvedName, methods: string[]): ResolvedName | null {
   for (const method of methods) {
@@ -674,7 +694,11 @@ function localReceiverClass(project: Project, file: string, scope: string, name:
   const last = before[before.length - 1]!;
   const facts = project.factsOf(file);
   if (last.branch && facts && boundOutside(project, file, facts, scope, name)) return null;
-  return last.value === null ? null : classNamed(project, file, last.value);
+  if (last.value !== null) return classNamed(project, file, last.value);
+  // `info = self._info`: the copy holds what the source holds, read just before the copy
+  // (strictly earlier lines, so `x = x.parent` cannot loop).
+  if (last.alias !== null && last.alias !== name) return valueClass(project, file, scope, last.alias, last.line - 1);
+  return null;
 }
 
 /** True when `name` may hold a value this scope does not bind: a parameter, an import, a module-level assign. */
@@ -698,16 +722,64 @@ function selfAttributeClass(
   depth = 0,
 ): ResolvedName | null {
   if (depth > 4) return null;
+  const annotated = attributeAnnotationClass(project, file, classQual, attr);
+  if (annotated) return annotated;
   const bindings = project.selfAttributeBindings(file, classQual, attr);
   if (bindings.length === 0) return propertyClass(project, file, classQual, attr, depth);
   const classes = new Map<string, ResolvedName>();
   for (const binding of bindings) {
-    if (binding.assign.branch || binding.assign.value === null) return null;
-    const cls = classNamed(project, binding.file, binding.assign.value);
+    if (binding.assign.branch) return null;
+    const alias = binding.assign.alias;
+    const cls = binding.assign.value !== null
+      ? classNamed(project, binding.file, binding.assign.value)
+      : alias !== null && !alias.startsWith("self.") && depth < 4
+        ? valueClass(project, binding.file, binding.assign.scope, alias, binding.assign.line - 1)
+        : null;
     if (!cls) return null;
     classes.set(`${cls.file}#${cls.qualname}`, cls);
   }
   return classes.size === 1 ? [...classes.values()][0]! : null;
+}
+
+/** `@property`, `@cached_property`, `@reify`: an attribute read runs the body. */
+function isPropertyDecl(decl: { decorators: string[] }): boolean {
+  return decl.decorators.some((d) => {
+    const tail = d.slice(d.lastIndexOf(".") + 1);
+    return tail === "property" || tail === "cached_property" || tail === "reify";
+  });
+}
+
+/**
+ * A written type for the attribute: a class-body annotation (`_info: "Info | None" = None`) or a
+ * `self._info: Info = ...` in a method, anywhere in the project class lineage. One class, or null.
+ */
+const attributeTypes = new WeakMap<Project, Map<string, ResolvedName | null>>();
+
+function attributeAnnotationClass(project: Project, file: string, classQual: string, attr: string): ResolvedName | null {
+  let memo = attributeTypes.get(project);
+  if (!memo) attributeTypes.set(project, (memo = new Map()));
+  const key = file + "\u0000" + classQual + "\u0000" + attr;
+  if (memo.has(key)) return memo.get(key)!;
+  memo.set(key, null); // a lineage cycle reads as "unknown"
+  const result = attributeAnnotationClassUncached(project, file, classQual, attr);
+  memo.set(key, result);
+  return result;
+}
+
+function attributeAnnotationClassUncached(project: Project, file: string, classQual: string, attr: string): ResolvedName | null {
+  const found: Array<ResolvedName | null> = [];
+  for (const owner of project.classLineage(file, classQual)) {
+    const texts = project.annotationTexts(owner.file, owner.qualname, attr);
+    for (const info of project.declsOf(owner.file).values()) {
+      if (info.decl.kind === "class" || ownerScope(info.decl.qualname) !== owner.qualname) continue;
+      texts.push(...project.annotationTexts(owner.file, info.decl.qualname, `self.${attr}`));
+    }
+    for (const text of texts) {
+      const type = plainType(text);
+      if (type !== null) found.push(classNamed(project, owner.file, type));
+    }
+  }
+  return single(found);
 }
 
 /**
@@ -726,11 +798,11 @@ function propertyClass(
   if (!member) return null;
   const info = project.decl(member.file, member.qualname);
   if (!info) return null;
-  const isProperty = info.decl.decorators.some((d) => {
-    const tail = d.slice(d.lastIndexOf(".") + 1);
-    return tail === "property" || tail === "cached_property";
-  });
-  if (!isProperty || info.decl.params.length !== 1) return null;
+  if (!isPropertyDecl(info.decl) || info.decl.params.length !== 1) return null;
+  // A written return type (`-> HeadersDictProxy`) is a type fact on its own.
+  const annotated = info.decl.returnAnnotation ? plainType(info.decl.returnAnnotation) : null;
+  const declared = annotated === null ? null : classNamed(project, member.file, annotated);
+  if (declared) return declared;
   const returned = info.decl.returns ?? [];
   if (returned.length !== 1) return null;
   const text = returned[0]!;

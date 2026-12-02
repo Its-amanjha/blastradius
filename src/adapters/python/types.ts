@@ -125,10 +125,21 @@ export function containerType(text: string): ContainerType | null {
 }
 
 /** A plain (non-container) annotation that names one type, or null. */
-export function plainType(text: string): string | null {
-  const trimmed = withoutNone(text.trim());
+export function plainType(text: string, depth = 0): string | null {
+  let raw = text.trim();
+  // A string annotation (`"Info | None"`, unparsed with its quotes) reads like the bare one.
+  if (/^(['"]).*\1$/.test(raw)) raw = raw.slice(1, -1).trim();
+  const trimmed = withoutNone(raw);
   if (trimmed === null || trimmed === "") return null;
   const parsed = subscription(trimmed);
-  if (parsed !== null) return null;
+  if (parsed !== null) {
+    // `Optional[Info]`, `Final[Info]`, `ClassVar[Info]` hold an `Info`.
+    if (depth < 3 && INSTANCE_WRAPPERS.has(parsed.name) && parsed.args.length === 1) {
+      return plainType(parsed.args[0]!, depth + 1);
+    }
+    return null;
+  }
   return typeName(trimmed);
 }
+
+const INSTANCE_WRAPPERS = new Set(["Optional", "Final", "ClassVar"]);
