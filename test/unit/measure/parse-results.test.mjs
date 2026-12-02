@@ -51,3 +51,11 @@ test("pytest JUnit XML maps a test class back to the module file that holds it",
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
   }
 });
+
+test("pytest JUnit XML lists files where every case was skipped", () => {
+  const xml = `<testsuite tests="3">` +
+    `<testcase classname="" name="tests.test_bench" file="tests/test_bench.py"><skipped message="collection skipped"/></testcase>` +
+    `<testcase classname="tests.test_a" name="test_x" file="tests/test_a.py"><skipped/></testcase>` +
+    `<testcase classname="tests.test_a" name="test_y" file="tests/test_a.py"/></testsuite>`;
+  assert.deepEqual(parseJUnitXml(xml, "C:/repo").skippedFiles, ["tests/test_bench.py"]);
+});

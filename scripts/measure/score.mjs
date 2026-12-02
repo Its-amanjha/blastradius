@@ -28,6 +28,9 @@ function failingFiles(row, target, outDir) {
       const scratchRoot = path.join(outDir, "scratch", target.name);
       const parsed = parseResult("pytest", fs.readFileSync(rawFile, "utf8"), scratchRoot);
       const files = [...new Set(parsed.failingTests.map((t) => normalizePath(t.file)))];
+      // A test file pytest skipped entirely (a missing plugin: `collection skipped`) never ran, so
+      // a suggestion of it can be neither right nor wrong. It is left out of the score.
+      row.skippedFiles = (parsed.skippedFiles || []).map((f) => normalizePath(f));
       return target.language === "go" ? files.map((f) => goPackageDir(f, target.module)) : files;
     }
   }
@@ -71,6 +74,11 @@ function main() {
     let totalFalseAlarms = 0;
     for (const row of killed) {
       row.trueFiles = failingFiles(row, target, args.out);
+      if (row.skippedFiles?.length) {
+        const skipped = new Set(row.skippedFiles);
+        row.unjudged = row.predictedFiles.filter((f) => skipped.has(f) && !row.trueFiles.includes(f));
+        row.predictedFiles = row.predictedFiles.filter((f) => !row.unjudged.includes(f));
+      }
       const cmp = compareSets(row.predictedFiles, row.trueFiles);
       row.hits = cmp.hits.length;
       row.misses = cmp.misses;
@@ -88,6 +96,7 @@ function main() {
         hits: row.hits,
         misses: row.misses,
         falseAlarms: row.falseAlarms,
+        unjudged: row.unjudged || [],
         symbolFound: row.symbolFound,
         ms: row.ms,
       })).join("\n") + "\n",

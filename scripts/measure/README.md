@@ -51,3 +51,10 @@ One JSONL file per target in `<out>/results/<target>.jsonl`, with `id`, `target`
 `commit`, `file`, `line`, `operator`, `symbol`, `diff`, `status`, `failingTests` and
 `durationMs`. Part 2 can add a `predicted` field to each record without changing the
 shape of the existing fields.
+
+## Skipped test files
+
+`score.mjs` leaves out of the score any suggested test file whose every pytest case was skipped
+in that bug's run (for example `collection skipped` when a plugin is missing). Such a file never
+ran, so it can be neither a hit nor a false alarm. They are listed per bug as `unjudged` in
+`<target>.scored.jsonl`.

@@ -47,6 +47,8 @@ function attributes(tag) {
 
 export function parseJUnitXml(xmlText, root = process.cwd()) {
   const failingTests = [];
+  // Per file: did any test case run (pass or fail)? A file where every case was skipped never ran.
+  const ran = new Map();
   let totalTests = 0;
   const suiteAttrs = /<testsuite\b([^>]*)>/.exec(xmlText);
   if (suiteAttrs) totalTests = Number(attributes(suiteAttrs[1]).tests || 0) || 0;
@@ -63,11 +65,14 @@ export function parseJUnitXml(xmlText, root = process.cwd()) {
     if (!file && classname) file = existingModule(root, classname) ?? `${classname}.py`;
     if (!file && /^tests[./]/.test(attrs.name || "")) file = `${attrs.name.replace(/\./g, "/")}.py`;
     if (failed) failingTests.push({ file: relative(root, file), name: attrs.name || "" });
+    const key = relative(root, file);
+    if (key) ran.set(key, (ran.get(key) ?? false) || !/<skipped\b/.test(body));
   }
   if (!suiteAttrs) {
     totalTests = (xmlText.match(/<testcase\b/g) || []).length;
   }
-  return { totalTests, failingTests };
+  const skippedFiles = [...ran].filter(([, didRun]) => !didRun).map(([file]) => file).sort();
+  return { totalTests, failingTests, skippedFiles };
 }
 
 export function parseGoJson(stdout, root = process.cwd()) {

@@ -200,9 +200,11 @@ with that ground truth, at file level (Go: package level). Bugs that no test cat
 | Go | [labstack/echo](https://github.com/labstack/echo) (`59aacdd`) | 27 | **1.00** | **0.77** | 26/27 |
 | TypeScript | [date-fns/date-fns](https://github.com/date-fns/date-fns) (`a9739fb`) | 25 | **0.59** | **0.89** | 24/25 |
 | Python | [pallets/werkzeug](https://github.com/pallets/werkzeug) (`0f43c6e`) | 19 | **0.78** | **0.88** | 13/19 |
-| Python | [aio-libs/aiohttp](https://github.com/aio-libs/aiohttp) (`f6bd242`) | 28 | 0.53 | **0.78** | 28/28 |
+| Python | [aio-libs/aiohttp](https://github.com/aio-libs/aiohttp) (`f6bd242`) | 28 | **0.62** | **0.78** | 28/28 |
 
-*Precision:* of the tests blastradius suggested, the share that really failed. *Recall:* of the
+*Precision:* of the tests blastradius suggested, the share that really failed. A test file the
+suite skipped entirely (aiohttp's benchmarks, skipped because their plugin isn't installed) never
+ran, so suggesting it is neither right nor wrong and it is left out. *Recall:* of the
 tests that really failed, the share blastradius suggested.
 
 **What the misses were.** Every missed test was classified:
