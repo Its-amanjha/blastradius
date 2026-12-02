@@ -259,6 +259,10 @@ function linkInheritedMembers(project: Project, targets: Targets, onlyUnoverridd
     // Building or raising a subclass never runs `__repr__`/`__eq__`/...; their real sites
     // (`repr(x)`, `a == b`) are linked straight to the defining method by resolveImplicit.
     if (IMPLICIT_METHODS.has(qualname.slice(qualname.lastIndexOf(".") + 1))) continue;
+    // Same for a property: building a subclass never reads it, and a read (`req.forwarded`) is
+    // linked straight to the defining property by resolvePropertyReads.
+    const member = project.decl(file, qualname);
+    if (member && isPropertyDecl(member.decl)) continue;
     for (let cut = qualname.lastIndexOf("."); cut > 0; cut = qualname.lastIndexOf(".")) {
       qualname = qualname.slice(0, cut);
       for (const extendsEdge of subclasses.get(`${file}#${qualname}`) ?? []) {
@@ -680,6 +684,21 @@ function classNamed(project: Project, file: string, dotted: string): ResolvedNam
 }
 
 /**
+ * What `callee(...)` produces: the class itself for a constructor, or the written return type of a
+ * project function (`def make_mocked_request(...) -> Request`). Anything else is unknown.
+ */
+function callResultClass(project: Project, file: string, callee: string): ResolvedName | null {
+  const cls = classNamed(project, file, callee);
+  if (cls) return cls;
+  const resolved = project.resolveName(file, callee);
+  if (!resolved) return null;
+  const info = project.decl(resolved.file, resolved.qualname);
+  if (!info || info.decl.kind === "class" || !info.decl.returnAnnotation) return null;
+  const type = plainType(info.decl.returnAnnotation);
+  return type === null ? null : classNamed(project, resolved.file, type);
+}
+
+/**
  * `obj = Class(...)` in the same function. The last binding before the call line wins, unless more
  * than one binding exists and any of them is conditional (which one is in force cannot be proven),
  * or the only binding is conditional and the name may also hold a parameter, an import or a
@@ -694,7 +713,7 @@ function localReceiverClass(project: Project, file: string, scope: string, name:
   const last = before[before.length - 1]!;
   const facts = project.factsOf(file);
   if (last.branch && facts && boundOutside(project, file, facts, scope, name)) return null;
-  if (last.value !== null) return classNamed(project, file, last.value);
+  if (last.value !== null) return callResultClass(project, file, last.value);
   // `info = self._info`: the copy holds what the source holds, read just before the copy
   // (strictly earlier lines, so `x = x.parent` cannot loop).
   if (last.alias !== null && last.alias !== name) return valueClass(project, file, scope, last.alias, last.line - 1);
@@ -731,7 +750,7 @@ function selfAttributeClass(
     if (binding.assign.branch) return null;
     const alias = binding.assign.alias;
     const cls = binding.assign.value !== null
-      ? classNamed(project, binding.file, binding.assign.value)
+      ? callResultClass(project, binding.file, binding.assign.value)
       : alias !== null && !alias.startsWith("self.") && depth < 4
         ? valueClass(project, binding.file, binding.assign.scope, alias, binding.assign.line - 1)
         : null;

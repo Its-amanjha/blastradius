@@ -21,6 +21,7 @@ import {
 } from "./modules.js";
 import { Project } from "./project.js";
 import { guessFromOtherFiles, makeTargets, resolveSymbols } from "./resolve.js";
+import { insideTestpaths, pytestTestpaths } from "./testpaths.js";
 import { resolvePython } from "./toolchain.js";
 
 /**
@@ -321,9 +322,11 @@ export const pythonAdapter: Adapter = {
     }
   },
 
-  async testSelector() {
+  async testSelector(ctx) {
+    // A `test_*.py` outside pytest's `testpaths` is a helper module, not a collected test.
+    const testpaths = ctx ? pytestTestpaths(ctx.root) : null;
     return {
-      isTestFile,
+      isTestFile: (file: string) => isTestFile(file) && (testpaths === null || insideTestpaths(file, testpaths)),
       /** Runner commands land with the pytest runner work (M7). */
       plan: async () => [],
     };

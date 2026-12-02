@@ -122,3 +122,46 @@ test("reading a property, cached_property or reify links to its body", { skip },
   assert.ok(edges.includes("pkg/m.py#use -> pkg/m.py#Info.lazy (calls inferred)"), edges.join("\n"));
   assert.ok(!edges.some((e) => e.includes("-> pkg/m.py#Info.plain")), edges.join("\n"));
 });
+
+test("a factory's written return type types the receiver", { skip }, async () => {
+  const edges = await uses({
+    "pkg/__init__.py": "",
+    "pkg/m.py": "class Req:\n    def go(self):\n        return 1\n\n\ndef make() -> Req:\n    return Req()\n",
+    "tests/test_m.py": "from pkg.m import make\n\n\ndef test_go():\n    req = make()\n    req.go()\n",
+  }, ["pkg/m.py#Req.go"]);
+  assert.ok(edges.includes("tests/test_m.py#test_go -> pkg/m.py#Req.go (calls inferred)"), edges.join("\n"));
+});
+
+test("building a subclass does not link to an inherited property", { skip }, async () => {
+  const edges = await uses({
+    "pkg/__init__.py": "",
+    "pkg/m.py": "class Base:\n    @property\n    def fwd(self):\n        return 1\n\n\nclass Sub(Base):\n    pass\n",
+    "pkg/use.py": "from pkg.m import Sub\n\n\ndef build():\n    return Sub()\n\n\ndef read():\n    s = Sub()\n    return s.fwd\n",
+  }, ["pkg/m.py#Base.fwd"]);
+  const toFwd = edges.filter((e) => e.includes("-> pkg/m.py#Base.fwd"));
+  assert.ok(!toFwd.some((e) => e.startsWith("pkg/m.py#Sub ")), toFwd.join("\n"));
+  assert.ok(toFwd.some((e) => e.startsWith("pkg/use.py#read ")), toFwd.join("\n"));
+});
+
+test("a test_*.py outside pytest testpaths is not a test file", { skip }, async () => {
+  const root = tempDir("br-py-testpaths-");
+  cleanups.push(root);
+  writeTree(root, {
+    "pytest.ini": "[pytest]\naddopts = -q\ntestpaths =\n    tests/\n",
+    "pkg/test_utils.py": "def helper():\n    return 1\n",
+    "tests/test_a.py": "def test_a():\n    pass\n",
+  });
+  const selector = await pythonAdapter.testSelector(makeContext(root, tempDir("br-py-testpaths-cache-")));
+  assert.equal(selector.isTestFile("tests/test_a.py"), true);
+  assert.equal(selector.isTestFile("pkg/test_utils.py"), false);
+  const plain = await pythonAdapter.testSelector(makeContext(tempDir("br-py-no-config-"), tempDir("br-py-nc-cache-")));
+  assert.equal(plain.isTestFile("pkg/test_utils.py"), true);
+});
+
+test("pyproject testpaths are read as a TOML list", async () => {
+  const { pytestTestpaths } = await import("../../../dist/adapters/python/testpaths.js");
+  const root = tempDir("br-py-toml-");
+  cleanups.push(root);
+  writeTree(root, { "pyproject.toml": "[project]\nname = \"x\"\n\n[tool.pytest.ini_options]\ntestpaths = [\n  \"tests\",\n  \"./integration/\",\n]\n" });
+  assert.deepEqual(pytestTestpaths(root), ["tests", "integration"]);
+});
