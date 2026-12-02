@@ -14,7 +14,7 @@ import { Cache } from "../../core/cache.js";
 import { run } from "../../core/proc.js";
 import type { PythonToolchain } from "./toolchain.js";
 
-export const HELPER_VERSION = 8;
+export const HELPER_VERSION = 9;
 export const CACHE_NAMESPACE = `python@${HELPER_VERSION}`;
 /** dist/adapters/python/facts.js -> <package root>/helpers/py/br_ast.py */
 export const HELPER_PATH = fileURLToPath(new URL("../../../helpers/py/br_ast.py", import.meta.url));
@@ -140,6 +140,15 @@ export interface PyContainer {
   elements: string[];
 }
 
+/** `if isinstance(name, Cls):` (helper additive field): lines `line..endLine` see `name` as `type`. */
+export interface PyNarrowing {
+  line: number;
+  endLine: number;
+  scope: string;
+  name: string;
+  type: string;
+}
+
 /** An attribute read `receiver.attr` inside a def (helper additive field). */
 export interface PyAttr {
   line: number;
@@ -204,6 +213,8 @@ export interface FileFacts {
   loops: PyLoop[];
   /** `obj.attr` reads inside defs, once per scope (property links). */
   attrs: PyAttr[];
+  /** `if isinstance(name, Cls):` bodies, where `name` is a `Cls`. */
+  narrowings: PyNarrowing[];
   dunderAll: string[];
   dunderAllLine: number | null;
   /** True: written out as a literal; false: computed; null: no `__all__` assignment. */
@@ -318,6 +329,19 @@ function containerFacts(value: unknown): PyContainer[] {
   return out;
 }
 
+function narrowingFacts(value: unknown): PyNarrowing[] {
+  if (!Array.isArray(value)) return [];
+  const out: PyNarrowing[] = [];
+  for (const raw of value) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const r = raw as Record<string, unknown>;
+    if (typeof r.scope !== "string" || typeof r.name !== "string" || typeof r.type !== "string") continue;
+    if (typeof r.line !== "number" || typeof r.endLine !== "number") continue;
+    out.push({ line: r.line, endLine: r.endLine, scope: r.scope, name: r.name, type: r.type });
+  }
+  return out;
+}
+
 function attrFacts(value: unknown): PyAttr[] {
   if (!Array.isArray(value)) return [];
   const out: PyAttr[] = [];
@@ -373,6 +397,7 @@ function normaliseFacts(raw: unknown): FileFacts | null {
     containers: containerFacts(r.containers),
     loops: loopFacts(r.loops),
     attrs: attrFacts(r.attrs),
+    narrowings: narrowingFacts(r.narrowings),
     dunderAll: strings(r.dunderAll),
     dunderAllLine: typeof r.dunderAllLine === "number" ? r.dunderAllLine : null,
     dunderAllLiteral: typeof r.dunderAllLiteral === "boolean" ? r.dunderAllLiteral : null,

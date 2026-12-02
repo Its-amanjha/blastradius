@@ -199,14 +199,14 @@ with that ground truth, at file level (Go: package level). Bugs that no test cat
 |---|---|---|---|---|---|
 | Go | [labstack/echo](https://github.com/labstack/echo) (`59aacdd`) | 27 | **1.00** | **0.77** | 26/27 |
 | TypeScript | [date-fns/date-fns](https://github.com/date-fns/date-fns) (`a9739fb`) | 25 | 0.31 | **0.89** | 24/25 |
-| Python | [pallets/werkzeug](https://github.com/pallets/werkzeug) (`0f43c6e`) | 19 | 0.66 | **0.83** | 13/19 |
-| Python | [aio-libs/aiohttp](https://github.com/aio-libs/aiohttp) (`f6bd242`) | 28 | 0.50 | 0.70 | 28/28 |
+| Python | [pallets/werkzeug](https://github.com/pallets/werkzeug) (`0f43c6e`) | 19 | **0.75** | **0.83** | 13/19 |
+| Python | [aio-libs/aiohttp](https://github.com/aio-libs/aiohttp) (`f6bd242`) | 28 | 0.53 | **0.78** | 28/28 |
 
 *Precision:* of the tests blastradius suggested, the share that really failed. *Recall:* of the
 tests that really failed, the share blastradius suggested.
 
 **What the misses were.** Every missed test was classified:
-- **aiohttp** (recall 0.70) is the hardest case on purpose: every test goes through pytest
+- **aiohttp** (recall 0.78) is the hardest case on purpose: every test goes through pytest
   fixtures, most of them from the `pytest-aiohttp` plugin, which lives outside the project. Recall
   doubled from 0.27 once `web.Application()` (a class re-exported by an imported module) was
   followed, and precision went from 0.24 to 0.47 once a bare `next(...)` stopped matching methods
@@ -215,8 +215,10 @@ tests that really failed, the share blastradius suggested.
   copies (`info = self._info`) and property reads (`request.match_info`, `@reify`) were
   followed, and to 0.70 with factory return types (`def make_mocked_request(...) -> Request`).
   Precision reached 0.50 once `test_*.py` files outside pytest's `testpaths` (the package's
-  own `aiohttp/test_utils.py`) stopped being suggested as tests. Most of the remaining 25 misses
-  come through plugin fixtures. For comparison, an
+  own `aiohttp/test_utils.py`) stopped being suggested as tests, and files pytest would not
+  collect (`tests/isolated/check_*.py`) stopped too. Method return types
+  (`self.multipart() -> MultipartReader`), walrus bindings and `isinstance` checks took recall to
+  0.78 and precision to 0.53. werkzeug's precision rose from 0.66 to 0.75 the same way. For comparison, an
   earlier static tool published a recall of 0.167 on this kind of fixture-heavy suite.
 - **werkzeug:** in the earlier run, 11 misses came through fixtures, 5 were listed under "Can't
   prove", and 5 were in `__repr__`/`__str__`-style methods that Python calls implicitly. Those

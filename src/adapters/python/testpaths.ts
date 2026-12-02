@@ -60,6 +60,59 @@ function tomlValue(body: string[]): string[] | null {
   return [...match[1]!.matchAll(/"([^"]*)"|'([^']*)'/g)].map((m) => m[1] ?? m[2]!).filter(Boolean);
 }
 
+/** `python_files` from an ini-style or TOML body (space separated or a list), or null. */
+function pythonFilesValue(body: string[], toml: boolean): string[] | null {
+  if (toml) {
+    const match = /^\s*python_files\s*=\s*(\[[\s\S]*?\]|"[^"]*"|'[^']*')/m.exec(body.join("\n"));
+    if (!match) return null;
+    const values = [...match[1]!.matchAll(/"([^"]*)"|'([^']*)'/g)].map((m) => m[1] ?? m[2]!);
+    return values.flatMap((value) => value.split(/\s+/)).filter(Boolean);
+  }
+  for (let i = 0; i < body.length; i += 1) {
+    const match = /^python_files\s*[=:]\s*(.*)$/.exec(body[i]!.trim());
+    if (!match) continue;
+    const words = [match[1]!];
+    for (let j = i + 1; j < body.length && /^\s+\S/.test(body[j]!); j += 1) words.push(body[j]!);
+    return words.join(" ").split(/\s+/).filter(Boolean);
+  }
+  return null;
+}
+
+/** What pytest collects: `testpaths` (null: everywhere) and `python_files` globs. */
+export interface PytestCollection {
+  testpaths: string[] | null;
+  pythonFiles: string[];
+}
+
+/**
+ * The project's pytest collection rules, or null when no pytest config section exists (a
+ * project that may not use pytest keeps the generic test-file rule).
+ */
+export function pytestCollection(root: string): PytestCollection | null {
+  for (const [file, section] of SOURCES) {
+    const text = read(path.join(root, file));
+    if (text === null) continue;
+    const body = sectionBody(text, section);
+    if (body === null) continue;
+    const toml = file.endsWith(".toml");
+    return {
+      testpaths: pytestTestpaths(root),
+      pythonFiles: pythonFilesValue(body, toml) ?? ["test_*.py", "*_test.py"],
+    };
+  }
+  return null;
+}
+
+/** True when a file's base name matches one of pytest's `python_files` globs. */
+export function matchesPythonFiles(file: string, globs: readonly string[]): boolean {
+  const base = file.slice(file.lastIndexOf("/") + 1);
+  return globs.some((glob) => {
+    const escaped = glob.replace(/[.+^${}()|[\]\\]/g, (ch) => "\\" + ch);
+    const re = new RegExp("^" + escaped.replace(/\*/g, ".*").replace(/\?/g, ".") + "$");
+    return re.test(base);
+  });
+}
+
 /** Posix directory prefixes relative to `root`, or null when pytest has no `testpaths`. */
 export function pytestTestpaths(root: string): string[] | null {
   for (const [file, section] of SOURCES) {

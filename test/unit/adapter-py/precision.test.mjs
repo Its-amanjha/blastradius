@@ -165,3 +165,49 @@ test("pyproject testpaths are read as a TOML list", async () => {
   writeTree(root, { "pyproject.toml": "[project]\nname = \"x\"\n\n[tool.pytest.ini_options]\ntestpaths = [\n  \"tests\",\n  \"./integration/\",\n]\n" });
   assert.deepEqual(pytestTestpaths(root), ["tests", "integration"]);
 });
+
+test("isinstance narrowing, walrus bindings and method return types type a receiver", { skip }, async () => {
+  const edges = await uses({
+    "pkg/__init__.py": "",
+    "pkg/m.py": [
+      "class Part:",
+      "    def read(self):",
+      "        return 1",
+      "",
+      "",
+      "class Other:",
+      "    def read(self):",
+      "        return 2",
+      "",
+      "",
+      "class Reader:",
+      "    def next(self) -> \"Part | Other | None\":",
+      "        return None",
+      "",
+      "",
+      "class Req:",
+      "    def multipart(self) -> Reader:",
+      "        return Reader()",
+      "",
+      "    def post(self):",
+      "        reader = self.multipart()",
+      "        while (field := reader.next()) is not None:",
+      "            if isinstance(field, Part):",
+      "                field.read()",
+      "",
+    ].join("\n"),
+  }, ["pkg/m.py#Part.read", "pkg/m.py#Other.read", "pkg/m.py#Reader.next"]);
+  assert.ok(edges.includes("pkg/m.py#Req.post -> pkg/m.py#Reader.next (calls inferred)"), edges.join("\n"));
+  assert.ok(edges.includes("pkg/m.py#Req.post -> pkg/m.py#Part.read (calls inferred)"), edges.join("\n"));
+  assert.ok(!edges.some((e) => e.includes("-> pkg/m.py#Other.read")), edges.join("\n"));
+});
+
+test("with a pytest config, files outside python_files are not tests", { skip }, async () => {
+  const root = tempDir("br-py-pyfiles-");
+  cleanups.push(root);
+  writeTree(root, { "setup.cfg": "[tool:pytest]\npython_files = check_*.py\n" });
+  const selector = await pythonAdapter.testSelector(makeContext(root, tempDir("br-py-pyfiles-cache-")));
+  assert.equal(selector.isTestFile("tests/check_a.py"), true);
+  assert.equal(selector.isTestFile("tests/test_a.py"), false);
+  assert.equal(selector.isTestFile("tests/helpers/server.py"), false);
+});

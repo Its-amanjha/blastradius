@@ -10,7 +10,7 @@
 
 import type { FileRef } from "../../core/adapter.js";
 import type { Confidence, GraphEdge, NodeId } from "../../core/model.js";
-import type { FileFacts, PyCall, PyContainer, PyDynamic, PyLoop } from "./facts.js";
+import type { FileFacts, PyCall, PyContainer, PyDynamic, PyLoop, PyNarrowing } from "./facts.js";
 import { dirOf, isConftest, isTestFile } from "./modules.js";
 import { classOfScope, fixtureDecorator, isFixtureDecl, isTaskDecl, ownerScope, Project, type ResolvedName } from "./project.js";
 import { containerType, plainType } from "./types.js";
@@ -687,10 +687,33 @@ function classNamed(project: Project, file: string, dotted: string): ResolvedNam
  * What `callee(...)` produces: the class itself for a constructor, or the written return type of a
  * project function (`def make_mocked_request(...) -> Request`). Anything else is unknown.
  */
-function callResultClass(project: Project, file: string, callee: string): ResolvedName | null {
+/** Nesting of receiver lookups inside call results; mutual attribute chains stop here. */
+let receiverDepth = 0;
+
+function callResultClass(
+  project: Project,
+  file: string,
+  callee: string,
+  scope?: string,
+  line?: number,
+): ResolvedName | null {
   const cls = classNamed(project, file, callee);
   if (cls) return cls;
-  const resolved = project.resolveName(file, callee);
+  let resolved: ResolvedName | null = project.resolveName(file, callee);
+  // `self.multipart()` / `reader.next()`: the method of the receiver's class.
+  const dot = callee.lastIndexOf(".");
+  if (!resolved && dot > 0 && scope !== undefined && line !== undefined && receiverDepth < 6) {
+    receiverDepth += 1;
+    let owner: ResolvedName | null;
+    try {
+      const receiver = callee.slice(0, dot);
+      const own = receiver === "self" || receiver === "cls" ? classOfScope(scope, project.declsOf(file)) : null;
+      owner = own ? { file, qualname: own, confidence: "inferred" } : valueClass(project, file, scope, receiver, line);
+    } finally {
+      receiverDepth -= 1;
+    }
+    if (owner) resolved = findInHierarchy(project, owner.file, owner.qualname, callee.slice(dot + 1));
+  }
   if (!resolved) return null;
   const info = project.decl(resolved.file, resolved.qualname);
   if (!info || info.decl.kind === "class" || !info.decl.returnAnnotation) return null;
@@ -713,7 +736,7 @@ function localReceiverClass(project: Project, file: string, scope: string, name:
   const last = before[before.length - 1]!;
   const facts = project.factsOf(file);
   if (last.branch && facts && boundOutside(project, file, facts, scope, name)) return null;
-  if (last.value !== null) return callResultClass(project, file, last.value);
+  if (last.value !== null) return callResultClass(project, file, last.value, scope, last.line - 1);
   // `info = self._info`: the copy holds what the source holds, read just before the copy
   // (strictly earlier lines, so `x = x.parent` cannot loop).
   if (last.alias !== null && last.alias !== name) return valueClass(project, file, scope, last.alias, last.line - 1);
@@ -750,7 +773,7 @@ function selfAttributeClass(
     if (binding.assign.branch) return null;
     const alias = binding.assign.alias;
     const cls = binding.assign.value !== null
-      ? callResultClass(project, binding.file, binding.assign.value)
+      ? callResultClass(project, binding.file, binding.assign.value, binding.assign.scope, binding.assign.line - 1)
       : alias !== null && !alias.startsWith("self.") && depth < 4
         ? valueClass(project, binding.file, binding.assign.scope, alias, binding.assign.line - 1)
         : null;
@@ -1000,6 +1023,9 @@ function valueClass(
   if (head === "super") return null;
 
   if (segments.length === 1) {
+    // Inside `if isinstance(head, Cls):` the check itself is the type fact, and it wins.
+    const narrowed = narrowedClass(project, file, scope, head, line);
+    if (narrowed) return narrowed;
     // A written annotation (`box: Box`) is a type fact, so the call is `inferred`; a receiver
     // with no such fact (a literal, an attribute read, a third-party call) stays unproven.
     const sources: Array<ResolvedName | null> = [
@@ -1017,6 +1043,18 @@ function valueClass(
   const owner = valueClass(project, file, scope, head, line);
   if (!owner) return null;
   return chainThroughAttributes(project, owner.file, owner.qualname, segments.slice(1), owner.file);
+}
+
+/** The innermost `isinstance(name, Cls)` body that contains `line`, as a class, or null. */
+function narrowedClass(project: Project, file: string, scope: string, name: string, line: number): ResolvedName | null {
+  const facts = project.factsOf(file);
+  if (!facts || facts.error !== null) return null;
+  let best: PyNarrowing | null = null;
+  for (const n of facts.narrowings) {
+    if (n.scope !== scope || n.name !== name || line < n.line || line > n.endLine) continue;
+    if (!best || n.line >= best.line) best = n;
+  }
+  return best ? classNamed(project, file, best.type) : null;
 }
 
 /** Walk `attr.attr` from an owner class through `self.<attr>` bindings and one-line properties. */

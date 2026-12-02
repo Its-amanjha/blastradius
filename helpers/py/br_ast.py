@@ -20,7 +20,7 @@ import sys
 import tokenize
 
 HELPER = "br_ast"
-VERSION = 8
+VERSION = 9
 
 
 class _SourceError(Exception):
@@ -547,6 +547,7 @@ class Collector(ast.NodeVisitor):
         self.containers = []
         self.loops = []
         self.attrs = []
+        self.narrowings = []
         self._attr_seen = set()
         self._call_funcs = set()
         self.dynamic = []
@@ -793,6 +794,7 @@ class Collector(ast.NodeVisitor):
 
     def visit_If(self, node):
         self._truth(node, node.test)
+        self._narrowing(node)
         is_main = not self._frames and _is_main_guard(node.test)
         if is_main:
             self.main_block = True
@@ -807,6 +809,31 @@ class Collector(ast.NodeVisitor):
         if is_main:
             self._main_depth -= 1
         self._ctrl.pop()
+
+    def _narrowing(self, node):
+        """`if isinstance(name, Cls):` makes `name` a `Cls` in the body: `{scope, name, type, line, endLine}`."""
+        test = node.test
+        if not (self._frames and self._frames[-1][0] == "function" and node.body):
+            return
+        if not (isinstance(test, ast.Call) and expr_text(test.func) == "isinstance" and len(test.args) == 2):
+            return
+        target, kind = test.args
+        type_text = pure_dotted(kind)
+        if not isinstance(target, ast.Name) or type_text is None:
+            return  # a tuple of types, or a non-name operand, proves no single class
+        self.narrowings.append({
+            "line": node.body[0].lineno,
+            "_col": node.col_offset,
+            "endLine": getattr(node.body[-1], "end_lineno", node.body[-1].lineno),
+            "scope": self._scope(),
+            "name": target.id,
+            "type": type_text,
+        })
+
+    def visit_NamedExpr(self, node):
+        # `while (field := await reader.next()) is not None:` binds `field` like an assignment.
+        self._assignment(node, [node.target], node.value)
+        self.generic_visit(node)
 
     def _visit_branch(self, node):
         """A binding made here may not be the one in force at the call site."""
@@ -1217,6 +1244,7 @@ def collect(text, filename):
         "containers": _sorted(collector.containers),
         "loops": _sorted(collector.loops),
         "attrs": _sorted(collector.attrs),
+        "narrowings": _sorted(collector.narrowings),
         "dunderAll": list(collector.dunder_all),
         "dunderAllLine": collector.dunder_all_line,
         "dunderAllLiteral": collector.dunder_all_literal,
@@ -1241,6 +1269,7 @@ def empty_entry(file):
         "containers": [],
         "loops": [],
         "attrs": [],
+        "narrowings": [],
         "dunderAll": [],
         "dunderAllLine": None,
         "dunderAllLiteral": None,
