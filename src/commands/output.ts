@@ -53,5 +53,21 @@ export async function display(analysis: Promise<Report>, options: { json?: boole
     color: shouldUseColor({ isTTY: !!process.stdout.isTTY, env: process.env }),
     top: options.top ?? 20,
   }));
+  const tip = coverageTip(report);
+  if (tip) process.stderr.write(tip + "\n");
   return report;
+}
+
+/**
+ * Reading code alone can't follow every path (a test that sends a real HTTP request into the
+ * server, for one). One `br coverage collect` adds the tests that really ran the changed lines,
+ * and on fixture-heavy suites it is the difference between most and nearly all. Few people find
+ * the command on their own, so a text run that suggested tests without coverage says so once
+ * per run, on stderr. `BLASTRADIUS_NO_TIPS=1` silences it.
+ */
+export function coverageTip(report: Report, env: NodeJS.ProcessEnv = process.env): string | null {
+  if (env.BLASTRADIUS_NO_TIPS === "1" || env.BLASTRADIUS_DISABLE_COVERAGE === "1") return null;
+  if (report.changed.length === 0) return null;
+  if (existsSync(path.join(report.source.root, ".blastradius", "coverage-map.json"))) return null;
+  return "Tip: run `br coverage collect` once to also use the tests that really ran these lines (more complete answers).";
 }

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import path from "node:path";
 import type { AdapterContext } from "../core/adapter.js";
 import { discover, listProjectFiles } from "../core/discover.js";
@@ -68,6 +69,9 @@ export async function runDoctor(target?: string): Promise<number> {
     `  ${repo ? "git work tree (files from git, .gitignore respected)" : "not a git repository (files from a filesystem walk)"}`,
     ...all.map(([n, c]) => `  ${n.padEnd(w)}  ${c} file${c === 1 ? "" : "s"}`),
     ...layoutLines,
+    existsSync(path.join(root, ".blastradius", "coverage-map.json"))
+      ? "  coverage    collected (.blastradius/coverage-map.json)"
+      : "  coverage    not collected; optional: run br coverage collect for more complete test lists",
     "",
   ];
   process.stdout.write(out.join("\n"));

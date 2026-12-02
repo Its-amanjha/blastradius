@@ -95,6 +95,10 @@ provider) or Jest already installed. It costs one full test run — about 8.5 mi
 line, with reason `covers <file>:<line>` and a `coverage` label. It never removes a test found by
 the graph. A map recorded for different file contents is ignored with one warning line.
 
+Until a map exists, a text `br changed` run that found a change ends with a one-line `Tip:` on
+stderr pointing at `br coverage collect`, and `br doctor` shows whether coverage was collected.
+Set `BLASTRADIUS_NO_TIPS=1` to silence the tip.
+
 ## Troubleshooting
 
 Every failure is one line on stderr with exit code `3`; the message names the thing that is wrong

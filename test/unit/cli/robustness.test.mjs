@@ -149,7 +149,8 @@ test("7: an unwritable cache keeps the answer and warns once", (t) => {
   git(root, "init", "-q");
   const result = br(root, "changed");
   assert.equal(result.status, 0);
-  assert.equal(result.stderr.trim().split(/\r?\n/).length, 1);
+  // The coverage tip is advice, not a warning.
+  assert.equal(result.stderr.trim().split(/\r?\n/).filter((line) => !line.startsWith("Tip:")).length, 1);
   assert.match(result.stderr, /cache: \.blastradius cannot be written/);
   assert.match(result.stdout, /a\.ts/);
 });
