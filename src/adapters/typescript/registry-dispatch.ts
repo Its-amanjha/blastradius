@@ -1,10 +1,13 @@
 import ts from "typescript";
+import { constrainedCase, literalTokenReader } from "./dispatch-case.js";
 import { unwrap, walk } from "./syntax.js";
 
 interface DispatchGuard {
   argument: number;
   keys: Set<string>;
   expansionKeys: Set<string>;
+  caseTokens: Map<string, string>;
+  readTokens?: (literal: string) => string[];
 }
 
 function variable(checker: ts.TypeChecker, expr: ts.Expression): ts.VariableDeclaration | undefined {
@@ -41,12 +44,12 @@ function receiver(call: ts.CallExpression): ts.Expression {
   return (call.expression as ts.PropertyAccessExpression).expression;
 }
 
-function matchInput(checker: ts.TypeChecker, expr: ts.Expression): ts.Expression | undefined {
+function matchInput(checker: ts.TypeChecker, expr: ts.Expression): { input: ts.Expression; regex: string } | undefined {
   const call = method(expr, "match");
   const pattern = call?.arguments[0];
   if (!call || call.arguments.length !== 1 || !pattern) return;
   const regex = constant(checker, pattern) ?? unwrap(pattern);
-  if (ts.isRegularExpressionLiteral(regex)) return unwrap(receiver(call));
+  if (ts.isRegularExpressionLiteral(regex)) return { input: unwrap(receiver(call)), regex: regex.text };
 }
 
 function firstCharacter(expr: ts.Expression): ts.Identifier | undefined {
@@ -61,11 +64,14 @@ function same(checker: ts.TypeChecker, a: ts.Node, b: ts.Node): boolean {
 }
 
 function formatInput(checker: ts.TypeChecker, expression: ts.Expression):
-  { input: ts.Expression; expansionKeys: Set<string>; expansionTable?: ts.VariableDeclaration } | undefined {
-  const input = matchInput(checker, expression);
-  if (!input) return;
+  { input: ts.Expression; expansionKeys: Set<string>; expansionTable?: ts.VariableDeclaration;
+    readTokens?: (literal: string) => string[] } | undefined {
+  const match = matchInput(checker, expression);
+  if (!match) return;
+  const { input } = match;
+  const readTokens = literalTokenReader(match.regex);
   const join = method(input, "join");
-  if (!join) return { input, expansionKeys: new Set() };
+  if (!join) return { input, expansionKeys: new Set(), readTokens };
   const separator = join.arguments[0];
   if (join.arguments.length !== 1 || !separator || !ts.isStringLiteral(separator) || separator.text !== "") return;
   const map = method(receiver(join), "map");
@@ -87,7 +93,16 @@ function formatInput(checker: ts.TypeChecker, expression: ts.Expression):
   const table = properties(constant(checker, branch.expression.right));
   const original = matchInput(checker, receiver(map));
   if (token && same(checker, token, part) && table && original && expansionTable) {
-    return { input: original, expansionKeys: new Set(table.keys()), expansionTable };
+    const expansionKeys = new Set(table.keys());
+    // A global substring scanner with a final single-character alternative
+    // preserves the input outside expansion branches for single-line literals.
+    const quoted = "''|'(''|[^'])+('|$)|./g";
+    const letters = [...expansionKeys].filter(name => /^[A-Za-z]$/.test(name));
+    const lossless = letters.length === 2 && letters.length === table.size && letters.some((key, i) => {
+      const next = letters[1 - i];
+      return original.regex === "/" + key + "+" + next + "+|" + key + "+|" + next + "+|" + quoted;
+    });
+    return { input: original.input, expansionKeys, expansionTable, readTokens: lossless ? readTokens : undefined };
   }
 }
 
@@ -163,7 +178,9 @@ export function hasInertConstruction(checker: ts.TypeChecker, construct: ts.NewE
 export function registryDispatch(checker: ts.TypeChecker, fn: ts.FunctionDeclaration,
   relevantClass: (construct: ts.NewExpression) => boolean | undefined,
   isolatedRegistry: (registry: ts.VariableDeclaration) => boolean,
-  stableExpansion: (table: ts.VariableDeclaration) => boolean): DispatchGuard | undefined {
+  stableExpansion: (table: ts.VariableDeclaration) => boolean,
+  change?: { isMethod: (method: ts.MethodDeclaration) => boolean; hunks: readonly [number, number][];
+    previous: ts.MethodDeclaration; oldHunks: readonly [number, number][] }): DispatchGuard | undefined {
   if (!fn.body) return;
   let guard: DispatchGuard | undefined;
   let count = 0;
@@ -202,10 +219,18 @@ export function registryDispatch(checker: ts.TypeChecker, fn: ts.FunctionDeclara
           stmt.declarationList.declarations[0] === registry)) return;
       if (!registryReferencesAreReads(checker, fn.getSourceFile(), registry, access.expression)) return;
       const keys = new Set<string>();
+      const caseTokens = new Map<string, string>();
       for (const [name, expr] of entries) {
         const relevant = ts.isNewExpression(expr) ? relevantClass(expr) : undefined;
         if (relevant === undefined) return;
-        if (relevant) keys.add(name);
+        if (relevant && ts.isNewExpression(expr)) {
+          keys.add(name);
+          if (change && format.readTokens) {
+            const tokenCase = constrainedCase(checker, fn, access.parent, node, token,
+              checker.getTypeAtLocation(expr), change.isMethod, change.hunks, change.previous, change.oldHunks);
+            if (tokenCase !== undefined && tokenCase.startsWith(name)) caseTokens.set(name, tokenCase);
+          }
+        }
       }
       if (!keys.size) return;
       let safe = true;
@@ -219,7 +244,7 @@ export function registryDispatch(checker: ts.TypeChecker, fn: ts.FunctionDeclara
       });
       if (!safe) return;
       count++;
-      guard = { argument, keys, expansionKeys: format.expansionKeys };
+      guard = { argument, keys, expansionKeys: format.expansionKeys, caseTokens, readTokens: format.readTokens };
     });
   });
   return count === 1 ? guard : undefined;
@@ -230,6 +255,10 @@ export function excludesDispatch(guard: DispatchGuard, call: ts.CallExpression):
   const arg = call.arguments[guard.argument];
   if (!arg) return false;
   const literal = unwrap(arg);
-  return ts.isStringLiteralLike(literal) &&
-    ![...guard.keys, ...guard.expansionKeys].some(key => literal.text.includes(key));
+  if (!ts.isStringLiteralLike(literal) || [...guard.expansionKeys].some(key => literal.text.includes(key))) return false;
+  const matches = [...guard.keys].filter(key => literal.text.includes(key));
+  if (!matches.length) return true;
+  if (!guard.readTokens || !matches.every(key => guard.caseTokens.has(key)) || /[\r\n\u2028\u2029]/.test(literal.text)) return false;
+  const tokens = new Set(guard.readTokens(literal.text));
+  return !matches.some(key => tokens.has(guard.caseTokens.get(key)!));
 }

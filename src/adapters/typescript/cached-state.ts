@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import path from "node:path";
-import type { FileRef } from "../../core/adapter.js";
+import type { FileDiff, FileRef } from "../../core/adapter.js";
 import type { FileStamps } from "../../core/file-stamps.js";
 import type { Cache } from "../../core/cache.js";
-import type { Graph } from "../../core/model.js";
+import type { ChangedSymbol, Graph } from "../../core/model.js";
 
 export const compilerVersion = (createRequire(import.meta.url)("typescript/package.json") as { version: string }).version;
 export const factsNamespace = "typescript@11";
@@ -84,9 +84,9 @@ export function useKey(workspace: string, graph: Graph, publicFiles: string[]): 
   return digest([workspace, graph.nodes, graph.edges, publicFiles]);
 }
 
-export function requestKey(targets: string[], candidates: FileRef[], dispatchChange?: string): string {
+export function requestKey(targets: string[], candidates: FileRef[], dispatchChange?: ChangedSymbol, previous?: FileDiff): string {
   const inputs = [[...targets].sort(), candidates.map(file => [file.path, file.hash]).sort()];
-  return digest(dispatchChange ? [...inputs, dispatchChange] : inputs);
+  return digest(dispatchChange ? [...inputs, "dispatch-case", dispatchChange.id, dispatchChange.hunks, previous?.hunks, previous?.oldText] : inputs);
 }
 
 export function inputStamp(stamps: FileStamps, file: string, strict: boolean): string | null {

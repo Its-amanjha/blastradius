@@ -6,7 +6,7 @@ import { runInNewContext } from "node:vm";
 import path from "node:path";
 import ts from "typescript";
 import { BudgetExceeded } from "../../core/budget.js";
-import type { FileRef } from "../../core/adapter.js";
+import type { AdapterContext, FileDiff, FileRef } from "../../core/adapter.js";
 import type { ChangedSymbol, EdgeKind, EntryInfo, Graph, GraphEdge, GraphNode } from "../../core/model.js";
 import { isGraph, requestKey, semanticRefs, symbolNamespace, type CachedSymbols, type Inputs } from "./cached-state.js";
 import { BarrelPlanner, ProjectionMismatch, requestedExports, type BarrelProjection } from "./barrels.js";
@@ -241,7 +241,7 @@ export class Symbols {
     if (this.dispatchChange?.id !== dispatchChange?.id) this.projects.clear();
     this.dispatchChange = dispatchChange;
     const { cache, symbolKey, inputs, ctx } = this.analysis;
-    const key = requestKey(targets, semanticRefs(cache, candidates), dispatchChange?.id);
+    const key = requestKey(targets, semanticRefs(cache, candidates), dispatchChange, (ctx as AdapterContext & { diffs?: FileDiff[] }).diffs?.[0]);
     if (!this.cachedResults) {
       const saved = cache.get(symbolNamespace, "workspace", symbolKey) as CachedSymbols | undefined;
       if (saved?.results && this.analysis.matches(saved.inputs)) {
@@ -986,6 +986,11 @@ export class Symbols {
     const file = relativeFile(this.analysis.ctx.root, fn.getSourceFile().fileName);
     if (!file || file === change.file || !this.importers(change.file).has(file)) return;
     const affected = this.importers(change.file);
+    const diff = (this.analysis.ctx as AdapterContext & { diffs?: FileDiff[] }).diffs?.[0];
+    const previous = diff?.oldText && new Declarations(parse(change.file, diff.oldText), change.file).all()
+      .find(decl => decl.node.id === change.id)?.ast;
+    const oldHunks: Array<[number, number]> = diff?.hunks.filter(hunk => hunk.oldLines > 0)
+      .map(hunk => [hunk.oldStart, hunk.oldStart + hunk.oldLines - 1]) ?? [];
     return registryDispatch(checker, fn, construct => {
       const target = this.target(checker, checker.getSymbolAtLocation(construct.expression));
       if (target?.kind !== "class") return;
@@ -1017,7 +1022,11 @@ export class Symbols {
         if (text === undefined || text.includes(name) && !readonlyTable(parse(user, text), name)) return false;
       }
       return true;
-    });
+    }, previous && ts.isMethodDeclaration(previous) &&
+      !this.analysis.dependencies.get(change.file)?.some(dependency => affected.has(dependency)) ? {
+      previous, oldHunks, hunks: change.hunks,
+      isMethod: method => this.target(checker, checker.getSymbolAtLocation(method.name))?.id === change.id,
+    } : undefined);
   }
 
   /** Base or interface method this declaration overrides, dispatched to from the base. */

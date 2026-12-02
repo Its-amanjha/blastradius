@@ -166,7 +166,7 @@ export const typescriptAdapter: Adapter = {
   },
   async resolveUses(targets, candidates, ctx) {
     const run = runs.get(ctx) ?? start(ctx, candidates);
-    const hit = run.savedSymbols?.results[requestKey(targets, semanticRefs(run.cache, candidates), run.dispatchChange?.id)];
+    const hit = run.savedSymbols?.results[requestKey(targets, semanticRefs(run.cache, candidates), run.dispatchChange, (ctx as AdapterContext & { diffs?: FileDiff[] }).diffs?.[0])];
     if (isGraph(hit)) return hit;
     const { engine } = await prepare(run);
     const graph = await engine.symbols.resolve(targets, candidates, run.dispatchChange);
