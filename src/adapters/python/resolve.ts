@@ -81,6 +81,17 @@ export interface ResolveOptions {
   changed?: ReadonlySet<NodeId>;
 }
 
+/** Python's builtin callables; a free call to one of these names is the builtin. */
+const PY_BUILTINS = new Set([
+  "abs", "aiter", "all", "anext", "any", "ascii", "bin", "bool", "breakpoint", "bytearray", "bytes",
+  "callable", "chr", "classmethod", "compile", "complex", "delattr", "dict", "dir", "divmod",
+  "enumerate", "eval", "exec", "filter", "float", "format", "frozenset", "getattr", "globals",
+  "hasattr", "hash", "help", "hex", "id", "input", "int", "isinstance", "issubclass", "iter", "len",
+  "list", "locals", "map", "max", "memoryview", "min", "next", "object", "oct", "open", "ord", "pow",
+  "print", "property", "range", "repr", "reversed", "round", "set", "setattr", "slice", "sorted",
+  "staticmethod", "str", "sum", "super", "tuple", "type", "vars", "zip", "__import__",
+]);
+
 /**
  * A name-match guess is only ever a guess about a *free* name. A name that is a parameter, bound
  * by an import, assigned in the file or declared inside another function cannot be this symbol,
@@ -97,7 +108,12 @@ function nameMatchAllowed(
 ): boolean {
   const hash = target.lastIndexOf("#");
   if (hash < 0) return false;
-  if (target.slice(hash + 1).includes(".<locals>.")) return false;
+  const qualname = target.slice(hash + 1);
+  if (qualname.includes(".<locals>.")) return false;
+  // A bare call never reaches a method or a nested class: `next(it)` is not `Reader.next`.
+  if (qualname.includes(".")) return false;
+  // An unbound builtin name is the builtin: `open(path)` in a file that imports no `open`.
+  if (PY_BUILTINS.has(name)) return false;
   if (scope !== "<module>") {
     const owner = project.declsOf(file).get(scope);
     if (owner && owner.decl.params.includes(name)) return false;
@@ -239,6 +255,9 @@ function linkInheritedMembers(project: Project, targets: Targets, onlyUnoverridd
     const file = id.slice(0, hash);
     let qualname = id.slice(hash + 1);
     if (qualname.includes(".<locals>.")) continue;
+    // Building or raising a subclass never runs `__repr__`/`__eq__`/...; their real sites
+    // (`repr(x)`, `a == b`) are linked straight to the defining method by resolveImplicit.
+    if (IMPLICIT_METHODS.has(qualname.slice(qualname.lastIndexOf(".") + 1))) continue;
     for (let cut = qualname.lastIndexOf("."); cut > 0; cut = qualname.lastIndexOf(".")) {
       qualname = qualname.slice(0, cut);
       for (const extendsEdge of subclasses.get(`${file}#${qualname}`) ?? []) {

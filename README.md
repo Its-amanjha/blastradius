@@ -185,7 +185,8 @@ symbol's name. Measured on Windows, with every answer complete:
 ## Measured accuracy
 
 Measured on **2026-12-01** by deliberately breaking real code and checking which tests really
-fail. The static numbers were re-run at commit `7b9f3a1` on the same bugs.
+fail. The static numbers were re-run on the same bugs on 2026-12-02 (Python) and at commit `7b9f3a1`
+(Go, TypeScript).
 
 **Method.** For each repository, a seeded script makes 30+ small, realistic bugs, one at a time,
 each inside a real function: a flipped comparison, a swapped `+`/`-`, a flipped boolean, a return
@@ -198,19 +199,20 @@ with that ground truth, at file level (Go: package level). Bugs that no test cat
 |---|---|---|---|---|---|
 | Go | [labstack/echo](https://github.com/labstack/echo) (`59aacdd`) | 27 | **1.00** | **0.77** | 26/27 |
 | TypeScript | [date-fns/date-fns](https://github.com/date-fns/date-fns) (`a9739fb`) | 25 | 0.31 | **0.89** | 24/25 |
-| Python | [pallets/werkzeug](https://github.com/pallets/werkzeug) (`0f43c6e`) | 19 | 0.58 | **0.81** | 13/19 |
-| Python | [aio-libs/aiohttp](https://github.com/aio-libs/aiohttp) (`f6bd242`) | 28 | 0.24 | 0.27 | 28/28 |
+| Python | [pallets/werkzeug](https://github.com/pallets/werkzeug) (`0f43c6e`) | 19 | 0.66 | **0.83** | 13/19 |
+| Python | [aio-libs/aiohttp](https://github.com/aio-libs/aiohttp) (`f6bd242`) | 28 | 0.47 | 0.55 | 28/28 |
 
 *Precision:* of the tests blastradius suggested, the share that really failed. *Recall:* of the
 tests that really failed, the share blastradius suggested.
 
 **What the misses were.** Every missed test was classified:
-- **aiohttp** (recall 0.27) is the hardest case on purpose: every test goes through pytest
-  fixtures, most of them from the `pytest-aiohttp` plugin, which lives outside the project. In the
-  earlier run, of its 63 misses, **39 were listed under "Can't prove"**, so blastradius said it
-  couldn't follow them rather than claiming certainty. 22 came through fixtures it didn't link,
-  and 2 through dynamic calls. For comparison, an earlier static tool published a recall of
-  0.167 on this kind of fixture-heavy suite.
+- **aiohttp** (recall 0.55) is the hardest case on purpose: every test goes through pytest
+  fixtures, most of them from the `pytest-aiohttp` plugin, which lives outside the project. Recall
+  doubled from 0.27 once `web.Application()` (a class re-exported by an imported module) was
+  followed, and precision went from 0.24 to 0.47 once a bare `next(...)` stopped matching methods
+  named `next`, and raising an exception subclass stopped counting as a call to its inherited
+  `__repr__`. Most of the remaining 37 misses come through plugin fixtures. For comparison, an
+  earlier static tool published a recall of 0.167 on this kind of fixture-heavy suite.
 - **werkzeug:** in the earlier run, 11 misses came through fixtures, 5 were listed under "Can't
   prove", and 5 were in `__repr__`/`__str__`-style methods that Python calls implicitly. Those
   are now linked when the class of `x` is known, which moved recall from 0.79 to 0.81.
@@ -234,9 +236,7 @@ more suggested tests that didn't fail (37 → 55), because a test that ran a lin
 check it.
 
 **Caveats.** These are 99 bugs across four repositories, so small samples. They're file-level
-numbers: blastradius suggests test files, not individual test functions. The static numbers are without coverage, the default. aiohttp's precision fell from 0.35 to 0.24
-between the two runs: Python now follows more calls (local variables, `import *`, subscripts,
-loops), which found 2 more real failures and suggested 36 more tests that didn't fail.
+numbers: blastradius suggests test files, not individual test functions. The static numbers are without coverage, the default.
 
 **Reproduce it:** the harness is in [`scripts/measure/`](scripts/measure/). Point
 `BLASTRADIUS_M9_ROOT` at clones of the four repositories at the commits above, then run

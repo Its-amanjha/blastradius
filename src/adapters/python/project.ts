@@ -542,8 +542,11 @@ export class Project {
     if (!restSegments || restSegments.length === 0) return null;
     const rest = restSegments.join(".");
     const target = this.decl(binding.file, rest) ?? this.topLevel(binding.file, rest);
-    if (!target) return null;
-    return { file: binding.file, qualname: target.decl.qualname, confidence: binding.confidence };
+    if (target) return { file: binding.file, qualname: target.decl.qualname, confidence: binding.confidence };
+    // Re-exported by the module (`aiohttp/web.py`: `from .web_app import Application`).
+    if (binding.file === file) return null;
+    const reexported = this.resolveName(binding.file, rest, depth + 1);
+    return reexported && { ...reexported, confidence: "inferred" };
   }
 
   /** True when `file` has an import that resolves to `targetFile`. */
