@@ -314,6 +314,31 @@ function relevantPackages(
   for (const candidate of candidates) wantedDirs.add(path.posix.dirname(candidate.path));
   const byDir = new Map<string, PackageEntry>();
   for (const entry of entries) byDir.set(importDir(entry.pkg, entry.module), entry);
+  // Test imports widen the scan without claiming that an import alone runs a
+  // changed symbol. The helper still has to find a reference from a test.
+  const dirsByImport = new Map(entries.map(({pkg, module}) => [pkg.ImportPath, importDir(pkg, module)]));
+  const dependencyDir = (imported: string) => importTargetDir(layout, imported, dirsByImport);
+  if (targetDirs.size) {
+    const reverse = new Map<string, string[]>();
+    for (const [dir, entry] of byDir) {
+      for (const imported of entry.pkg.Imports ?? []) {
+        const dependency = dependencyDir(imported);
+        if (dependency === undefined) continue;
+        const importers = reverse.get(dependency) ?? [];
+        importers.push(dir);
+        reverse.set(dependency, importers);
+      }
+    }
+    const reachable = new Set(targetDirs);
+    for (const dir of reachable) for (const importer of reverse.get(dir) ?? []) reachable.add(importer);
+    for (const [dir, {pkg}] of byDir) {
+      const imports = [...(pkg.TestImports ?? []), ...(pkg.XTestImports ?? [])];
+      if (imports.some(imported => {
+        const dependency = dependencyDir(imported);
+        return dependency !== undefined && reachable.has(dependency);
+      })) wantedDirs.add(dir);
+    }
+  }
   // An empty module cache can make `go list -e` omit an in-module package entirely.
   // Fill those gaps from the discovered file inventory so brgo still sees the package.
   const inventory = new Map<string, string[]>();
@@ -339,10 +364,9 @@ function relevantPackages(
     const entry = byDir.get(dir);
     if (!entry || out.has(dir)) return;
     out.set(dir, entry);
-    for (const imported of entry.pkg.Imports ?? []) {
-      const route = routeImport(layout, imported);
-      if (route) visit(routeDir(route));
-      else if (byDir.has(imported)) visit(imported);
+    for (const imported of [...(entry.pkg.Imports ?? []), ...(entry.pkg.TestImports ?? []), ...(entry.pkg.XTestImports ?? [])]) {
+      const dependency = dependencyDir(imported);
+      if (dependency !== undefined) visit(dependency);
     }
   };
   for (const dir of wantedDirs) visit(dir);
@@ -700,7 +724,7 @@ export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: G
     const candidatePaths = [...new Set(candidates.map((candidate) => candidate.path))].sort(cmp);
     const requestKey = digest([...packages.map((entry) => entry.pkg.ImportPath).sort(cmp),
       signatureTypes ? "types" : "body", candidatePaths]);
-    const saved = cacheKey ? run.cache.get("go-symbols@2", "workspace", cacheKey) as Record<string, Graph> | undefined : undefined;
+    const saved = cacheKey ? run.cache.get("go-symbols@3", "workspace", cacheKey) as Record<string, Graph> | undefined : undefined;
     const hit = saved?.[requestKey];
     if (hit && Array.isArray(hit.nodes) && Array.isArray(hit.edges) && Array.isArray(hit.unverified)) return hit;
     let exe: string;
@@ -769,7 +793,7 @@ export function createGoAdapter(env: NodeJS.ProcessEnv = process.env, options: G
         }
         const results = { ...saved, [requestKey]: graph };
         for (const key of Object.keys(results).slice(0, -8)) delete results[key];
-        run.cache.set("go-symbols@2", "workspace", cacheKey, results);
+        run.cache.set("go-symbols@3", "workspace", cacheKey, results);
         if (!ctx.cache) run.cache.save();
       }
       return graph;

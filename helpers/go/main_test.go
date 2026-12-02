@@ -76,12 +76,13 @@ func TestService(t *testing.T) {
 		strings.Contains(diagnostics, "undefined: missing.Ping") || len(cart.Errors) != 0 {
 		t.Fatalf("incorrect diagnostics: %s; cart: %v", diagnostics, cart.Errors)
 	}
-	for _, reason := range []string{"interface-call", "map-func-dispatch", "reflect", "plugin"} {
+	requireRefs(t, main, "main.go#main", "cart/cart.go#Cart.Sum", "call", 2)
+	for _, reason := range []string{"map-func-dispatch", "reflect", "plugin"} {
 		if !slices.ContainsFunc(main.Dynamic, func(d dynamicSite) bool { return d.Reason == reason }) {
 			t.Errorf("missing dynamic site %s: %+v", reason, main.Dynamic)
 		}
 	}
-	if len(main.Dynamic) != 4 {
+	if len(main.Dynamic) != 3 {
 		t.Errorf("unexpected dynamic sites: %+v", main.Dynamic)
 	}
 	if len(main.Registrations) != 1 || main.Registrations[0].Pattern != "POST /x" ||
@@ -187,5 +188,48 @@ func requireRefs(t *testing.T, pkg result, from, to, kind string, want int) {
 	}
 	if count != want {
 		t.Errorf("%s refs %s -> %s = %d, want %d", kind, from, to, count, want)
+	}
+}
+
+func TestConcreteLocalInterfaceReceivers(t *testing.T) {
+	req := serviceRequest(t)
+	req.Packages = req.Packages[:1]
+	req.Packages[0].GoFiles = []string{"receivers.go"}
+	req.Packages[0].TestGoFiles = nil
+	req.Packages[0].XTestGoFiles = nil
+	req.Sources = map[string]string{"receivers.go": `
+package main
+type runner interface { Run() }
+type engine struct{}
+func (*engine) Run() {}
+type other struct{}
+func (other) Run() {}
+func run() {
+	var first runner = &engine{}
+	copy := first
+	copy.Run()
+	runner(&engine{}).Run()
+}
+func unknown(input runner) {
+	var changed runner = &engine{}
+	changed = other{}
+	changed.Run()
+	input.Run()
+	var taken runner = &engine{}
+	_ = &taken
+	taken.Run()
+}
+`}
+	pkg := analyze(req)[0]
+	requireRefs(t, pkg, "receivers.go#run", "receivers.go#engine.Run", "call", 2)
+	requireRefs(t, pkg, "receivers.go#unknown", "receivers.go#engine.Run", "call", 0)
+	count := 0
+	for _, site := range pkg.Dynamic {
+		if site.Reason == "interface-call" {
+			count++
+		}
+	}
+	if count != 3 {
+		t.Errorf("got %d unresolved interface calls, want 3", count)
 	}
 }

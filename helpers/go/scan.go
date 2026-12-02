@@ -90,6 +90,7 @@ func (a *analyzer) scanInitializers(u *unit, src source, decl *ast.GenDecl) {
 func (a *analyzer) scanNode(u *unit, src source, from string, root ast.Node) {
 	callees := make(map[ast.Expr]bool)
 	selectorNames := make(map[*ast.Ident]bool)
+	var writes map[*ast.Object]bool
 	ast.Inspect(root, func(node ast.Node) bool {
 		if node == nil {
 			return true
@@ -100,7 +101,19 @@ func (a *analyzer) scanNode(u *unit, src source, from string, root ast.Node) {
 			callee := callable(expr.Fun, &u.info)
 			callees[callee] = true
 			a.addRef(u, src, loc, from, callee, "call")
-			a.scanCall(u, src, loc, expr, callee)
+			resolvedReceiver := false
+			if selector, ok := callee.(*ast.SelectorExpr); ok {
+				if sel := u.info.Selections[selector]; sel != nil && types.IsInterface(sel.Recv()) {
+					if writes == nil {
+						writes = localWrites(root)
+					}
+					if to := a.concreteMethod(u, selector, writes); from != "" && to != "" {
+						u.Refs = append(u.Refs, reference{loc, from, to, "call", "types"})
+						resolvedReceiver = true
+					}
+				}
+			}
+			a.scanCall(u, src, loc, expr, callee, resolvedReceiver)
 		case *ast.SelectorExpr:
 			selectorNames[expr.Sel] = true
 			if !callees[expr] {
@@ -180,7 +193,7 @@ var routeCalls = map[string]bool{
 	"Get": true, "Post": true, "Put": true, "Patch": true, "Delete": true,
 }
 
-func (a *analyzer) scanCall(u *unit, src source, loc location, call *ast.CallExpr, callee ast.Expr) {
+func (a *analyzer) scanCall(u *unit, src source, loc location, call *ast.CallExpr, callee ast.Expr, resolvedReceiver bool) {
 	mark := func(reason string) { u.Dynamic = append(u.Dynamic, dynamicSite{loc, reason}) }
 	var name string
 	switch expr := callee.(type) {
@@ -199,7 +212,7 @@ func (a *analyzer) scanCall(u *unit, src source, loc location, call *ast.CallExp
 				mark("plugin")
 			}
 		}
-		if selection := u.info.Selections[expr]; selection != nil && types.IsInterface(selection.Recv()) {
+		if selection := u.info.Selections[expr]; selection != nil && types.IsInterface(selection.Recv()) && !resolvedReceiver {
 			mark("interface-call")
 		}
 	case *ast.IndexExpr:
